@@ -477,7 +477,7 @@ func (s *Session) boot() error {
 	if s.connectTarget != "" {
 		target := s.connectTarget
 		s.connectTarget = ""
-		if err := s.engine.ExecuteInputLine(input.Line{Text: "/connect " + target, Mode: input.ModeCommand}); err != nil {
+		if err := s.engine.ExecuteInputLine(input.Line{Text: "/connect " + target, Mode: input.ModeCommand}, false); err != nil {
 			s.ui.Print(text.Red("[Error] " + err.Error()))
 		}
 	}

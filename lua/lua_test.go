@@ -97,7 +97,7 @@ func dispatchTestLine(engine *Engine, line input.Line) bool {
 	if !proceed {
 		return false
 	}
-	if err := engine.ExecuteInputLine(effective); err != nil {
+	if err := engine.ExecuteInputLine(effective, false); err != nil {
 		engine.reportError("input", err)
 		return false
 	}

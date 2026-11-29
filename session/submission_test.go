@@ -255,9 +255,9 @@ func TestSubmissionProcessesEachLineBeforeTheNextHook(t *testing.T) {
 					seen[#seen + 1] = "echo:" .. line
 				end, {priority = 10})
 				local dispatch = rune.input._execute_input_line
-				function rune.input._execute_input_line(line, mode)
+				function rune.input._execute_input_line(line, mode, hidden)
 					seen[#seen + 1] = "dispatch:" .. line
-					return dispatch(line, mode)
+					return dispatch(line, mode, hidden)
 				end
 			`); err != nil {
 				t.Fatal(err)
@@ -578,5 +578,38 @@ func TestHiddenInputStaysOutOfCompletionAndHistory(t *testing.T) {
 				assert(rune.input.get() == %q, "input after Tab: " .. rune.input.get())
 			`, want))
 		})
+	}
+}
+
+// Passwords containing command syntax (!, ;, #N, aliases, or an unknown
+// leading /) must be sent literally without leaking to scrollback, while
+// known slash commands like /disconnect still work at a password prompt.
+func TestHiddenInputSkipsCommandSyntaxAndDoesNotLeak(t *testing.T) {
+	s, net, uiMock := newTestSession(t)
+	net.connected = true
+	s.AddToHistory("look")
+	assertSessionLua(t, s.engine, `rune.alias.exact("secret", "expanded")`)
+	serverBatch(s, network.TelnetEvent{
+		Kind:    network.TelnetEventNegotiation,
+		Command: network.CmdWILL,
+		Option:  network.OptEcho,
+	})
+	uiMock.drainPrinted()
+
+	passwords := []string{"!mysecret", "!!", "a;b", "#2pass", "secret", "/notacommand"}
+	for _, pw := range passwords {
+		userInput(s, pw)
+	}
+	if got := net.drainSent(); !slices.Equal(got, passwords) {
+		t.Fatalf("sent = %q, want literal passwords %q", got, passwords)
+	}
+	if printed := uiMock.drainPrinted(); len(printed) != 0 {
+		t.Fatalf("hidden passwords leaked to output: %q", printed)
+	}
+
+	// Known slash commands still work while input is hidden.
+	userInput(s, "/disconnect")
+	if net.connected {
+		t.Fatal("/disconnect did not run while input was hidden")
 	}
 }

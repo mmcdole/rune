@@ -69,7 +69,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 			history = append(history, line.Text)
 		}
 		s.echoInput(line.Text)
-		if err := s.engine.ExecuteInputLine(line); err != nil {
+		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
 			// Execution may already have sent commands. Never retry it.
 			executionErr = fmt.Errorf("input line %d: %w", index+1, err)
 			break

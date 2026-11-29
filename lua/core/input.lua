@@ -336,13 +336,14 @@ end
 -- Does not run input hooks, expand history, echo input, record history, or dispatch
 -- slash commands. Send failures are reported by send_raw; no status is returned.
 function rune.send(input)
-    if expansion then
+    local gen = rune._watchdog_gen
+    if expansion and expansion.gen == gen then
         if not expansion.stopped then
             execute_commands(input)
         end
         return
     end
-    expansion = { depth = 0, remaining = MAX_COMMANDS, stopped = false }
+    expansion = { depth = 0, remaining = MAX_COMMANDS, stopped = false, gen = gen }
     local ok, err = pcall(execute_commands, input)
     expansion = nil
     if not ok then
@@ -350,12 +351,12 @@ function rune.send(input)
     end
 end
 
--- Process one submitted line: expand history in Command mode, then
--- run input hooks in either mode. `hidden` is true while the server hides
+-- Process one submitted line: expand history in Command mode (unless hidden),
+-- then run input hooks in either mode. `hidden` is true while the server hides
 -- input (a password prompt). Return text, or false to skip this line.
 -- Does not send, echo input, or record history; Session owns those steps.
 function rune.input._process_submitted_line(text, mode, hidden)
-    if mode == "command" then
+    if mode == "command" and not hidden then
         text = expand_history(text)
         if text == false then return false end
     end
@@ -367,9 +368,12 @@ function rune.input._process_submitted_line(text, mode, hidden)
 end
 
 -- Execute one processed line: Verbatim sends literally; Command mode
--- runs a leading slash command or executes game-command syntax.
+-- runs a leading slash command or executes game-command syntax. While the
+-- server hides input (a password prompt), known slash commands like /quit
+-- still work, and everything else is sent literally so passwords cannot
+-- expand aliases, split on separators, or echo as unknown commands.
 -- No input hooks, history expansion, input echo, or history recording here.
-function rune.input._execute_input_line(text, mode)
+function rune.input._execute_input_line(text, mode, hidden)
     if mode == "verbatim" then
         rune.send_raw(text) -- no alias or command interpretation
         return
@@ -380,9 +384,17 @@ function rune.input._execute_input_line(text, mode)
     -- instead of breaking the terminal dispatcher.
     local cmd, args = text:match("^/(%S+)%s*(.*)")
     if cmd then
-        if not rune.command.dispatch(cmd, args) then
-            rune.echo(rune.style.red("[Error]") .. " Unknown command: /" .. cmd)
+        if rune.command.dispatch(cmd, args) then
+            return
         end
+        if not hidden then
+            rune.echo(rune.style.red("[Error]") .. " Unknown command: /" .. cmd)
+            return
+        end
+    end
+
+    if hidden then
+        rune.send_raw(text)
         return
     end
 

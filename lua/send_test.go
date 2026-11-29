@@ -435,7 +435,7 @@ func TestInputRewritePreservesVerbatimMode(t *testing.T) {
 	if !proceed || effective != (input.Line{Text: "first;second", Mode: input.ModeVerbatim}) {
 		t.Fatalf("effective submission = %+v proceed=%v", effective, proceed)
 	}
-	engine.ExecuteInputLine(effective)
+	engine.ExecuteInputLine(effective, false)
 
 	assertCommands(t, host, []string{"first;second"})
 }
@@ -584,7 +584,8 @@ func head(s []string) []string {
 }
 
 // A watchdog interruption inside an expansion must not leave the expansion
-// marked active, or every later rune.send would silently join a dead one.
+// marked active, or every later rune.send would share the stale budget and
+// wedge permanently once a command fails or the budget runs out.
 func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
@@ -596,10 +597,18 @@ func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 		t.Fatal("expected the watchdog to interrupt the runaway alias")
 	}
 	host.DrainNetworkCalls()
-	if err := engine.DoString("after", `rune.send("look")`); err != nil {
+	// A full budget (#1000) would fail if the interrupted expansion leaked
+	// its remaining count (999), and a failed send would permanently set
+	// stopped=true on the leaked table.
+	host.SendErr = errNotConnected
+	if err := engine.DoString("failed", `rune.send("look")`); err != nil {
 		t.Fatal(err)
 	}
-	if got := host.DrainNetworkCalls(); len(got) != 1 || got[0] != "look" {
-		t.Fatalf("sent %q after recovery, want [look]", got)
+	host.SendErr = nil
+	if err := engine.DoString("after", `rune.send("#1000 look")`); err != nil {
+		t.Fatal(err)
+	}
+	if got := host.DrainNetworkCalls(); len(got) != 1000 {
+		t.Fatalf("sent %d commands after recovery, want 1000", len(got))
 	}
 }

@@ -52,12 +52,12 @@ func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line,
 // ExecuteInputLine executes one physical line without hooks, history, or echo.
 // Ordinary command errors are handled by Lua. An internal dispatcher failure
 // is returned to Session and must never be retried after possible side effects.
-func (e *Engine) ExecuteInputLine(line input.Line) error {
+func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
 	var found bool
 	err := e.guard(func() error {
 		var callErr error
 		_, found, callErr = e.vm.CallModule(
-			"rune.input", "_execute_input_line", 0, line.Text, line.Mode.String(),
+			"rune.input", "_execute_input_line", 0, line.Text, line.Mode.String(), hidden,
 		)
 		return callErr
 	})
