@@ -1,4 +1,4 @@
-package util
+package tui
 
 import (
 	"github.com/charmbracelet/x/ansi"

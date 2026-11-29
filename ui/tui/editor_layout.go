@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"fmt"
@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/text"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
 // unwrapped is the layout width of the command line, which scrolls
@@ -308,5 +307,5 @@ func (i *Input) padRow(view string) string {
 	if padding := i.width - ansi.StringWidth(view); padding > 0 {
 		view += strings.Repeat(" ", padding)
 	}
-	return util.ClipRow(view, i.width)
+	return ClipRow(view, i.width)
 }

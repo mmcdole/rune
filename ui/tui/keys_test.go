@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 func TestKeyToStringUsesCanonicalV2Names(t *testing.T) {
@@ -188,7 +186,7 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
 	m = next.(*Model)
-	if m.output.Mode() != widget.ModeLive {
+	if m.output.Mode() != ModeLive {
 		t.Fatal("Home scrolled the output window instead of reaching the input")
 	}
 	if pos := m.inputCtl.input.Position(); pos != 0 {
@@ -197,7 +195,7 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
 	m = next.(*Model)
-	if m.output.Mode() != widget.ModeLive {
+	if m.output.Mode() != ModeLive {
 		t.Fatal("End scrolled the output window instead of reaching the input")
 	}
 	if pos := m.inputCtl.input.Position(); pos != len(typed) {
@@ -206,13 +204,13 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyHome, Mod: tea.ModCtrl})
 	m = next.(*Model)
-	if m.output.Mode() == widget.ModeLive {
+	if m.output.Mode() == ModeLive {
 		t.Fatal("Ctrl+Home did not scroll the output window to the top")
 	}
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd, Mod: tea.ModCtrl})
 	m = next.(*Model)
-	if m.output.Mode() != widget.ModeLive {
+	if m.output.Mode() != ModeLive {
 		t.Fatal("Ctrl+End did not return the output window to live")
 	}
 	if got := m.inputCtl.input.Value(); got != typed {

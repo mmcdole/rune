@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"image"

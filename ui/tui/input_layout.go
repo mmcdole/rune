@@ -1,6 +1,8 @@
-package widget
+package tui
 
-import "image"
+import (
+	"image"
+)
 
 // InputLayoutState is a comparable description of input's geometry dependencies.
 // Cursor, selection, labels, and command-line text do not change geometry.

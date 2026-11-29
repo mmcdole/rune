@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"strings"
@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/text"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
 // rowMatcher reports all non-overlapping occurrences in a stripped line
@@ -20,10 +19,10 @@ type rowMatcher func(stripped string) [][2]int
 // wraps: every occurrence in it is carried (and highlighted), and
 // navigation steps lines.
 type SearchMatch struct {
-	Seq      uint64          // absolute line sequence number
-	Ranges   []util.ColRange // occurrences as visible columns (output window splice)
-	ByteRuns [][2]int        // occurrences as byte offsets into Stripped (list render)
-	Stripped string          // ANSI-stripped line text
+	Seq      uint64     // absolute line sequence number
+	Ranges   []ColRange // occurrences as visible columns (output window splice)
+	ByteRuns [][2]int   // occurrences as byte offsets into Stripped (list render)
+	Stripped string     // ANSI-stripped line text
 }
 
 // Col is the line column of the first occurrence, where the output
@@ -156,7 +155,7 @@ func matchBufferRow(buf *Scrollback, index int, match rowMatcher) (SearchMatch, 
 		// (ansi.StringWidth), so wide runes stay aligned.
 		start := ansi.StringWidth(stripped[:r[0]])
 		end := start + ansi.StringWidth(stripped[r[0]:r[1]])
-		m.Ranges = append(m.Ranges, util.ColRange{Start: start, End: end})
+		m.Ranges = append(m.Ranges, ColRange{Start: start, End: end})
 	}
 	return m, true
 }

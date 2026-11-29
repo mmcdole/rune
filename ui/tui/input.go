@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"image"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/style"
 )
 
 type inputOverlay uint8
@@ -27,7 +26,7 @@ type Input struct {
 	draft  bool // present the editor as the multiline draft editor
 	picker *Picker
 	search *Search
-	styles style.Styles
+	styles Styles
 
 	// State
 	submissionMode input.SubmissionMode
@@ -41,9 +40,9 @@ type Input struct {
 
 // NewInput creates the input widget. Search supplies scrollback matches and
 // navigation state; Input owns rendering, measurement, and decoration.
-func NewInput(styles style.Styles, search *Search) *Input {
+func NewInput(styles Styles, search *Search) *Input {
 	if search == nil {
-		panic("widget.NewInput requires a search widget")
+		panic("NewInput requires a search widget")
 	}
 	return &Input{
 		keys:   input.DefaultBindings(),

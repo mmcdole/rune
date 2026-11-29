@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"image"
@@ -7,7 +7,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
 // Bar renders a Lua-defined bar with left/center/right sections.
@@ -44,7 +43,7 @@ func (b *Bar) View() string {
 	}
 
 	rightPad := max(1, b.width-leftWidth-centerPad-centerWidth-rightWidth)
-	return util.ClipRow(left+strings.Repeat(" ", centerPad)+center+strings.Repeat(" ", rightPad)+right, b.width)
+	return ClipRow(left+strings.Repeat(" ", centerPad)+center+strings.Repeat(" ", rightPad)+right, b.width)
 }
 
 // SetSize applies the allocated content size.

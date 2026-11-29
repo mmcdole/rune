@@ -1,4 +1,4 @@
-package widget
+package tui
 
 // Scrollback is a ring buffer of logical lines of terminal output.
 // Lines are stored unwrapped; Output wraps them to its width on demand.

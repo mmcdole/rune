@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"fmt"
@@ -6,9 +6,6 @@ import (
 	"strings"
 
 	"github.com/mmcdole/rune/ui"
-
-	"github.com/mmcdole/rune/ui/tui/style"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
 // ScrollMode indicates whether a pane is live or scrolled back.
@@ -36,7 +33,7 @@ type Pane struct {
 	cacheValid   bool
 	cachedView   string
 	prompt       string
-	styles       style.Styles
+	styles       Styles
 	hasPlacement bool
 
 	rowMemo   []rowMemo              // wrapped row counts, indexed by seq modulo capacity
@@ -46,7 +43,7 @@ type Pane struct {
 	// and ring eviction cannot smear it onto a different line.
 	hlSet    bool
 	hlSeq    uint64
-	hlRanges []util.ColRange
+	hlRanges []ColRange
 }
 
 // rowMemo caches how many rows one line wraps to at one width.
@@ -59,7 +56,7 @@ type rowMemo struct {
 // each row covers.
 type wrappedLine struct {
 	rows  []string
-	spans []util.ColRange
+	spans []ColRange
 }
 
 // cursor addresses one wrapped row: a scrollback line index and the row
@@ -74,7 +71,7 @@ func (c cursor) before(d cursor) bool {
 }
 
 // NewPane creates a pane retaining at most capacity logical lines.
-func NewPane(name string, capacity int, styles style.Styles) *Pane {
+func NewPane(name string, capacity int, styles Styles) *Pane {
 	sb := NewScrollback(capacity)
 	return &Pane{
 		name:       name,
@@ -122,7 +119,7 @@ func (p *Pane) MeasureHeight(width, limit int) int {
 		rows++
 	}
 	for i := p.scrollback.Count() - 1; i >= 0 && rows < limit; i-- {
-		rows += util.RowCount(p.scrollback.At(i), width)
+		rows += RowCount(p.scrollback.At(i), width)
 	}
 	return min(rows, limit)
 }
@@ -134,9 +131,9 @@ func (p *Pane) Write(text string) {
 		p.onNewLines(1)
 		return
 	}
-	lines := util.SplitLines(text)
+	lines := SplitLines(text)
 	for _, line := range lines {
-		p.scrollback.Append(util.ExpandTabs(line))
+		p.scrollback.Append(ExpandTabs(line))
 	}
 	p.onNewLines(len(lines))
 }
@@ -196,13 +193,13 @@ func (p *Pane) View() string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(util.ClipRow(row, p.width))
+		b.WriteString(ClipRow(row, p.width))
 	}
 	if hasPrompt {
 		if contentHeight > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(util.ClipRow(p.prompt, p.width))
+		b.WriteString(ClipRow(p.prompt, p.width))
 	}
 	p.cachedView = b.String()
 	p.cacheValid = true
@@ -223,7 +220,7 @@ func (p *Pane) renderRows(i, first int, dst []string) {
 }
 
 func (p *Pane) highlight(line string) string {
-	return util.HighlightRanges(line, p.hlRanges, func(s string) string { return p.styles.OverlayMatch.Render(s) })
+	return HighlightRanges(line, p.hlRanges, func(s string) string { return p.styles.OverlayMatch.Render(s) })
 }
 
 // rows returns how many rows line index i wraps to at the current width.
@@ -235,7 +232,7 @@ func (p *Pane) rows(i int) int {
 	seq := p.scrollback.Seq(i)
 	memo := &p.rowMemo[seq%uint64(len(p.rowMemo))]
 	if memo.rows == 0 || memo.seq != seq || int(memo.width) != p.width {
-		*memo = rowMemo{seq: seq, width: int32(p.width), rows: int32(util.RowCount(line, p.width))}
+		*memo = rowMemo{seq: seq, width: int32(p.width), rows: int32(RowCount(line, p.width))}
 	}
 	return int(memo.rows)
 }
@@ -256,8 +253,8 @@ func (p *Pane) wrapped(i int) wrappedLine {
 		// Highlighting preserves visible text, so wrap points do not move.
 		line = p.highlight(line)
 	}
-	rows := util.WrapLine(line, p.width)
-	w := wrappedLine{rows: rows, spans: util.WrapSpans(line, rows)}
+	rows := WrapLine(line, p.width)
+	w := wrappedLine{rows: rows, spans: WrapSpans(line, rows)}
 	p.wrapCache[seq] = w
 	return w
 }
@@ -413,7 +410,7 @@ func (p *Pane) onNewLines(count int) {
 
 // SetPrompt replaces the prompt overlay.
 func (p *Pane) SetPrompt(text string) bool {
-	text = util.ExpandTabs(text)
+	text = ExpandTabs(text)
 	if p.prompt == text {
 		return false
 	}
@@ -481,7 +478,7 @@ func (p *Pane) CenterOn(seq uint64, col int) {
 
 // SetHighlight marks visible column ranges of the line with the given
 // sequence number to render restyled (search-match highlighting).
-func (p *Pane) SetHighlight(seq uint64, ranges []util.ColRange) {
+func (p *Pane) SetHighlight(seq uint64, ranges []ColRange) {
 	p.hlSet = true
 	p.hlSeq = seq
 	p.hlRanges = ranges

@@ -6,7 +6,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 func TestTerminalStateIsDeclaredOnInitialView(t *testing.T) {
@@ -81,7 +80,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	next, _ := m.Update(updateConfigMsg{Mouse: true})
 	m = next.(*Model)
 
-	if m.output.Mode() != widget.ModeLive {
+	if m.output.Mode() != ModeLive {
 		t.Fatal("expected output window to start at bottom")
 	}
 	liveBottom := m.output.SaveScroll().BottomSeq
@@ -90,7 +89,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	next, _ = m.Update(wheelUp)
 	m = next.(*Model)
 
-	if m.output.Mode() == widget.ModeLive {
+	if m.output.Mode() == ModeLive {
 		t.Fatal("wheel up did not scroll the output window")
 	}
 	if got := liveBottom - m.output.SaveScroll().BottomSeq; got != wheelScrollLines {
@@ -102,7 +101,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	next, _ = m.Update(wheelDown)
 	m = next.(*Model)
 
-	if m.output.Mode() != widget.ModeLive {
+	if m.output.Mode() != ModeLive {
 		t.Fatal("wheel down did not scroll back to bottom")
 	}
 }
@@ -118,7 +117,7 @@ func TestMouseNonWheelEventsIgnored(t *testing.T) {
 	next, _ = m.Update(click)
 	m = next.(*Model)
 
-	if m.output.Mode() != widget.ModeLive {
+	if m.output.Mode() != ModeLive {
 		t.Fatal("non-wheel mouse event moved the output window")
 	}
 }

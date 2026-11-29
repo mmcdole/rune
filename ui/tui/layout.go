@@ -4,7 +4,6 @@ import (
 	"image"
 
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 // layoutWidget supplies content measurements and renders at the allocated size.
@@ -158,7 +157,7 @@ func (m *Model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		resolved.widget, resolved.hasInput = m.input, true
 		resolved.edges = m.inputBorders(availableWidth, height)
 	case ui.LayoutTypeSeparator:
-		resolved.widget = widget.NewSeparator(node.SeparatorChar, m.styles.PaneBorder)
+		resolved.widget = NewSeparator(node.SeparatorChar, m.styles.PaneBorder)
 	case ui.LayoutTypePane:
 		// First placement creates an empty named buffer, so it remains a
 		// visible pane even before any text is written to it.

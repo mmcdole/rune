@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"unicode"
@@ -311,18 +311,6 @@ func multilineOnlyKey(msg tea.KeyPressMsg) bool {
 		matchesKey(msg, tea.KeyUp, 0) || matchesKey(msg, 'p', tea.ModCtrl) ||
 		matchesKey(msg, tea.KeyDown, 0) || matchesKey(msg, 'n', tea.ModCtrl) ||
 		matchesKey(msg, tea.KeyPgUp, 0) || matchesKey(msg, tea.KeyPgDown, 0)
-}
-
-const keyModifiers = tea.ModShift | tea.ModAlt | tea.ModCtrl |
-	tea.ModMeta | tea.ModHyper | tea.ModSuper
-
-func matchesKey(msg tea.KeyPressMsg, code rune, modifiers tea.KeyMod) bool {
-	return msg.Code == code && msg.Mod&keyModifiers == modifiers
-}
-
-func matchesEnterKey(msg tea.KeyPressMsg, modifiers tea.KeyMod) bool {
-	return (msg.Code == tea.KeyEnter || msg.Code == tea.KeyKpEnter) &&
-		msg.Mod&keyModifiers == modifiers
 }
 
 func (c *editor) moveVertical(delta, widgetWidth int) {

@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"fmt"
@@ -11,11 +11,10 @@ import (
 
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/style"
 )
 
 func newTestInput(width int) *Input {
-	styles := style.DefaultStyles()
+	styles := DefaultStyles()
 	in := NewInput(styles, NewSearch(NewScrollback(100), styles))
 	in.SetSize(width, in.MeasureHeight(width, ui.MaxLayoutCells))
 	return in
@@ -402,7 +401,7 @@ func TestInputInlinePickerSeedsFilterFromInput(t *testing.T) {
 
 func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
 	buf := newTestBuffer("a thief passes")
-	styles := style.DefaultStyles()
+	styles := DefaultStyles()
 	search := NewSearch(buf, styles)
 	in := NewInput(styles, search)
 	in.SetValue("COMMAND-DRAFT")

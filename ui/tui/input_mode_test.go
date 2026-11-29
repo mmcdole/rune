@@ -9,25 +9,23 @@ import (
 	"github.com/mmcdole/rune/input"
 	runetext "github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/style"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 // recordingSearchEffects records search calls so tests can
 // assert the settle-exactly-once invariant.
 type recordingSearchEffects struct {
 	opens    int
-	scope    widget.SearchScope
+	scope    SearchScope
 	previews []bool // ok flag of each previewSearch call
 	commits  int
 	cancels  int
 }
 
-func (r *recordingSearchEffects) openSearch() widget.SearchScope {
+func (r *recordingSearchEffects) openSearch() SearchScope {
 	r.opens++
 	return r.scope
 }
-func (r *recordingSearchEffects) previewSearch(_ widget.SearchMatch, ok bool) {
+func (r *recordingSearchEffects) previewSearch(_ SearchMatch, ok bool) {
 	r.previews = append(r.previews, ok)
 }
 func (r *recordingSearchEffects) commitSearch() { r.commits++ }
@@ -42,16 +40,16 @@ type controllerHarness struct {
 	submitted  []input.Submission
 	nextDrafts []string
 	accept     bool
-	buf        *widget.Scrollback
+	buf        *Scrollback
 }
 
 func newControllerHarness() *controllerHarness {
 	h := &controllerHarness{
 		accept: true,
-		buf:    widget.NewScrollback(100),
+		buf:    NewScrollback(100),
 	}
-	styles := style.DefaultStyles()
-	draftInput := widget.NewInput(styles, widget.NewSearch(h.buf, styles))
+	styles := DefaultStyles()
+	draftInput := NewInput(styles, NewSearch(h.buf, styles))
 	h.ctl = &inputController{input: draftInput, host: h}
 	return h
 }

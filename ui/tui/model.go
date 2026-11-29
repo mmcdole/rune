@@ -12,8 +12,6 @@ import (
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/style"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 // Model is the main Bubble Tea model for the TUI. It routes messages
@@ -21,12 +19,12 @@ import (
 // inputController; layout planning and canvas rendering are separate.
 type Model struct {
 	// Layout
-	bars   map[string]*widget.Bar // bar namespace
-	styles style.Styles
+	bars   map[string]*Bar // bar namespace
+	styles Styles
 
 	// Widgets
-	output *widget.Pane
-	input  *widget.Input
+	output *Pane
+	input  *Input
 	panes  map[string]pane
 
 	// Input-mode state machine (normal / modal picker / inline picker / search)
@@ -69,17 +67,17 @@ type Model struct {
 
 // NewModel creates a new TUI model.
 func NewModel(events chan<- ui.UIEvent) *Model {
-	styles := style.DefaultStyles()
-	output := widget.NewPane(ui.OutputPaneName, 100000, styles)
-	search := widget.NewSearch(output.Scrollback(), styles)
-	input := widget.NewInput(styles, search)
+	styles := DefaultStyles()
+	output := NewPane(ui.OutputPaneName, 100000, styles)
+	search := NewSearch(output.Scrollback(), styles)
+	input := NewInput(styles, search)
 
 	m := &Model{
 		output:      output,
 		input:       input,
 		panes:       map[string]pane{ui.OutputPaneName: output},
 		events:      events,
-		bars:        make(map[string]*widget.Bar),
+		bars:        make(map[string]*Bar),
 		borderCells: make(map[string]*uv.Cell),
 		styles:      styles,
 		layout:      ui.DefaultLayoutTree(),
@@ -253,7 +251,7 @@ func (m *Model) syncBars(content map[string]ui.BarContent) (changed, layout bool
 	for name, barContent := range content {
 		bar, exists := m.bars[name]
 		if !exists {
-			bar = new(widget.Bar)
+			bar = new(Bar)
 			m.bars[name] = bar
 			changed = true
 		}
@@ -383,7 +381,7 @@ func (m *Model) showWarning(message string) {
 // simply still unreported - so it reports false and the caller retries.
 func (m *Model) reportScrollState() bool {
 	state := ui.ScrollStateChangedMsg{
-		Scrolled: m.output.Mode() != widget.ModeLive,
+		Scrolled: m.output.Mode() != ModeLive,
 		NewLines: m.output.NewLineCount(),
 	}
 	if state == m.reportedScroll {

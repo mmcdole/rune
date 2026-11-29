@@ -1,6 +1,8 @@
-package style
+package tui
 
-import "charm.land/lipgloss/v2"
+import (
+	"charm.land/lipgloss/v2"
+)
 
 // Styles holds the lipgloss styles the widgets render with. Server
 // output and bar/status text arrive pre-styled from Lua (rune.style);

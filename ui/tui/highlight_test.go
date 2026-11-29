@@ -1,6 +1,8 @@
-package util
+package tui
 
-import "testing"
+import (
+	"testing"
+)
 
 // tag makes expectations readable: the "style" wraps the match in
 // visible markers instead of escape codes.
