@@ -286,6 +286,10 @@ local MAX_COMMANDS = 1000 -- commands one top-level send may run
 -- runs, e.g. from an alias function, joins it instead of starting fresh.
 local expansion
 
+rune._on_watchdog_reset(function()
+    expansion = nil
+end)
+
 local function stop_expansion(message)
     expansion.stopped = true
     rune.echo(rune.style.red("[Error]") .. " " .. message)
@@ -336,14 +340,13 @@ end
 -- Does not run input hooks, expand history, echo input, record history, or dispatch
 -- slash commands. Send failures are reported by send_raw; no status is returned.
 function rune.send(input)
-    local gen = rune._watchdog_gen
-    if expansion and expansion.gen == gen then
+    if expansion then
         if not expansion.stopped then
             execute_commands(input)
         end
         return
     end
-    expansion = { depth = 0, remaining = MAX_COMMANDS, stopped = false, gen = gen }
+    expansion = { depth = 0, remaining = MAX_COMMANDS, stopped = false }
     local ok, err = pcall(execute_commands, input)
     expansion = nil
     if not ok then

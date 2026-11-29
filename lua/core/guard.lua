@@ -10,7 +10,7 @@
 --   rune.guarded_call(label, data, fn, ...)  -- run fn protected; ok, result
 --   rune.caller_source()                     -- "file:line" of the user frame
 --   rune._raise(message)                     -- error at the user's frame
---   rune._watchdog_gen                       -- bumped on watchdog interruption
+--   rune._on_watchdog_reset(fn)              -- register cleanup for watchdog aborts
 --
 -- Notes:
 --   Three consecutive failures disable an entry; one watchdog interruption
@@ -71,16 +71,22 @@ function rune.guarded_call(label, data, fn, ...)
     return false, nil
 end
 
--- Bumped whenever the watchdog interrupts a Lua entry, so scoped state
--- (such as rune.send's expansion budget) can detect stale state without
--- relying on pcall cleanup that an interrupted VM skips.
-rune._watchdog_gen = 0
+-- Cleanup callbacks for call-scoped Lua state (such as rune.send's expansion
+-- budget) that pcall teardown cannot reach when the watchdog interrupts a VM
+-- entry.
+local reset_hooks = {}
+
+function rune._on_watchdog_reset(fn)
+    reset_hooks[#reset_hooks + 1] = fn
+end
 
 -- INTERNAL: called by Go under a fresh deadline after the watchdog
 -- interrupts a Lua entry. The interrupted guarded_call never reached its
 -- own check; the innermost active entry is the callback that was running.
 function rune._quarantine_runaway()
-    rune._watchdog_gen = rune._watchdog_gen + 1
+    for i = 1, #reset_hooks do
+        reset_hooks[i]()
+    end
     local depth = #active_entries
     local label, data = active_labels[depth], active_entries[depth]
     active_labels, active_entries = {}, {}
