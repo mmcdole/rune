@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Layout limits keep malformed or generated configuration from creating
@@ -308,25 +308,22 @@ func (t LayoutTree) WithPaneVisibility(name string, visible bool) (updated Layou
 	return t.withVisibility(paneMatch(name), visible)
 }
 
-// ValidateLayoutTree validates structural shape and constraints. Widget
-// registration and application-level requirements, such as the mandatory input
-// input widget, belong to the loader.
+// ValidateLayoutTree validates structural shape and constraints in one pass.
+// Application-level requirements, such as the mandatory input widget, belong
+// to the loader.
 func ValidateLayoutTree(tree LayoutTree) error {
 	state := layoutValidation{
 		ids:       make(map[string]string),
 		resources: make(map[layoutResourceKey]string),
 	}
-	if err := state.node(tree.Root, "root", 0, true, ""); err != nil {
-		return err
-	}
-	_, err := validateRegionContents(tree.Root, "root")
-	return err
+	return state.node(tree.Root, "root", 0, true, "")
 }
 
 type layoutValidation struct {
 	ids       map[string]string
 	resources map[layoutResourceKey]string
 	nodes     int
+	inputs    int // input leaves seen so far, for the hidden-region check
 }
 
 type layoutResourceKey struct {
@@ -403,13 +400,22 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 		if node.Title != nil || node.Border != "" || node.SeparatorChar != "" {
 			return fmt.Errorf("%s: title, border, and separator char are only valid on leaves", path)
 		}
+		inputsBefore := v.inputs
 		for i, child := range node.Children {
 			childPath := fmt.Sprintf("%s.children[%d]", path, i+1)
 			if err := v.node(child, childPath, depth+1, false, node.Type); err != nil {
 				return err
 			}
 		}
+		// The region API refuses to hide a region holding the input at
+		// runtime; a layout cannot declare one hidden either.
+		if node.Hidden && v.inputs > inputsBefore {
+			return fmt.Errorf("%s: region %q contains input and cannot be hidden", path, node.ID)
+		}
 		return nil
+	}
+	if node.Type == LayoutTypeInput {
+		v.inputs++
 	}
 
 	if len(node.Children) != 0 {
@@ -442,7 +448,7 @@ func validateLeafFields(node LayoutNode, path string) error {
 		if node.Title != nil || node.Border != "" {
 			return fmt.Errorf("%s: title and border are only valid on pane leaves", path)
 		}
-		if node.SeparatorChar != "" && runewidth.StringWidth(node.SeparatorChar) != 1 {
+		if node.SeparatorChar != "" && ansi.StringWidth(node.SeparatorChar) != 1 {
 			return fmt.Errorf("%s.char must occupy exactly one terminal cell", path)
 		}
 	case LayoutTypeInput, LayoutTypeBar:
@@ -455,28 +461,8 @@ func validateLeafFields(node LayoutNode, path string) error {
 	return nil
 }
 
-// validateRegionContents keeps the input widget reachable. A region may
-// carry an id while it contains input, so ids stay usable as plain handles,
-// but it cannot be declared hidden while it does. The region API refuses to
-// hide such a region at runtime for the same reason.
-func validateRegionContents(node LayoutNode, path string) (containsInput bool, err error) {
-	containsInput = node.Type == LayoutTypeInput
-	for i, child := range node.Children {
-		childPath := fmt.Sprintf("%s.children[%d]", path, i+1)
-		childContainsInput, err := validateRegionContents(child, childPath)
-		if err != nil {
-			return false, err
-		}
-		containsInput = containsInput || childContainsInput
-	}
-	if node.ID != "" && node.Hidden && containsInput {
-		return false, fmt.Errorf("%s: region %q contains input and cannot be hidden", path, node.ID)
-	}
-	return containsInput, nil
-}
-
 // RegionContainsInput reports whether the identified region holds the input
-// input widget at any depth. Such a region exists and may be shown or queried,
+// widget at any depth. Such a region exists and may be shown or queried,
 // but hiding it would make the input widget unreachable.
 func (t LayoutTree) RegionContainsInput(id string) (containsInput, found bool) {
 	if id == "" {
