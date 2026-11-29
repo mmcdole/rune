@@ -194,7 +194,7 @@ All leaves implement the layout-owned `layoutWidget` interface: minimum size,
 bounded height measurement, size application, and `View`. Named panes also expose
 text and scroll operations.
 The model owns their map and creates missing panes on first write or placement.
-Every named pane is a `widget.Pane`; the reserved `output` entry is the one
+Every named pane is a `Pane`; the reserved `output` entry is the one
 created at startup with a larger capacity, not a controller wrapping another
 widget. A pane owns its prompt, scrolling, wrapping, and `Scrollback`, the
 bounded ring of retained logical lines. It wraps only the lines it shows, so a
@@ -415,8 +415,7 @@ carry the Lua generation that created their callback; a result from before
 - `timer/`: Timer scheduling service
 - `version/`: Version number, single-sourced for `/version` and TTYPE/MNES
 - `ui/`: UI interface and messages
-  - `tui/`: Bubble Tea implementation
-  - `tui/widget/`: Reusable widgets (Input, Output, Pane, Picker, Search, Bar)
+  - `tui/`: Bubble Tea implementation: model, layout, rendering, and widgets (Input, Pane, Picker, Search, Bar)
 
 ### Drafts, submissions, and lines
 

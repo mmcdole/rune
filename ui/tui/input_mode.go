@@ -7,7 +7,6 @@ import (
 
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 // inputMode represents the current input handling mode.
@@ -27,8 +26,8 @@ type inputHost interface {
 	notifySession(ui.UIEvent)
 	submit(ui.InputSubmittedMsg) bool
 	handleScrollKey(tea.KeyPressMsg) bool
-	openSearch() widget.SearchScope
-	previewSearch(widget.SearchMatch, bool)
+	openSearch() searchScope
+	previewSearch(searchMatch, bool)
 	commitSearch()
 	cancelSearch()
 }
@@ -40,7 +39,7 @@ type inputHost interface {
 // also reports user edits and applied-state acknowledgments so Session can
 // keep its draft mirror aligned without repeating script callbacks.
 type inputController struct {
-	input *widget.Input
+	input *inputField
 
 	// Picker callbacks belong to the Session contract, not the widget.
 	pickerCB      int  // Lua callback ID to settle on close

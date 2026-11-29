@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"fmt"
@@ -6,27 +6,16 @@ import (
 	"strings"
 
 	"github.com/mmcdole/rune/ui"
-
-	"github.com/mmcdole/rune/ui/tui/style"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
-// ScrollMode indicates whether a pane is live or scrolled back.
-type ScrollMode int
-
-const (
-	ModeLive ScrollMode = iota
-	ModeScrolled
-)
-
-// Pane is a named, scrollable text buffer: scrollback, prompt, and scrolling.
-// Scrollback holds logical lines; Pane wraps the ones it shows at its current
-// width, so a width change reflows history. The reserved output pane also
+// pane is a named, scrollable text buffer: scrollback, prompt, and scrolling.
+// Its scrollback holds logical lines; the pane wraps the ones it shows at its
+// current width, so a width change reflows history. The reserved output pane also
 // carries the server prompt and search highlighting. Whether and where a pane
 // appears on screen is placement state owned by the layout tree.
-type Pane struct {
+type pane struct {
 	name         string
-	scrollback   *Scrollback
+	scrollback   *scrollback
 	live         bool   // tailing the newest row; otherwise scrolled to the anchor
 	anchorSeq    uint64 // line holding the bottom visible row while scrolled
 	anchorCol    int    // column where that row starts within its line
@@ -36,7 +25,7 @@ type Pane struct {
 	cacheValid   bool
 	cachedView   string
 	prompt       string
-	styles       style.Styles
+	styles       styleSet
 	hasPlacement bool
 
 	rowMemo   []rowMemo              // wrapped row counts, indexed by seq modulo capacity
@@ -46,7 +35,7 @@ type Pane struct {
 	// and ring eviction cannot smear it onto a different line.
 	hlSet    bool
 	hlSeq    uint64
-	hlRanges []util.ColRange
+	hlRanges []colRange
 }
 
 // rowMemo caches how many rows one line wraps to at one width.
@@ -59,7 +48,7 @@ type rowMemo struct {
 // each row covers.
 type wrappedLine struct {
 	rows  []string
-	spans []util.ColRange
+	spans []colRange
 }
 
 // cursor addresses one wrapped row: a scrollback line index and the row
@@ -73,10 +62,10 @@ func (c cursor) before(d cursor) bool {
 	return c.line < d.line || (c.line == d.line && c.row < d.row)
 }
 
-// NewPane creates a pane retaining at most capacity logical lines.
-func NewPane(name string, capacity int, styles style.Styles) *Pane {
-	sb := NewScrollback(capacity)
-	return &Pane{
+// newPane creates a pane retaining at most capacity logical lines.
+func newPane(name string, capacity int, styles styleSet) *pane {
+	sb := newScrollback(capacity)
+	return &pane{
 		name:       name,
 		scrollback: sb,
 		live:       true,
@@ -87,13 +76,13 @@ func NewPane(name string, capacity int, styles style.Styles) *Pane {
 	}
 }
 
-func (p *Pane) Scrollback() *Scrollback { return p.scrollback }
-func (p *Pane) Width() int              { return p.width }
-func (p *Pane) Prompt() string          { return p.prompt }
+func (p *pane) Scrollback() *scrollback { return p.scrollback }
+func (p *pane) Width() int              { return p.width }
+func (p *pane) Prompt() string          { return p.prompt }
 
 // Title is the pane's default header: its name plus a scroll indicator while
 // scrolled. The output pane has no default header.
-func (p *Pane) Title() string {
+func (p *pane) Title() string {
 	switch {
 	case p.name == ui.OutputPaneName:
 		return ""
@@ -108,7 +97,7 @@ func (p *Pane) Title() string {
 
 // MinimumSize keeps one row of server output under layout pressure; other
 // panes may collapse.
-func (p *Pane) MinimumSize() image.Point {
+func (p *pane) MinimumSize() image.Point {
 	if p.name == ui.OutputPaneName {
 		return image.Pt(0, 1)
 	}
@@ -116,32 +105,32 @@ func (p *Pane) MinimumSize() image.Point {
 }
 
 // MeasureHeight counts wrapped rows at width only until the layout's height budget is met.
-func (p *Pane) MeasureHeight(width, limit int) int {
+func (p *pane) MeasureHeight(width, limit int) int {
 	rows := 0
 	if p.prompt != "" {
 		rows++
 	}
 	for i := p.scrollback.Count() - 1; i >= 0 && rows < limit; i-- {
-		rows += util.RowCount(p.scrollback.At(i), width)
+		rows += rowCount(p.scrollback.At(i), width)
 	}
 	return min(rows, limit)
 }
 
 // Write appends logical lines. Wrapping happens at render time.
-func (p *Pane) Write(text string) {
+func (p *pane) Write(text string) {
 	if !strings.ContainsAny(text, "\r\n\t") {
 		p.scrollback.Append(text)
 		p.onNewLines(1)
 		return
 	}
-	lines := util.SplitLines(text)
+	lines := splitLines(text)
 	for _, line := range lines {
-		p.scrollback.Append(util.ExpandTabs(line))
+		p.scrollback.Append(expandTabs(line))
 	}
 	p.onNewLines(len(lines))
 }
 
-func (p *Pane) CommitPrompt(text string) bool {
+func (p *pane) CommitPrompt(text string) bool {
 	changed := text != "" || p.prompt != ""
 	if text != "" {
 		p.Write(text)
@@ -152,14 +141,14 @@ func (p *Pane) CommitPrompt(text string) bool {
 
 // SetFallbackSize supplies initial geometry until the pane has a real placement.
 // Hiding a previously placed pane retains its last placement geometry.
-func (p *Pane) SetFallbackSize(width, height int) {
+func (p *pane) SetFallbackSize(width, height int) {
 	if !p.hasPlacement && width > 0 {
 		p.resize(width, max(1, height))
 	}
 }
 
 // View renders and caches the current scrollback window without changing scroll state.
-func (p *Pane) View() string {
+func (p *pane) View() string {
 	if p.cacheValid {
 		return p.cachedView
 	}
@@ -196,13 +185,13 @@ func (p *Pane) View() string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(util.ClipRow(row, p.width))
+		b.WriteString(clipRow(row, p.width))
 	}
 	if hasPrompt {
 		if contentHeight > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(util.ClipRow(p.prompt, p.width))
+		b.WriteString(clipRow(p.prompt, p.width))
 	}
 	p.cachedView = b.String()
 	p.cacheValid = true
@@ -210,7 +199,7 @@ func (p *Pane) View() string {
 }
 
 // renderRows fills dst with the wrapped rows of line index i starting at row first.
-func (p *Pane) renderRows(i, first int, dst []string) {
+func (p *pane) renderRows(i, first int, dst []string) {
 	if p.rows(i) > 1 {
 		copy(dst, p.wrapped(i).rows[first:])
 		return
@@ -222,12 +211,12 @@ func (p *Pane) renderRows(i, first int, dst []string) {
 	dst[0] = line
 }
 
-func (p *Pane) highlight(line string) string {
-	return util.HighlightRanges(line, p.hlRanges, func(s string) string { return p.styles.OverlayMatch.Render(s) })
+func (p *pane) highlight(line string) string {
+	return highlightRanges(line, p.hlRanges, func(s string) string { return p.styles.OverlayMatch.Render(s) })
 }
 
 // rows returns how many rows line index i wraps to at the current width.
-func (p *Pane) rows(i int) int {
+func (p *pane) rows(i int) int {
 	line := p.scrollback.At(i)
 	if p.width < 1 || len(line) <= p.width {
 		return 1
@@ -235,7 +224,7 @@ func (p *Pane) rows(i int) int {
 	seq := p.scrollback.Seq(i)
 	memo := &p.rowMemo[seq%uint64(len(p.rowMemo))]
 	if memo.rows == 0 || memo.seq != seq || int(memo.width) != p.width {
-		*memo = rowMemo{seq: seq, width: int32(p.width), rows: int32(util.RowCount(line, p.width))}
+		*memo = rowMemo{seq: seq, width: int32(p.width), rows: int32(rowCount(line, p.width))}
 	}
 	return int(memo.rows)
 }
@@ -243,7 +232,7 @@ func (p *Pane) rows(i int) int {
 // wrapped splits line index i into rows at the current width. Lines are
 // cached while they stay on screen, so redrawing a very long line does
 // not rewrap it every frame.
-func (p *Pane) wrapped(i int) wrappedLine {
+func (p *pane) wrapped(i int) wrappedLine {
 	seq := p.scrollback.Seq(i)
 	if w, ok := p.wrapCache[seq]; ok {
 		return w
@@ -256,14 +245,14 @@ func (p *Pane) wrapped(i int) wrappedLine {
 		// Highlighting preserves visible text, so wrap points do not move.
 		line = p.highlight(line)
 	}
-	rows := util.WrapLine(line, p.width)
-	w := wrappedLine{rows: rows, spans: util.WrapSpans(line, rows)}
+	rows := wrapLine(line, p.width)
+	w := wrappedLine{rows: rows, spans: wrapSpans(line, rows)}
 	p.wrapCache[seq] = w
 	return w
 }
 
 // rowAt returns the row of line index i that contains column col.
-func (p *Pane) rowAt(i, col int) int {
+func (p *pane) rowAt(i, col int) int {
 	if col <= 0 || p.rows(i) == 1 {
 		return 0
 	}
@@ -277,7 +266,7 @@ func (p *Pane) rowAt(i, col int) int {
 }
 
 // colOf returns the line column where row c starts.
-func (p *Pane) colOf(c cursor) int {
+func (p *pane) colOf(c cursor) int {
 	if c.row == 0 {
 		return 0
 	}
@@ -285,13 +274,13 @@ func (p *Pane) colOf(c cursor) int {
 }
 
 // newest is the last row of the newest line.
-func (p *Pane) newest() cursor {
+func (p *pane) newest() cursor {
 	n := p.scrollback.Count() - 1
 	return cursor{n, p.rows(n) - 1}
 }
 
 // up moves c toward older rows by n, stopping at the oldest row.
-func (p *Pane) up(c cursor, n int) cursor {
+func (p *pane) up(c cursor, n int) cursor {
 	for n > 0 {
 		if c.row >= n {
 			c.row -= n
@@ -310,7 +299,7 @@ func (p *Pane) up(c cursor, n int) cursor {
 }
 
 // down moves c toward newer rows by n, stopping at the newest row.
-func (p *Pane) down(c cursor, n int) cursor {
+func (p *pane) down(c cursor, n int) cursor {
 	last := p.scrollback.Count() - 1
 	for n > 0 {
 		rest := p.rows(c.line) - 1 - c.row
@@ -332,7 +321,7 @@ func (p *Pane) down(c cursor, n int) cursor {
 
 // clamp keeps a scrolled bottom row low enough that the window stays
 // full, and reports live once it reaches the newest row.
-func (p *Pane) clamp(c cursor) (cursor, bool) {
+func (p *pane) clamp(c cursor) (cursor, bool) {
 	if p.scrollback.Count() == 0 {
 		return cursor{}, true
 	}
@@ -348,7 +337,7 @@ func (p *Pane) clamp(c cursor) (cursor, bool) {
 
 // resolve maps the stored anchor onto the current width. An evicted
 // anchor pins to the oldest full window.
-func (p *Pane) resolve() (cursor, bool) {
+func (p *pane) resolve() (cursor, bool) {
 	if p.scrollback.Count() == 0 {
 		return cursor{}, true
 	}
@@ -360,7 +349,7 @@ func (p *Pane) resolve() (cursor, bool) {
 
 // locate finds the row holding column col of the line with sequence seq,
 // or the oldest row when that line has been evicted.
-func (p *Pane) locate(seq uint64, col int) cursor {
+func (p *pane) locate(seq uint64, col int) cursor {
 	if idx, ok := p.scrollback.IndexOf(seq); ok {
 		return cursor{idx, p.rowAt(idx, col)}
 	}
@@ -368,7 +357,7 @@ func (p *Pane) locate(seq uint64, col int) cursor {
 }
 
 // setCursor makes c the bottom visible row, or returns to live at the newest row.
-func (p *Pane) setCursor(c cursor) {
+func (p *pane) setCursor(c cursor) {
 	c, live := p.clamp(c)
 	p.live = live
 	if live {
@@ -381,14 +370,14 @@ func (p *Pane) setCursor(c cursor) {
 }
 
 // SetSize applies window dimensions and clamps the scroll position.
-func (p *Pane) SetSize(width, height int) {
+func (p *pane) SetSize(width, height int) {
 	p.hasPlacement = true
 	p.resize(width, height)
 }
 
 // resize keeps the same text at the bottom of a scrolled window: the
 // anchor names a line and column, which survive rewrapping.
-func (p *Pane) resize(width, height int) {
+func (p *pane) resize(width, height int) {
 	if width != p.width || height != p.height {
 		if width != p.width {
 			clear(p.wrapCache)
@@ -404,7 +393,7 @@ func (p *Pane) resize(width, height int) {
 
 // onNewLines is called when lines are appended to the scrollback. A
 // scrolled window stays anchored to its line.
-func (p *Pane) onNewLines(count int) {
+func (p *pane) onNewLines(count int) {
 	if !p.live {
 		p.newLines += count
 	}
@@ -412,8 +401,8 @@ func (p *Pane) onNewLines(count int) {
 }
 
 // SetPrompt replaces the prompt overlay.
-func (p *Pane) SetPrompt(text string) bool {
-	text = util.ExpandTabs(text)
+func (p *pane) SetPrompt(text string) bool {
+	text = expandTabs(text)
 	if p.prompt == text {
 		return false
 	}
@@ -423,21 +412,21 @@ func (p *Pane) SetPrompt(text string) bool {
 }
 
 // PageUp scrolls up one page.
-func (p *Pane) PageUp() {
+func (p *pane) PageUp() {
 	if rows := p.height - 1; rows > 0 {
 		p.ScrollUp(rows)
 	}
 }
 
 // PageDown scrolls down one page.
-func (p *Pane) PageDown() {
+func (p *pane) PageDown() {
 	if rows := p.height - 1; rows > 0 {
 		p.ScrollDown(rows)
 	}
 }
 
 // ScrollUp scrolls up by the given rows (toward older content).
-func (p *Pane) ScrollUp(rows int) {
+func (p *pane) ScrollUp(rows int) {
 	if rows <= 0 || p.scrollback.Count() == 0 {
 		return
 	}
@@ -446,7 +435,7 @@ func (p *Pane) ScrollUp(rows int) {
 }
 
 // ScrollDown scrolls down by the given rows (toward newer content).
-func (p *Pane) ScrollDown(rows int) {
+func (p *pane) ScrollDown(rows int) {
 	if rows <= 0 || p.live {
 		return
 	}
@@ -455,14 +444,14 @@ func (p *Pane) ScrollDown(rows int) {
 }
 
 // ScrollToBottom returns to live mode.
-func (p *Pane) ScrollToBottom() {
+func (p *pane) ScrollToBottom() {
 	p.live = true
 	p.newLines = 0
 	p.cacheValid = false
 }
 
 // ScrollToTop scrolls to the oldest line.
-func (p *Pane) ScrollToTop() {
+func (p *pane) ScrollToTop() {
 	if p.scrollback.Count() == 0 {
 		return
 	}
@@ -472,7 +461,7 @@ func (p *Pane) ScrollToTop() {
 // CenterOn scrolls so the row holding column col of the line with the
 // given sequence number sits vertically centered (as close as clamping
 // allows). An evicted line pins to the oldest surviving window.
-func (p *Pane) CenterOn(seq uint64, col int) {
+func (p *pane) CenterOn(seq uint64, col int) {
 	if p.scrollback.Count() == 0 {
 		return
 	}
@@ -481,7 +470,7 @@ func (p *Pane) CenterOn(seq uint64, col int) {
 
 // SetHighlight marks visible column ranges of the line with the given
 // sequence number to render restyled (search-match highlighting).
-func (p *Pane) SetHighlight(seq uint64, ranges []util.ColRange) {
+func (p *pane) SetHighlight(seq uint64, ranges []colRange) {
 	p.hlSet = true
 	p.hlSeq = seq
 	p.hlRanges = ranges
@@ -490,7 +479,7 @@ func (p *Pane) SetHighlight(seq uint64, ranges []util.ColRange) {
 }
 
 // ClearHighlight removes the search-match highlight.
-func (p *Pane) ClearHighlight() {
+func (p *pane) ClearHighlight() {
 	if p.hlSet {
 		p.hlSet = false
 		p.hlRanges = nil
@@ -501,7 +490,7 @@ func (p *Pane) ClearHighlight() {
 
 // Clear empties scrollback and resets scrolling and highlighting.
 // The live prompt remains visible.
-func (p *Pane) Clear() {
+func (p *pane) Clear() {
 	p.scrollback.Clear()
 	clear(p.wrapCache)
 	p.live = true
@@ -511,20 +500,20 @@ func (p *Pane) Clear() {
 	p.cacheValid = false
 }
 
-// ScrollPos is a sequence-anchored snapshot of a pane's window position.
+// scrollPos is a sequence-anchored snapshot of a pane's window position.
 // It names the bottom visible row by line and starting column, which
 // survive both appends and rewrapping at a new width.
-type ScrollPos struct {
+type scrollPos struct {
 	BottomSeq uint64 // sequence of the line holding the bottom visible row
 	BottomCol int    // column where that row starts within its line
-	Mode      ScrollMode
+	Live      bool
 	NewLines  int
 	Appended  uint64 // scrollback append counter at save time
 }
 
 // SaveScroll captures the current position for a later RestoreScroll.
-func (p *Pane) SaveScroll() ScrollPos {
-	pos := ScrollPos{Mode: p.Mode(), NewLines: p.newLines, Appended: p.scrollback.appended}
+func (p *pane) SaveScroll() scrollPos {
+	pos := scrollPos{Live: p.live, NewLines: p.newLines, Appended: p.scrollback.appended}
 	if p.scrollback.Count() > 0 {
 		c, _ := p.resolve()
 		pos.BottomSeq = p.scrollback.Seq(c.line)
@@ -538,8 +527,8 @@ func (p *Pane) SaveScroll() ScrollPos {
 // itself a position); a scrolled snapshot re-anchors on the saved
 // bottom row, counting lines that arrived meanwhile into NewLineCount,
 // and pins to the oldest surviving window if the line was evicted.
-func (p *Pane) RestoreScroll(pos ScrollPos) {
-	if pos.Mode == ModeLive || p.scrollback.Count() == 0 {
+func (p *pane) RestoreScroll(pos scrollPos) {
+	if pos.Live || p.scrollback.Count() == 0 {
 		p.ScrollToBottom()
 		return
 	}
@@ -549,15 +538,10 @@ func (p *Pane) RestoreScroll(pos ScrollPos) {
 	}
 }
 
-// Mode returns the current scroll mode.
-func (p *Pane) Mode() ScrollMode {
-	if p.live {
-		return ModeLive
-	}
-	return ModeScrolled
-}
+// Live reports whether the pane is tailing its newest row.
+func (p *pane) Live() bool { return p.live }
 
 // NewLineCount returns lines added while scrolled.
-func (p *Pane) NewLineCount() int {
+func (p *pane) NewLineCount() int {
 	return p.newLines
 }

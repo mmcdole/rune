@@ -121,7 +121,7 @@ func (m *Model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 		if leaf.node.Type != ui.LayoutTypePane || leaf.edges&borderTop == 0 {
 			continue
 		}
-		title := leaf.widget.(pane).Title()
+		title := leaf.widget.(namedPane).Title()
 		if leaf.node.Title != nil {
 			title = *leaf.node.Title
 		}

@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"strings"
@@ -7,56 +7,54 @@ import (
 
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/style"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
-// PickerConfig holds picker configuration.
-type PickerConfig struct {
+// pickerConfig holds picker configuration.
+type pickerConfig struct {
 	MaxVisible int
 	Header     string
 	EmptyText  string
 }
 
-// Picker is a fuzzy-filtering selector for PickerItems.
-type Picker struct {
+// picker is a fuzzy-filtering selector for PickerItems.
+type picker struct {
 	items     []ui.PickerItem
 	filtered  []ui.PickerItem
-	matches   []util.Match
+	matches   []fuzzyMatch
 	query     string
 	selected  int
 	scrollOff int
-	config    PickerConfig
-	styles    style.Styles
+	config    pickerConfig
+	styles    styleSet
 }
 
-// NewPicker creates a new picker.
-func NewPicker(config PickerConfig, styles style.Styles) *Picker {
+// newPicker creates a new picker.
+func newPicker(config pickerConfig, styles styleSet) *picker {
 	if config.MaxVisible == 0 {
 		config.MaxVisible = 10
 	}
 	if config.EmptyText == "" {
 		config.EmptyText = "No matches"
 	}
-	return &Picker{
+	return &picker{
 		config: config,
 		styles: styles,
 	}
 }
 
 // SetItems sets the items to filter.
-func (p *Picker) SetItems(items []ui.PickerItem) {
+func (p *picker) SetItems(items []ui.PickerItem) {
 	p.items = items
 	p.Reset()
 }
 
 // SetHeader updates the header text.
-func (p *Picker) SetHeader(header string) {
+func (p *picker) SetHeader(header string) {
 	p.config.Header = header
 }
 
 // Query returns the current filter query.
-func (p *Picker) Query() string {
+func (p *picker) Query() string {
 	return p.query
 }
 
@@ -69,7 +67,7 @@ func filterValue(item ui.PickerItem) string {
 }
 
 // Filter updates the filtered list based on query.
-func (p *Picker) Filter(query string) {
+func (p *picker) Filter(query string) {
 	p.query = query
 
 	if query == "" {
@@ -86,7 +84,7 @@ func (p *Picker) Filter(query string) {
 		searchStrings[i] = filterValue(item)
 	}
 
-	rawMatches := util.FuzzyFilter(query, searchStrings)
+	rawMatches := fuzzyFilter(query, searchStrings)
 
 	p.filtered = make([]ui.PickerItem, len(rawMatches))
 	p.matches = rawMatches
@@ -102,7 +100,7 @@ func (p *Picker) Filter(query string) {
 }
 
 // SelectUp moves selection up with wraparound.
-func (p *Picker) SelectUp() {
+func (p *picker) SelectUp() {
 	if len(p.filtered) == 0 {
 		return
 	}
@@ -114,7 +112,7 @@ func (p *Picker) SelectUp() {
 }
 
 // SelectDown moves selection down with wraparound.
-func (p *Picker) SelectDown() {
+func (p *picker) SelectDown() {
 	if len(p.filtered) == 0 {
 		return
 	}
@@ -125,7 +123,7 @@ func (p *Picker) SelectDown() {
 	p.adjustScroll()
 }
 
-func (p *Picker) adjustScroll() {
+func (p *picker) adjustScroll() {
 	if p.selected < p.scrollOff {
 		p.scrollOff = p.selected
 	} else if p.selected >= p.scrollOff+p.config.MaxVisible {
@@ -134,7 +132,7 @@ func (p *Picker) adjustScroll() {
 }
 
 // Reset clears the picker state.
-func (p *Picker) Reset() {
+func (p *picker) Reset() {
 	p.query = ""
 	p.filtered = p.items
 	p.matches = nil
@@ -143,7 +141,7 @@ func (p *Picker) Reset() {
 }
 
 // Selected returns the currently selected item.
-func (p *Picker) Selected() (ui.PickerItem, bool) {
+func (p *picker) Selected() (ui.PickerItem, bool) {
 	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {
 		return ui.PickerItem{}, false
 	}
@@ -151,17 +149,17 @@ func (p *Picker) Selected() (ui.PickerItem, bool) {
 }
 
 // resultHeight excludes the query and decoration owned by the input widget.
-func (p *Picker) resultHeight() int {
+func (p *picker) resultHeight() int {
 	return max(1, min(len(p.filtered), p.config.MaxVisible))
 }
 
-func (p *Picker) resultRows(width, height int) []string {
+func (p *picker) resultRows(width, height int) []string {
 	if height <= 0 {
 		return nil
 	}
 	rows := make([]string, height)
 	if len(p.filtered) == 0 {
-		rows[0] = util.ClipRow(p.styles.Muted.Render("  "+text.VisualizeTerminalControls(p.config.EmptyText, false)), width)
+		rows[0] = clipRow(p.styles.Muted.Render("  "+text.VisualizeTerminalControls(p.config.EmptyText, false)), width)
 		return rows
 	}
 	visible := min(height, len(p.filtered))
@@ -179,7 +177,7 @@ func (p *Picker) resultRows(width, height int) []string {
 	return rows
 }
 
-func (p *Picker) queryLine(width int) string {
+func (p *picker) queryLine(width int) string {
 	header := text.VisualizeTerminalControls(p.config.Header, false)
 	if ansi.StringWidth(header)+1 >= width {
 		header = ""
@@ -190,7 +188,7 @@ func (p *Picker) queryLine(width int) string {
 	return p.styles.Muted.Render(header) + query + "█"
 }
 
-func (p *Picker) renderItem(item ui.PickerItem, width int, selected bool, matches []int) string {
+func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matches []int) string {
 	prefix := "  "
 	if selected {
 		prefix = "> "
@@ -258,5 +256,5 @@ func (p *Picker) renderItem(item ui.PickerItem, width int, selected bool, matche
 	if width < 1 {
 		width = 1
 	}
-	return util.ClipRow(prefixStyled+result.String(), width)
+	return clipRow(prefixStyled+result.String(), width)
 }

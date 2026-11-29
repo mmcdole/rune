@@ -4,12 +4,11 @@ import (
 	"image"
 
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 // layoutWidget supplies content measurements and renders at the allocated size.
 // All widgets exclude outside borders from measurement, sizing, and View.
-// Input owns only the separator inside its picker/search content.
+// The input owns only the separator inside its picker/search content.
 type layoutWidget interface {
 	MinimumSize() image.Point
 	SetSize(width, height int)
@@ -158,7 +157,7 @@ func (m *Model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		resolved.widget, resolved.hasInput = m.input, true
 		resolved.edges = m.inputBorders(availableWidth, height)
 	case ui.LayoutTypeSeparator:
-		resolved.widget = widget.NewSeparator(node.SeparatorChar, m.styles.PaneBorder)
+		resolved.widget = newSeparator(node.SeparatorChar, m.styles.PaneBorder)
 	case ui.LayoutTypePane:
 		// First placement creates an empty named buffer, so it remains a
 		// visible pane even before any text is written to it.

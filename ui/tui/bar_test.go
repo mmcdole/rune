@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"testing"
@@ -28,10 +28,10 @@ func TestBarAlignsUsingRendererCellWidths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var bar Bar
-			bar.SetContent(tt.content)
-			bar.SetSize(tt.width, 1)
-			if got := bar.View(); got != tt.want {
+			var b bar
+			b.SetContent(tt.content)
+			b.SetSize(tt.width, 1)
+			if got := b.View(); got != tt.want {
 				t.Fatalf("View() = %q, want %q", got, tt.want)
 			}
 		})
@@ -39,19 +39,19 @@ func TestBarAlignsUsingRendererCellWidths(t *testing.T) {
 }
 
 func TestBarMeasureHeightRequiresVisibleContent(t *testing.T) {
-	var bar Bar
-	bar.SetContent(ui.BarContent{
+	var b bar
+	b.SetContent(ui.BarContent{
 		Left:   "\x1b[31m\x1b[0m",
 		Center: "\x1b[1m\x1b[0m",
 		Right:  "\x1b[4m\x1b[0m",
 	})
 
-	if got := bar.MeasureHeight(40, 10); got != 0 {
+	if got := b.MeasureHeight(40, 10); got != 0 {
 		t.Fatalf("MeasureHeight() = %d, want 0 for ANSI-only content", got)
 	}
 
-	bar.SetContent(ui.BarContent{Center: "\x1b[32mready\x1b[0m"})
-	if got := bar.MeasureHeight(40, 10); got != 1 {
+	b.SetContent(ui.BarContent{Center: "\x1b[32mready\x1b[0m"})
+	if got := b.MeasureHeight(40, 10); got != 1 {
 		t.Fatalf("MeasureHeight() = %d, want 1 for visible styled content", got)
 	}
 }

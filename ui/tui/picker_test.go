@@ -1,10 +1,14 @@
 package tui
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	runetext "github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -143,5 +147,158 @@ func TestInlinePickerDismissesOnLuaEditWithSpace(t *testing.T) {
 	cancels := drainPickerCancels(events)
 	if len(cancels) != 1 || cancels[0].CallbackID != 1 {
 		t.Fatalf("expected one cancel for cb1, got %v", cancels)
+	}
+}
+
+func newTestPicker(maxVisible int, texts ...string) *picker {
+	p := newPicker(pickerConfig{MaxVisible: maxVisible}, defaultStyles())
+	items := make([]ui.PickerItem, len(texts))
+	for i, txt := range texts {
+		items[i] = ui.PickerItem{Text: txt, Value: txt}
+	}
+	p.SetItems(items)
+	return p
+}
+
+// Measure and allocate Input within the supplied limit before rendering.
+func pickerInput(p *picker, width, limit int) *inputField {
+	in := newTestInput(width)
+	in.picker = p
+	in.overlay = overlayPickerModal
+	in.SetSize(width, in.MeasureHeight(width, limit))
+	return in
+}
+
+func TestPickerFilterNarrowsMatches(t *testing.T) {
+	p := newTestPicker(10, "apple", "banana", "cherry")
+
+	p.Filter("ban")
+	sel, ok := p.Selected()
+	if !ok || sel.Text != "banana" {
+		t.Fatalf("Selected = %v (%v), want banana", sel, ok)
+	}
+	view := runetext.StripANSI(pickerInput(p, 60, ui.MaxLayoutCells).View())
+	if strings.Contains(view, "apple") || strings.Contains(view, "cherry") {
+		t.Errorf("filtered view should only show matches, got %q", view)
+	}
+
+	// Clearing the query restores every item.
+	p.Filter("")
+	view = runetext.StripANSI(pickerInput(p, 60, ui.MaxLayoutCells).View())
+	for _, want := range []string{"apple", "banana", "cherry"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("unfiltered view missing %q", want)
+		}
+	}
+}
+
+func TestPickerNoMatchesShowsEmptyText(t *testing.T) {
+	p := newTestPicker(10, "apple", "banana")
+
+	p.Filter("zzz")
+	if _, ok := p.Selected(); ok {
+		t.Error("Selected should report no item when nothing matches")
+	}
+	if view := runetext.StripANSI(pickerInput(p, 60, ui.MaxLayoutCells).View()); !strings.Contains(view, "No matches") {
+		t.Errorf("empty view should show placeholder, got %q", view)
+	}
+}
+
+func TestPickerSelectionWrapsBothWays(t *testing.T) {
+	p := newTestPicker(10, "one", "two", "three")
+
+	p.SelectUp() // from 0 wraps to the end
+	if sel, _ := p.Selected(); sel.Text != "three" {
+		t.Errorf("SelectUp from top = %q, want three", sel.Text)
+	}
+	p.SelectDown() // from the end wraps back to 0
+	if sel, _ := p.Selected(); sel.Text != "one" {
+		t.Errorf("SelectDown from bottom = %q, want one", sel.Text)
+	}
+}
+
+func TestPickerScrollWindowFollowsSelection(t *testing.T) {
+	var texts []string
+	for i := 1; i <= 8; i++ {
+		texts = append(texts, fmt.Sprintf("item%02d", i))
+	}
+	p := newTestPicker(3, texts...)
+
+	for i := 0; i < 5; i++ {
+		p.SelectDown()
+	}
+	// Selection is item06; the 3-row window must have scrolled to it.
+	view := runetext.StripANSI(pickerInput(p, 60, ui.MaxLayoutCells).View())
+	if !strings.Contains(view, "item06") {
+		t.Errorf("window should follow the selection, got %q", view)
+	}
+	if strings.Contains(view, "item01") {
+		t.Errorf("scrolled-past items should leave the window, got %q", view)
+	}
+	if !strings.Contains(view, "> ") {
+		t.Errorf("selected row should be marked, got %q", view)
+	}
+}
+
+func TestPickerFilterClampsSelection(t *testing.T) {
+	p := newTestPicker(10, "alpha", "beta", "gamma")
+	p.SelectDown()
+	p.SelectDown() // on gamma
+
+	p.Filter("alp") // one match; old index 2 is out of range
+	sel, ok := p.Selected()
+	if !ok || sel.Text != "alpha" {
+		t.Fatalf("Selected after narrowing = %v (%v), want alpha", sel, ok)
+	}
+}
+
+func TestPickerInputMeasuredHeight(t *testing.T) {
+	p := newTestPicker(5, "a", "b", "c")
+	// 3 results + query field + one internal separator.
+	if got := pickerInput(p, 60, ui.MaxLayoutCells).MeasureHeight(60, 100); got != 5 {
+		t.Errorf("input height = %d, want 5", got)
+	}
+
+	p.Filter("zzz") // empty: placeholder row + query field and separators
+	if got := pickerInput(p, 60, ui.MaxLayoutCells).MeasureHeight(60, 100); got != 3 {
+		t.Errorf("empty input height = %d, want 3", got)
+	}
+
+	p.SetHeader("Pick: ")
+	p.Filter("")
+	// A label shares the existing query field row; it adds no height.
+	if got := pickerInput(p, 60, ui.MaxLayoutCells).MeasureHeight(60, 100); got != 5 {
+		t.Errorf("labeled input height = %d, want 5", got)
+	}
+}
+
+func TestPickerRendersUntrustedTextAsOneSafeRow(t *testing.T) {
+	raw := "a\n\x1b]x\a\tz"
+	p := newPicker(pickerConfig{MaxVisible: 5, Header: "History\n"}, defaultStyles())
+	p.SetItems([]ui.PickerItem{{Text: raw, Description: "desc\x00\u202e", Value: raw}})
+	p.Filter("\n\x1b")
+
+	in := pickerInput(p, 32, ui.MaxLayoutCells)
+	view := in.View()
+	plain := runetext.StripANSI(view)
+	if strings.Contains(view, "\x1b]52") || strings.ContainsRune(view, '\a') || strings.ContainsRune(view, '\t') {
+		t.Fatalf("picker emitted terminal-active item/query text: %q", view)
+	}
+	for _, want := range []string{"␊", "␛", "␇", "␉", "␀", "�"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("safe picker view missing %q: %q", want, plain)
+		}
+	}
+	if rows, want := len(strings.Split(view, "\n")), in.MeasureHeight(32, 100); rows != want {
+		t.Fatalf("rendered rows = %d, measured height = %d: %q", rows, want, plain)
+	}
+	for n, row := range strings.Split(view, "\n") {
+		if width := ansi.StringWidth(row); width > 32 {
+			t.Fatalf("row %d width = %d, exceeds input width 32: %q", n, width, row)
+		}
+	}
+	selected, ok := p.Selected()
+	if !ok || selected.Value != raw {
+		t.Fatalf("selected value = %q (%v), want exact raw value", selected.Value, ok)
 	}
 }

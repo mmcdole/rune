@@ -1,6 +1,8 @@
-package util
+package tui
 
-import "testing"
+import (
+	"testing"
+)
 
 // tag makes expectations readable: the "style" wraps the match in
 // visible markers instead of escape codes.
@@ -81,7 +83,7 @@ func TestHighlightRange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := HighlightRange(tt.row, tt.start, tt.end, tag)
+			got := highlightRange(tt.row, tt.start, tt.end, tag)
 			if got != tt.want {
 				t.Errorf("HighlightRange(%q, %d, %d)\n got %q\nwant %q",
 					tt.row, tt.start, tt.end, got, tt.want)
@@ -94,7 +96,7 @@ func TestHighlightRanges(t *testing.T) {
 	tests := []struct {
 		name   string
 		row    string
-		ranges []ColRange
+		ranges []colRange
 		want   string
 	}{
 		{
@@ -103,7 +105,7 @@ func TestHighlightRanges(t *testing.T) {
 			// prefix by ansi.Truncate.
 			name:   "two occurrences in one row",
 			row:    "The thief robbed another thief.",
-			ranges: []ColRange{{4, 9}, {25, 30}},
+			ranges: []colRange{{4, 9}, {25, 30}},
 			want:   "The \x1b[0m\x1b[0m<H>thief</H> robbed another \x1b[0m<H>thief</H>.",
 		},
 		{
@@ -113,13 +115,13 @@ func TestHighlightRanges(t *testing.T) {
 			// reset; the text between matches keeps its ambient red.
 			name:   "two occurrences inside ambient sgr span",
 			row:    "\x1b[31mthief and thief\x1b[0m",
-			ranges: []ColRange{{0, 5}, {10, 15}},
+			ranges: []colRange{{0, 5}, {10, 15}},
 			want:   "\x1b[0m<H>thief</H>\x1b[31m and \x1b[0m\x1b[0m<H>thief</H>",
 		},
 		{
 			name:   "adjacent ranges",
 			row:    "aabb",
-			ranges: []ColRange{{0, 2}, {2, 4}},
+			ranges: []colRange{{0, 2}, {2, 4}},
 			want:   "\x1b[0m<H>aa</H>\x1b[0m<H>bb</H>",
 		},
 		{
@@ -132,7 +134,7 @@ func TestHighlightRanges(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := HighlightRanges(tt.row, tt.ranges, tag)
+			got := highlightRanges(tt.row, tt.ranges, tag)
 			if got != tt.want {
 				t.Errorf("HighlightRanges(%q, %v)\n got %q\nwant %q",
 					tt.row, tt.ranges, got, tt.want)

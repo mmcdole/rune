@@ -12,7 +12,7 @@ import (
 
 func TestAppearanceChangesReuseLayout(t *testing.T) {
 	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
-	probe := &countedPane{pane: m.pane("chat")}
+	probe := &countedPane{namedPane: m.pane("chat")}
 	m.panes["chat"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(4)},
@@ -145,7 +145,7 @@ func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
 				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
 				// A fixed neighbour remains measurable when clearing the
 				// auto pane leaves it with an empty content rectangle.
-				probe := &countedPane{pane: m.pane("fixed")}
+				probe := &countedPane{namedPane: m.pane("fixed")}
 				m.panes["fixed"] = probe
 				auto := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize()}
 				if nested {
@@ -170,7 +170,7 @@ func TestInputNavigationReusesLayout(t *testing.T) {
 	for _, mode := range []string{"normal", "draft", "picker", "search"} {
 		t.Run(mode, func(t *testing.T) {
 			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 16)
-			probe := &countedPane{pane: m.pane("probe")}
+			probe := &countedPane{namedPane: m.pane("probe")}
 			m.panes["probe"] = probe
 			setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 				{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
@@ -242,7 +242,7 @@ func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 
 func TestBarTextReusesLayoutAndVisibilityResizes(t *testing.T) {
 	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 16)
-	probe := &countedPane{pane: m.pane("probe")}
+	probe := &countedPane{namedPane: m.pane("probe")}
 	m.panes["probe"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},

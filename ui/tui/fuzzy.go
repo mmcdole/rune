@@ -1,4 +1,4 @@
-package util
+package tui
 
 import (
 	"sort"
@@ -6,25 +6,25 @@ import (
 	"unicode"
 )
 
-// Match represents a scored fuzzy match result.
-type Match struct {
+// fuzzyMatch represents a scored fuzzy match result.
+type fuzzyMatch struct {
 	Index     int    // Original index in input slice
 	Text      string // The matched text
 	Score     int    // Match quality (higher = better)
 	Positions []int  // Matched character positions (for highlighting)
 }
 
-// FuzzyFilter filters and ranks items by fuzzy match quality against pattern.
+// fuzzyFilter filters and ranks items by fuzzy match quality against pattern.
 // Returns matches sorted by score (best first). Empty pattern returns all items.
 //
 // Pattern is split on spaces - each term must match (AND logic), but order doesn't matter.
 // This matches fzf behavior: "test this" matches "this is a test".
-func FuzzyFilter(pattern string, items []string) []Match {
+func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
 	if pattern == "" {
 		// No pattern - return all items with zero score, original order
-		matches := make([]Match, len(items))
+		matches := make([]fuzzyMatch, len(items))
 		for i, item := range items {
-			matches[i] = Match{Index: i, Text: item, Score: 0}
+			matches[i] = fuzzyMatch{Index: i, Text: item, Score: 0}
 		}
 		return matches
 	}
@@ -32,11 +32,11 @@ func FuzzyFilter(pattern string, items []string) []Match {
 	// Split pattern into terms (fzf-style: space separates AND terms)
 	terms := strings.Fields(pattern)
 
-	var matches []Match
+	var matches []fuzzyMatch
 	for i, item := range items {
 		score, positions := fuzzyScoreMulti(terms, item)
 		if score > 0 {
-			matches = append(matches, Match{
+			matches = append(matches, fuzzyMatch{
 				Index:     i,
 				Text:      item,
 				Score:     score,
@@ -65,7 +65,7 @@ func fuzzyScoreMulti(terms []string, text string) (int, []int) {
 
 	// Single term - use regular scoring
 	if len(terms) == 1 {
-		return FuzzyScore(terms[0], text)
+		return fuzzyScore(terms[0], text)
 	}
 
 	// Multiple terms - all must match
@@ -74,7 +74,7 @@ func fuzzyScoreMulti(terms []string, text string) (int, []int) {
 	positionSet := make(map[int]bool) // Avoid duplicate positions
 
 	for _, term := range terms {
-		score, positions := FuzzyScore(term, text)
+		score, positions := fuzzyScore(term, text)
 		if score == 0 {
 			return 0, nil // Term didn't match - fail
 		}
@@ -93,13 +93,13 @@ func fuzzyScoreMulti(terms []string, text string) (int, []int) {
 	return totalScore, allPositions
 }
 
-// FuzzyScore computes a fuzzy match score for pattern against text.
+// fuzzyScore computes a fuzzy match score for pattern against text.
 // Returns (score, positions). Score of 0 means no match.
 // Higher scores indicate better matches.
 //
 // Uses fzf-style algorithm: forward scan to verify match exists,
 // then backward scan to find the tightest cluster of matches.
-func FuzzyScore(pattern, text string) (int, []int) {
+func fuzzyScore(pattern, text string) (int, []int) {
 	if pattern == "" || text == "" {
 		return 0, nil
 	}

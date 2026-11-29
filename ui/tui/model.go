@@ -12,8 +12,6 @@ import (
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/style"
-	"github.com/mmcdole/rune/ui/tui/widget"
 )
 
 // Model is the main Bubble Tea model for the TUI. It routes messages
@@ -21,13 +19,13 @@ import (
 // inputController; layout planning and canvas rendering are separate.
 type Model struct {
 	// Layout
-	bars   map[string]*widget.Bar // bar namespace
-	styles style.Styles
+	bars   map[string]*bar // bar namespace
+	styles styleSet
 
 	// Widgets
-	output *widget.Pane
-	input  *widget.Input
-	panes  map[string]pane
+	output *pane
+	input  *inputField
+	panes  map[string]namedPane
 
 	// Input-mode state machine (normal / modal picker / inline picker / search)
 	inputCtl *inputController
@@ -69,17 +67,17 @@ type Model struct {
 
 // NewModel creates a new TUI model.
 func NewModel(events chan<- ui.UIEvent) *Model {
-	styles := style.DefaultStyles()
-	output := widget.NewPane(ui.OutputPaneName, 100000, styles)
-	search := widget.NewSearch(output.Scrollback(), styles)
-	input := widget.NewInput(styles, search)
+	styles := defaultStyles()
+	output := newPane(ui.OutputPaneName, 100000, styles)
+	search := newSearch(output.Scrollback(), styles)
+	input := newInputField(styles, search)
 
 	m := &Model{
 		output:      output,
 		input:       input,
-		panes:       map[string]pane{ui.OutputPaneName: output},
+		panes:       map[string]namedPane{ui.OutputPaneName: output},
 		events:      events,
-		bars:        make(map[string]*widget.Bar),
+		bars:        make(map[string]*bar),
 		borderCells: make(map[string]*uv.Cell),
 		styles:      styles,
 		layout:      ui.DefaultLayoutTree(),
@@ -222,16 +220,16 @@ func (m *Model) dispatch(msg tea.Msg) (render, layout bool) {
 	// Pane scrolling (from Lua). Every named pane follows the same pane
 	// contract.
 	case paneScrollUpMsg:
-		m.scrollPane(msg.Name, func(pane pane) { pane.ScrollUp(msg.Lines) })
+		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollUp(msg.Lines) })
 		return true, false
 	case paneScrollDownMsg:
-		m.scrollPane(msg.Name, func(pane pane) { pane.ScrollDown(msg.Lines) })
+		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollDown(msg.Lines) })
 		return true, false
 	case paneScrollToTopMsg:
-		m.scrollPane(msg.Name, func(pane pane) { pane.ScrollToTop() })
+		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollToTop() })
 		return true, false
 	case paneScrollToBottomMsg:
-		m.scrollPane(msg.Name, func(pane pane) { pane.ScrollToBottom() })
+		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollToBottom() })
 		return true, false
 	default:
 		return false, false
@@ -251,13 +249,13 @@ func (m *Model) syncBars(content map[string]ui.BarContent) (changed, layout bool
 	}
 
 	for name, barContent := range content {
-		bar, exists := m.bars[name]
+		b, exists := m.bars[name]
 		if !exists {
-			bar = new(widget.Bar)
-			m.bars[name] = bar
+			b = new(bar)
+			m.bars[name] = b
 			changed = true
 		}
-		contentChanged, visibilityChanged := bar.SetContent(barContent)
+		contentChanged, visibilityChanged := b.SetContent(barContent)
 		changed = changed || contentChanged
 		layout = layout || visibilityChanged
 	}
@@ -277,7 +275,7 @@ func (m *Model) dropOutputSearch(name string) {
 }
 
 // scrollPane applies one navigation operation to an existing pane.
-func (m *Model) scrollPane(name string, scroll func(pane)) {
+func (m *Model) scrollPane(name string, scroll func(namedPane)) {
 	pane, ok := m.panes[name]
 	if !ok {
 		return
@@ -315,9 +313,9 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	if name := m.wheelPane(msg.X, msg.Y); name != "" {
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			m.scrollPane(name, func(p pane) { p.ScrollUp(wheelScrollLines) })
+			m.scrollPane(name, func(p namedPane) { p.ScrollUp(wheelScrollLines) })
 		case tea.MouseWheelDown:
-			m.scrollPane(name, func(p pane) { p.ScrollDown(wheelScrollLines) })
+			m.scrollPane(name, func(p namedPane) { p.ScrollDown(wheelScrollLines) })
 		}
 		return
 	}
@@ -383,7 +381,7 @@ func (m *Model) showWarning(message string) {
 // simply still unreported - so it reports false and the caller retries.
 func (m *Model) reportScrollState() bool {
 	state := ui.ScrollStateChangedMsg{
-		Scrolled: m.output.Mode() != widget.ModeLive,
+		Scrolled: !m.output.Live(),
 		NewLines: m.output.NewLineCount(),
 	}
 	if state == m.reportedScroll {

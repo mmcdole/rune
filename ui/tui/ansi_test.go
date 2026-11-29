@@ -1,4 +1,4 @@
-package util
+package tui
 
 import (
 	"slices"
@@ -13,10 +13,10 @@ func TestTerminalCellWidths(t *testing.T) {
 		if got := ansi.StringWidth(value); got != 2 {
 			t.Errorf("ansi.StringWidth(%q) = %d, want 2", value, got)
 		}
-		if got := ExpandTabs(value + "\tx"); got != value+"      x" {
+		if got := expandTabs(value + "\tx"); got != value+"      x" {
 			t.Errorf("tab after %q: %q", value, got)
 		}
-		for _, row := range WrapLine(value+value+"x", 3) {
+		for _, row := range wrapLine(value+value+"x", 3) {
 			if ansi.StringWidth(row) > 3 {
 				t.Errorf("wrapped row exceeds renderer width: %q", row)
 			}
@@ -43,7 +43,7 @@ func TestExpandTabs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ExpandTabs(tt.in); got != tt.want {
+			if got := expandTabs(tt.in); got != tt.want {
 				t.Errorf("ExpandTabs(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
@@ -66,7 +66,7 @@ func TestSplitLines(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := SplitLines(tt.in); !slices.Equal(got, tt.want) {
+			if got := splitLines(tt.in); !slices.Equal(got, tt.want) {
 				t.Errorf("SplitLines(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
@@ -92,14 +92,14 @@ func TestWrapLine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := WrapLine(tt.line, tt.width); !slices.Equal(got, tt.want) {
+			if got := wrapLine(tt.line, tt.width); !slices.Equal(got, tt.want) {
 				t.Errorf("WrapLine(%q, %d) = %q, want %q", tt.line, tt.width, got, tt.want)
 			}
 		})
 	}
 
 	t.Run("StyledOverlongWrapsWithinWidth", func(t *testing.T) {
-		rows := WrapLine("\x1b[31maaaa bbb\x1b[0m", 5)
+		rows := wrapLine("\x1b[31maaaa bbb\x1b[0m", 5)
 		if len(rows) != 2 {
 			t.Fatalf("expected 2 rows, got %d: %q", len(rows), rows)
 		}
@@ -116,24 +116,24 @@ func TestWrapSpans(t *testing.T) {
 		name  string
 		line  string
 		width int
-		want  []ColRange
+		want  []colRange
 	}{
-		{"Fits", "short", 10, []ColRange{{0, 5}}},
-		{"DropsBreakSpace", "hello world", 6, []ColRange{{0, 5}, {6, 11}}},
-		{"DropsSpaceRun", "aaaa    bbbb", 6, []ColRange{{0, 4}, {8, 12}}},
-		{"HardBreak", "abcdefghij", 4, []ColRange{{0, 4}, {4, 8}, {8, 10}}},
-		{"Styled", "\x1b[31mhello \x1b[1mworld\x1b[0m", 6, []ColRange{{0, 5}, {6, 11}}},
-		{"Wide", "界界界界", 4, []ColRange{{0, 4}, {4, 8}}},
+		{"Fits", "short", 10, []colRange{{0, 5}}},
+		{"DropsBreakSpace", "hello world", 6, []colRange{{0, 5}, {6, 11}}},
+		{"DropsSpaceRun", "aaaa    bbbb", 6, []colRange{{0, 4}, {8, 12}}},
+		{"HardBreak", "abcdefghij", 4, []colRange{{0, 4}, {4, 8}, {8, 10}}},
+		{"Styled", "\x1b[31mhello \x1b[1mworld\x1b[0m", 6, []colRange{{0, 5}, {6, 11}}},
+		{"Wide", "界界界界", 4, []colRange{{0, 4}, {4, 8}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := WrapSpans(tt.line, WrapLine(tt.line, tt.width))
+			got := wrapSpans(tt.line, wrapLine(tt.line, tt.width))
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("WrapSpans(%q, %d) = %v, want %v", tt.line, tt.width, got, tt.want)
 			}
 			// Each span cut from the line holds the same visible text as
 			// the WrapLine row it describes.
-			rows := WrapLine(tt.line, tt.width)
+			rows := wrapLine(tt.line, tt.width)
 			for i, span := range got {
 				cut := ansi.Strip(ansi.Cut(tt.line, span.Start, span.End))
 				if want := ansi.Strip(rows[i]); cut != want {
@@ -153,7 +153,7 @@ func TestCarrySGR(t *testing.T) {
 }
 
 func TestWrapLineCarriesStyleOntoContinuationRows(t *testing.T) {
-	rows := WrapLine("\x1b[31maaaaabbbbb\x1b[0m", 5)
+	rows := wrapLine("\x1b[31maaaaabbbbb\x1b[0m", 5)
 	if len(rows) != 2 || !strings.HasPrefix(rows[1], "\x1b[31m") {
 		t.Fatalf("rows = %q, want the second row to re-emit red", rows)
 	}

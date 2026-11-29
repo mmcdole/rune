@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"image"
@@ -7,17 +7,16 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/ui"
-	"github.com/mmcdole/rune/ui/tui/util"
 )
 
-// Bar renders a Lua-defined bar with left/center/right sections.
-type Bar struct {
+// bar renders a Lua-defined bar with left/center/right sections.
+type bar struct {
 	content ui.BarContent
 	width   int
 }
 
 // SetContent reports changed content and changed visibility separately.
-func (b *Bar) SetContent(content ui.BarContent) (changed, layout bool) {
+func (b *bar) SetContent(content ui.BarContent) (changed, layout bool) {
 	if b.content == content {
 		return false, false
 	}
@@ -27,7 +26,7 @@ func (b *Bar) SetContent(content ui.BarContent) (changed, layout bool) {
 }
 
 // View renders the bar at its allocated width.
-func (b *Bar) View() string {
+func (b *bar) View() string {
 	left := b.content.Left
 	center := b.content.Center
 	right := b.content.Right
@@ -44,16 +43,16 @@ func (b *Bar) View() string {
 	}
 
 	rightPad := max(1, b.width-leftWidth-centerPad-centerWidth-rightWidth)
-	return util.ClipRow(left+strings.Repeat(" ", centerPad)+center+strings.Repeat(" ", rightPad)+right, b.width)
+	return clipRow(left+strings.Repeat(" ", centerPad)+center+strings.Repeat(" ", rightPad)+right, b.width)
 }
 
 // SetSize applies the allocated content size.
-func (b *Bar) SetSize(width, height int) {
+func (b *bar) SetSize(width, height int) {
 	b.width = width
 	// height is ignored - bars are always 1 line
 }
 
-func (b *Bar) MeasureHeight(width, limit int) int {
+func (b *bar) MeasureHeight(width, limit int) int {
 	if ansi.StringWidth(b.content.Left) > 0 ||
 		ansi.StringWidth(b.content.Center) > 0 ||
 		ansi.StringWidth(b.content.Right) > 0 {
@@ -62,4 +61,4 @@ func (b *Bar) MeasureHeight(width, limit int) int {
 	return 0 // Hidden if no content
 }
 
-func (b *Bar) MinimumSize() image.Point { return image.Point{} }
+func (b *bar) MinimumSize() image.Point { return image.Point{} }

@@ -1,4 +1,4 @@
-package widget
+package tui
 
 import (
 	"fmt"
@@ -9,17 +9,17 @@ import (
 	"github.com/mmcdole/rune/input"
 )
 
-// Label places styled text over a horizontal rule. Position is relative to
+// label places styled text over a horizontal rule. Position is relative to
 // the content rectangle. Outside-border labels use rows -1 and height;
 // the renderer places them only when the corresponding border exists.
-type Label struct {
+type label struct {
 	Position image.Point
 	Text     string
 }
 
 // Labels supplies current styled text at the applied size. It uses the same
 // content geometry as View without changing placement or navigation state.
-func (i *Input) Labels() []Label {
+func (i *inputField) Labels() []label {
 	if i.width <= 0 || i.height <= 0 || !i.draft || i.SearchActive() || (i.PickerActive() && !i.PickerInline()) {
 		return nil
 	}
@@ -28,17 +28,17 @@ func (i *Input) Labels() []Label {
 		headerRow = i.SeparatorRow(i.width, i.height)
 	}
 	header, toggle, footer := i.draftLabels(i.editor.lines(), i.width-4)
-	var labels []Label
+	var labels []label
 	if !i.PickerInline() || headerRow >= 0 {
 		modeStyle := i.styles.InputText
 		if i.SubmissionMode() == input.ModeVerbatim {
 			modeStyle = i.styles.Warning
 		}
 		if header != "" {
-			labels = append(labels, Label{Position: image.Pt(1, headerRow), Text: modeStyle.Render(" " + header + " ")})
+			labels = append(labels, label{Position: image.Pt(1, headerRow), Text: modeStyle.Render(" " + header + " ")})
 		}
 		if toggle != "" {
-			labels = append(labels, Label{
+			labels = append(labels, label{
 				Position: image.Pt(i.width-3-ansi.StringWidth(toggle), headerRow),
 				Text:     i.styles.Muted.Render(" " + toggle + " "),
 			})
@@ -49,14 +49,14 @@ func (i *Input) Labels() []Label {
 		if i.discardPending {
 			hintStyle = i.styles.Warning
 		}
-		labels = append(labels, Label{Position: image.Pt(1, i.height), Text: hintStyle.Render(" " + footer + " ")})
+		labels = append(labels, label{Position: image.Pt(1, i.height), Text: hintStyle.Render(" " + footer + " ")})
 	}
 	return labels
 }
 
 // draftLabels fits complete labels in the available cells. Mode switching
 // takes precedence over line count; submit and newline precede secondary actions.
-func (i *Input) draftLabels(lines, width int) (header, toggle, footer string) {
+func (i *inputField) draftLabels(lines, width int) (header, toggle, footer string) {
 	mode, destination, submit := "COMMAND", "verbatim", i.actionHint("submit", "run")
 	if i.SubmissionMode() == input.ModeVerbatim {
 		mode, destination, submit = "VERBATIM", "command", i.actionHint("submit", "send")
@@ -114,7 +114,7 @@ func fitDraftHints(width int, hints ...string) string {
 	return fitted
 }
 
-func (i *Input) actionHint(action, label string) string {
+func (i *inputField) actionHint(action, label string) string {
 	key := i.keys.Hint(action)
 	if key == "" {
 		return ""
