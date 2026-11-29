@@ -80,7 +80,7 @@ func commitAndDispatchTestCommand(t *testing.T, engine *Engine, host *MockHost, 
 	if !proceed {
 		return false
 	}
-	if err := engine.ExecuteInputLine(effective); err != nil {
+	if err := engine.ExecuteInputLine(effective, false); err != nil {
 		t.Fatal(err)
 	}
 	host.AddToHistory(effective.Text)
@@ -570,7 +570,7 @@ func TestVerbatimBangIsLiteral(t *testing.T) {
 	if !proceed || effective != (input.Line{Text: "!", Mode: input.ModeVerbatim}) {
 		t.Fatalf("verbatim transform = %+v proceed=%v", effective, proceed)
 	}
-	engine.ExecuteInputLine(effective)
+	engine.ExecuteInputLine(effective, false)
 
 	assertCommands(t, host, []string{"!"})
 }

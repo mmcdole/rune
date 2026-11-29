@@ -1,12 +1,14 @@
 package session
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mmcdole/rune/input"
+	"github.com/mmcdole/rune/network"
 	runetext "github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
@@ -253,9 +255,9 @@ func TestSubmissionProcessesEachLineBeforeTheNextHook(t *testing.T) {
 					seen[#seen + 1] = "echo:" .. line
 				end, {priority = 10})
 				local dispatch = rune.input._execute_input_line
-				function rune.input._execute_input_line(line, mode)
+				function rune.input._execute_input_line(line, mode, hidden)
 					seen[#seen + 1] = "dispatch:" .. line
-					return dispatch(line, mode)
+					return dispatch(line, mode, hidden)
 				end
 			`); err != nil {
 				t.Fatal(err)
@@ -529,5 +531,85 @@ func TestSubmissionStopsAfterInputHookDeadline(t *testing.T) {
 	submitTestSubmission(s, input.Command("recovered"))
 	if got := net.drainSent(); !slices.Equal(got, []string{"recovered"}) {
 		t.Fatalf("next submission = %q", got)
+	}
+}
+
+// Regression: a line typed while the server hides input (a password
+// prompt) reached tab completion's word cache and Up-arrow history.
+// Input hooks now see context.hidden, and hidden lines aren't recorded.
+func TestHiddenInputStaysOutOfCompletionAndHistory(t *testing.T) {
+	for _, hidden := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hidden=%v", hidden), func(t *testing.T) {
+			s, net, _ := newTestSession(t)
+			net.connected = true
+			if hidden {
+				serverBatch(s, network.TelnetEvent{
+					Kind:    network.TelnetEventNegotiation,
+					Command: network.CmdWILL,
+					Option:  network.OptEcho,
+				})
+			}
+			assertSessionLua(t, s.engine, `
+				seen_hidden = nil
+				rune.hooks.on("input", function(_, ctx) seen_hidden = ctx.hidden end)
+			`)
+			userInput(s, "hunter2")
+
+			recorded := false
+			for _, entry := range s.historyEntries {
+				if strings.Contains(entry.Text, "hunter2") {
+					recorded = true
+				}
+			}
+			if recorded == hidden {
+				t.Fatalf("history recorded=%v for hidden=%v", recorded, hidden)
+			}
+
+			assertSessionLua(t, s.engine, fmt.Sprintf(`
+				assert(seen_hidden == %v, "context.hidden = " .. tostring(seen_hidden))
+				rune.input.set("hun")
+			`, hidden))
+			s.engine.HandleKeyBind("tab")
+			want := "hunter2 "
+			if hidden {
+				want = "hun"
+			}
+			assertSessionLua(t, s.engine, fmt.Sprintf(`
+				assert(rune.input.get() == %q, "input after Tab: " .. rune.input.get())
+			`, want))
+		})
+	}
+}
+
+// Passwords containing command syntax (!, ;, #N, aliases, or an unknown
+// leading /) must be sent literally without leaking to scrollback, while
+// known slash commands like /disconnect still work at a password prompt.
+func TestHiddenInputSkipsCommandSyntaxAndDoesNotLeak(t *testing.T) {
+	s, net, uiMock := newTestSession(t)
+	net.connected = true
+	s.AddToHistory("look")
+	assertSessionLua(t, s.engine, `rune.alias.exact("secret", "expanded")`)
+	serverBatch(s, network.TelnetEvent{
+		Kind:    network.TelnetEventNegotiation,
+		Command: network.CmdWILL,
+		Option:  network.OptEcho,
+	})
+	uiMock.drainPrinted()
+
+	passwords := []string{"!mysecret", "!!", "a;b", "#2pass", "secret", "/notacommand"}
+	for _, pw := range passwords {
+		userInput(s, pw)
+	}
+	if got := net.drainSent(); !slices.Equal(got, passwords) {
+		t.Fatalf("sent = %q, want literal passwords %q", got, passwords)
+	}
+	if printed := uiMock.drainPrinted(); len(printed) != 0 {
+		t.Fatalf("hidden passwords leaked to output: %q", printed)
+	}
+
+	// Known slash commands still work while input is hidden.
+	userInput(s, "/disconnect")
+	if net.connected {
+		t.Fatal("/disconnect did not run while input was hidden")
 	}
 }

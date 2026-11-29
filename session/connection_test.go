@@ -129,7 +129,7 @@ func TestPromptHookDisconnectDoesNotRestorePreviousPrompt(t *testing.T) {
 	if err := s.engine.DoString("disconnect from prompt", `
 		rune.hooks.on("prompt", function()
 			rune.disconnect()
-		end, { priority = 10, once = true })
+		end, { priority = 10 })
 	`); err != nil {
 		t.Fatal(err)
 	}
