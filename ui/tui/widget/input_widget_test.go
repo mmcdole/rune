@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
@@ -117,21 +118,21 @@ func TestDraftEditorMeasurementAndViewDoNotChangeNavigation(t *testing.T) {
 	in := newTestInput(40)
 	in.SetValue(strings.Repeat("a\nb\n", 12))
 	in.SetSize(40, 7)
-	before := in.draftEditor.topRow
+	before := in.editor.topRow
 	in.MeasureHeight(5, 24)
 	in.SeparatorRow(5, 24)
 	in.Labels()
 	in.View()
-	if in.draftEditor.topRow != before || in.width != 40 || in.height != 7 {
+	if in.editor.topRow != before || in.width != 40 || in.height != 7 {
 		t.Fatal("measurement or rendering changed applied geometry")
 	}
-	in.draftEditor.SetCursor(0)
+	in.editor.SetCursor(0)
 	in.View()
-	if in.draftEditor.topRow != before {
+	if in.editor.topRow != before {
 		t.Fatal("View applied a navigation change")
 	}
 	in.SetSize(40, 7)
-	if in.draftEditor.topRow != 0 {
+	if in.editor.topRow != 0 {
 		t.Fatal("SetSize did not bring the cursor into view")
 	}
 }
@@ -226,7 +227,7 @@ func TestInputSelectionReplacementUsesExactDeleteChords(t *testing.T) {
 			in.SetValue("north east")
 			in.SelectAll()
 
-			in.UpdateTextInput(tt.key)
+			in.HandleKey(tt.key)
 
 			if got := in.Value(); got != tt.want {
 				t.Fatalf("input value = %q, want %q", got, tt.want)
@@ -248,8 +249,7 @@ func TestInputSelectionStylesTextWithoutFillingRow(t *testing.T) {
 		t.Fatalf("selected input rows = %d, want 1", len(rows))
 	}
 	selectedText := in.styles.InputSelected.Inline(true).Render("north")
-	promptStyle := in.textinput.Styles().Blurred.Prompt
-	prefix := promptStyle.Render(in.textinput.Prompt) + selectedText
+	prefix := in.styles.InputText.Render("> ") + selectedText
 	padding := in.width - lipgloss.Width(prefix)
 	if padding < 0 {
 		t.Fatalf("selected input prefix width = %d, exceeds row width %d",
@@ -431,5 +431,52 @@ func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
 	in.SetSize(in.width, in.MeasureHeight(in.width, ui.MaxLayoutCells))
 	if view := text.StripANSI(in.View()); !strings.Contains(view, "COMMAND-DRAFT") {
 		t.Fatalf("command draft did not return after search closed:\n%s", view)
+	}
+}
+
+func TestCommandLineScrollsHorizontallyToKeepCursorVisible(t *testing.T) {
+	in := newTestInput(10) // "> " leaves 8 text columns
+	in.SetValue("abcdefghijklmnop")
+
+	visible := func() string { return strings.TrimRight(ansi.Strip(in.View()), " ") }
+	if got := visible(); got != "> jklmnop" {
+		t.Fatalf("cursor at end shows %q, want the tail", got)
+	}
+	in.SetCursor(12) // still inside the window: it must not move
+	if got := visible(); got != "> jklmnop" {
+		t.Fatalf("cursor inside window shows %q, want the same window", got)
+	}
+	in.SetCursor(0)
+	if got := visible(); got != "> abcdefgh" {
+		t.Fatalf("cursor at start shows %q, want the head", got)
+	}
+	in.SetValue("ab")
+	if got := visible(); got != "> ab" {
+		t.Fatalf("short value shows %q, want no leftover scroll", got)
+	}
+}
+
+func TestCommandLineLeavesMultilineKeysToTheController(t *testing.T) {
+	in := newTestInput(40)
+	in.SetValue("north")
+	for _, key := range []tea.KeyPressMsg{
+		{Code: tea.KeyTab}, {Code: tea.KeyUp}, {Code: tea.KeyDown}, {Code: tea.KeyPgUp},
+	} {
+		if in.HandleKey(key) {
+			t.Fatalf("%s was handled by the command line", key)
+		}
+	}
+	if in.Value() != "north" || in.DraftEditorActive() {
+		t.Fatalf("multiline keys edited the command line: %q", in.Value())
+	}
+}
+
+func TestDeleteWordForward(t *testing.T) {
+	in := newTestInput(40)
+	in.SetValue("cast fire ball")
+	in.SetCursor(5)
+	in.HandleKey(tea.KeyPressMsg{Code: 'd', Mod: tea.ModAlt})
+	if got := in.Value(); got != "cast ball" {
+		t.Fatalf("Alt+D left %q, want %q", got, "cast ball")
 	}
 }

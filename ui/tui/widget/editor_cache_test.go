@@ -10,19 +10,19 @@ import (
 func TestDraftEditorLayoutTracksEditsAfterMeasurement(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit func(*draftEditor)
+		edit func(*editor)
 		want string
 	}{
-		{"replace_same_length", func(c *draftEditor) { c.Set("XYZ\n123", 3) }, "XYZ\n123"},
-		{"insert", func(c *draftEditor) { c.Insert("!") }, "abc!\ndef"},
-		{"backspace", (*draftEditor).Backspace, "ab\ndef"},
-		{"delete", (*draftEditor).Delete, "abcdef"},
-		{"delete_word", (*draftEditor).DeleteWordBack, "\ndef"},
-		{"delete_start", (*draftEditor).DeleteToLineStart, "\ndef"},
-		{"delete_end", (*draftEditor).DeleteToLineEnd, "abcdef"},
+		{"replace_same_length", func(c *editor) { c.Set("XYZ\n123", 3) }, "XYZ\n123"},
+		{"insert", func(c *editor) { c.Insert("!") }, "abc!\ndef"},
+		{"backspace", (*editor).Backspace, "ab\ndef"},
+		{"delete", (*editor).Delete, "abcdef"},
+		{"delete_word", (*editor).DeleteWordBack, "\ndef"},
+		{"delete_start", (*editor).DeleteToLineStart, "\ndef"},
+		{"delete_end", (*editor).DeleteToLineEnd, "abcdef"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := newDraftEditor("abc\ndef", 3)
+			c := newEditor("abc\ndef", 3)
 			c.layout(80) // measurement before the edit must not freeze its pixels
 			tc.edit(c)
 			if got, want := c.lines(), strings.Count(tc.want, "\n")+1; got != want {
@@ -51,7 +51,7 @@ func TestDraftEditorKeepsRowsDuringNavigationAndMeasurement(t *testing.T) {
 		{"a\tb界é\n", 1}, {"a\tb界é\n", 20},
 		{strings.Repeat("long draft\n", 1000), 20}, {strings.Repeat("wrap ", 1000), 20},
 	} {
-		c := newDraftEditor(tc.value, 0)
+		c := newEditor(tc.value, 0)
 		rows := c.layout(tc.width).rows
 		for _, width := range []int{1, 10, 80, 270} {
 			c.measureRows(width)
@@ -89,7 +89,7 @@ func TestDraftEditorMeasurementMatchesFullLayout(t *testing.T) {
 	}
 	for n, value := range values {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
-			c := newDraftEditor(value, 0)
+			c := newEditor(value, 0)
 			for width := 1; width <= 80; width++ {
 				got := c.measureRows(width)
 				want := min(len(c.layout(width).rows), maxDraftBodyRows)

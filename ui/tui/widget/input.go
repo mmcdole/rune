@@ -4,9 +4,7 @@ import (
 	"image"
 	"strings"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
@@ -24,12 +22,12 @@ const (
 
 // Input owns editable content and the picker/search overlays.
 type Input struct {
-	keys        input.Bindings
-	textinput   textinput.Model
-	draftEditor *draftEditor
-	picker      *Picker
-	search      *Search
-	styles      style.Styles
+	keys   input.Bindings
+	editor *editor
+	draft  bool // present the editor as the multiline draft editor
+	picker *Picker
+	search *Search
+	styles style.Styles
 
 	// State
 	submissionMode input.SubmissionMode
@@ -47,25 +45,9 @@ func NewInput(styles style.Styles, search *Search) *Input {
 	if search == nil {
 		panic("widget.NewInput requires a search widget")
 	}
-	ti := textinput.New()
-	// Enhanced keyboard reporting distinguishes Backspace held with Shift.
-	ti.KeyMap.DeleteCharacterBackward.SetKeys(append(ti.KeyMap.DeleteCharacterBackward.Keys(), "shift+backspace")...)
-	ti.Placeholder = ""
-	ti.Prompt = "> "
-	ti.CharLimit = 0
-	ti.SetWidth(80)
-	textStyles := ti.Styles()
-	textStyles.Focused.Text = styles.InputText
-	textStyles.Blurred.Text = styles.InputText
-	textStyles.Focused.Prompt = styles.InputText
-	textStyles.Blurred.Prompt = styles.InputText
-	textStyles.Cursor.Color = styles.InputCursor.GetBackground()
-	ti.SetStyles(textStyles)
-	ti.Focus()
-
 	return &Input{
-		keys:      input.DefaultBindings(),
-		textinput: ti,
+		keys:   input.DefaultBindings(),
+		editor: newEditor("", 0),
 		picker: NewPicker(PickerConfig{
 			MaxVisible: 10,
 			EmptyText:  "No matches",
@@ -75,25 +57,38 @@ func NewInput(styles style.Styles, search *Search) *Input {
 	}
 }
 
-// UpdateTextInput forwards messages to the underlying textinput.
-func (i *Input) UpdateTextInput(msg tea.Msg) tea.Cmd {
-	if key, ok := msg.(tea.KeyPressMsg); ok {
-		if i.draftEditor != nil {
-			i.UpdateDraftEditor(key)
-			return nil
-		}
-		if i.selected {
-			i.resolveSelection(key)
-		}
+// HandleKey applies a local editing key and reports whether it had editing
+// meaning. Unhandled keys belong to the controller (notably plain Enter,
+// Escape, Ctrl+C, and Ctrl+E). Draft editor mode remains sticky until
+// submit/cancel so an edit can never silently change the draft's
+// interpretation.
+func (i *Input) HandleKey(msg tea.KeyPressMsg) bool {
+	if i.selected {
+		i.resolveSelection(msg)
 	}
+	revision := i.editor.revision
+	if !i.editor.Update(msg, i.width, i.draft) {
+		return false
+	}
+	if i.editor.revision == revision {
+		i.scrollToCursor()
+	}
+	i.afterEdit()
+	return true
+}
 
-	var cmd tea.Cmd
-	i.textinput, cmd = i.textinput.Update(msg)
-	return cmd
+// afterEdit dismisses a pending discard and keeps the command line's window
+// on the cursor. Draft text edits get their final width and scroll position from
+// SetSize.
+func (i *Input) afterEdit() {
+	i.discardPending = false
+	if !i.draft {
+		i.scrollToCursor()
+	}
 }
 
 // resolveSelection applies select-and-replace semantics before an
-// editing key reaches the textinput: typing or deleting replaces the
+// editing key reaches the editor: typing or deleting replaces the
 // whole selected line, any other key deselects and edits in place.
 func (i *Input) resolveSelection(key tea.KeyPressMsg) {
 	if key.Text != "" || matchesKey(key, tea.KeyBackspace, 0) ||
@@ -110,10 +105,6 @@ func (i *Input) SelectAll() {
 		return
 	}
 	i.selected = true
-	styles := i.textinput.Styles()
-	styles.Focused.Text = i.styles.InputSelected
-	styles.Blurred.Text = i.styles.InputSelected
-	i.textinput.SetStyles(styles)
 }
 
 // Deselect leaves the selected state, keeping the text editable.
@@ -122,10 +113,6 @@ func (i *Input) Deselect() {
 		return
 	}
 	i.selected = false
-	styles := i.textinput.Styles()
-	styles.Focused.Text = i.styles.InputText
-	styles.Blurred.Text = i.styles.InputText
-	i.textinput.SetStyles(styles)
 }
 
 // Selected reports whether the whole line is selected.
@@ -161,24 +148,11 @@ func (i *Input) View() string {
 		}
 		return strings.Join(rows, "\n")
 	}
-	if i.draftEditor != nil {
+	if i.draft {
 		copy(rows[plan.body.Min.Y:plan.body.Max.Y], i.draftRows(plan.body.Dy()))
 	} else if !plan.body.Empty() {
-		// Ordinary input draws one editable row; layout supplies its borders.
-		inputView := i.textinput.View()
-		if i.selected {
-			// Bubbles renders TextStyle across its width padding. Render the
-			// selected value without that padding, then fill the row normally so
-			// only actual command text receives the selection background.
-			selectedInput := i.textinput
-			selectedInput.SetWidth(0)
-			selectedInput.Blur() // the selection replaces the visual caret
-			inputView = selectedInput.View()
-			if padding := i.width - ansi.StringWidth(inputView); padding > 0 {
-				inputView += strings.Repeat(" ", padding)
-			}
-		}
-		rows[plan.body.Min.Y] = inputView
+		// The command line draws one editable row; layout supplies its borders.
+		rows[plan.body.Min.Y] = i.lineRow()
 	}
 	// Decorations are rendered once by the renderer, after all content.
 	return strings.Join(rows, "\n")
@@ -188,20 +162,20 @@ func (i *Input) View() string {
 func (i *Input) SetSize(width, height int) {
 	i.width = width
 	i.height = height
-	i.textinput.Prompt = "> "
-	if width < 3 {
-		i.textinput.Prompt = ""
-	}
-	i.textinput.SetWidth(max(0, width-len(i.textinput.Prompt)))
 	i.scrollToCursor()
 }
 
 // Cursor navigation updates the local window even when outer geometry is reused.
 func (i *Input) scrollToCursor() {
-	if i.width > 0 && i.height > 0 && i.draftEditor != nil && !i.SearchActive() {
-		layout := i.draftEditor.layout(i.width)
-		i.draftEditor.topRow = i.draftTopRow(layout, i.layout(i.width, i.height).body.Dy())
+	if i.width <= 0 || i.height <= 0 || i.SearchActive() {
+		return
 	}
+	if i.draft {
+		layout := i.editor.layout(i.width)
+		i.editor.topRow = i.draftTopRow(layout, i.layout(i.width, i.height).body.Dy())
+		return
+	}
+	i.editor.leftCol = i.lineLeftCol(i.editor.layout(unwrapped))
 }
 
 func (i *Input) MinimumSize() image.Point {
@@ -218,10 +192,9 @@ func (i *Input) MeasureHeight(width, limit int) int {
 		return min(limit, i.picker.resultHeight()+2)
 	}
 
-	h := 1 // ordinary editable row
-	if i.draftEditor != nil {
-		bodyRows := i.draftEditor.measureRows(width)
-		h = bodyRows
+	h := 1 // the command line
+	if i.draft {
+		h = i.editor.measureRows(width)
 	}
 	if i.PickerActive() {
 		h += i.picker.resultHeight() + 1
@@ -230,112 +203,69 @@ func (i *Input) MeasureHeight(width, limit int) int {
 }
 
 // Value returns the current input text.
-func (i *Input) Value() string {
-	if i.draftEditor != nil {
-		return i.draftEditor.Value()
-	}
-	return i.textinput.Value()
-}
+func (i *Input) Value() string { return i.editor.Value() }
 
-// SetValue sets the input text.
+// SetValue sets the input text with the cursor at its end. Structured text
+// opens the draft editor; an open draft editor stays open.
 func (i *Input) SetValue(s string) {
 	if s == "" {
 		i.Reset()
 		return
 	}
 	i.Deselect()
-	if i.draftEditor != nil {
-		// Preserve the draft editor and interpretation when an edit
-		// replaces the draft with one non-empty physical line.
-		i.draftEditor.Set(s, len([]rune(input.NormalizeDraftText(s))))
-		i.discardPending = false
-		return
+	if !i.draft && input.RequiresStructuredEditor(s) {
+		i.enterDraft()
 	}
-	if input.RequiresStructuredEditor(s) {
-		i.OpenDraftEditor(s, len([]rune(input.NormalizeDraftText(s))))
-		return
-	}
-	i.textinput.SetValue(s)
+	i.editor.Set(s, len([]rune(input.NormalizeDraftText(s))))
+	i.afterEdit()
 }
 
 // CursorEnd moves the cursor to the end.
 func (i *Input) CursorEnd() {
-	if i.draftEditor != nil {
-		i.draftEditor.CursorEnd()
-		return
-	}
-	i.textinput.CursorEnd()
+	i.editor.CursorEnd()
+	i.scrollToCursor()
 }
 
 // Position returns the cursor position.
-func (i *Input) Position() int {
-	if i.draftEditor != nil {
-		return i.draftEditor.Position()
-	}
-	return i.textinput.Position()
-}
+func (i *Input) Position() int { return i.editor.Position() }
 
 // SetCursor sets the cursor position.
 func (i *Input) SetCursor(pos int) {
 	i.Deselect()
-	if i.draftEditor != nil {
-		i.draftEditor.SetCursor(pos)
-		i.scrollToCursor()
-		return
-	}
-	i.textinput.SetCursor(pos)
+	i.editor.SetCursor(pos)
+	i.scrollToCursor()
 }
 
 // WordLeft moves the cursor to the start of the previous word.
 func (i *Input) WordLeft() {
 	i.Deselect()
-	if i.draftEditor != nil {
-		i.draftEditor.WordLeft()
-		i.scrollToCursor()
-		return
-	}
-	i.textinput.SetCursor(wordLeft([]rune(i.textinput.Value()), i.textinput.Position()))
+	i.editor.WordLeft()
+	i.scrollToCursor()
 }
 
 // WordRight moves the cursor to the start of the next word.
 func (i *Input) WordRight() {
 	i.Deselect()
-	if i.draftEditor != nil {
-		i.draftEditor.WordRight()
-		i.scrollToCursor()
-		return
-	}
-	i.textinput.SetCursor(wordRight([]rune(i.textinput.Value()), i.textinput.Position()))
+	i.editor.WordRight()
+	i.scrollToCursor()
 }
 
 // DeleteWordBackward deletes from the start of the previous word to the
 // cursor.
 func (i *Input) DeleteWordBackward() {
 	i.Deselect()
-	if i.draftEditor != nil {
-		i.draftEditor.DeleteWordBack()
-		i.discardPending = false
-		return
-	}
-	text := []rune(i.textinput.Value())
-	end := i.textinput.Position()
-	start := wordLeft(text, end)
-	if start == end {
-		return
-	}
-	i.textinput.SetValue(string(text[:start]) + string(text[end:]))
-	i.textinput.SetCursor(start)
+	i.editor.DeleteWordBack()
+	i.afterEdit()
 }
 
-// Reset clears the input.
+// Reset clears the input and returns to the command line.
 func (i *Input) Reset() {
 	i.submissionMode = input.ModeCommand
 	i.modeExplicit = false
-	i.draftEditor = nil
+	i.draft = false
 	i.Deselect()
 	i.discardPending = false
-	i.textinput.SetValue("")
-	i.textinput.SetCursor(0)
+	i.editor.Set("", 0)
 }
 
 // SubmissionMode is the draft's interpretation, independent of its editor.
@@ -357,83 +287,46 @@ func (i *Input) ToggleSubmissionMode() {
 		mode = input.ModeCommand
 	}
 	i.SetSubmissionMode(mode)
-	if i.draftEditor == nil {
-		i.draftEditor = newDraftEditor(i.textinput.Value(), i.textinput.Position())
-	}
+	i.draft = true
 }
 
 // DraftEditorActive reports whether the lossless draft editor is active.
 func (i *Input) DraftEditorActive() bool {
-	return i.draftEditor != nil
+	return i.draft
 }
 
 // OpenDraftEditor replaces the active input with a canonical structured draft.
-// It does not submit and it never routes the text through bubbles/textinput.
+// It does not submit.
 func (i *Input) OpenDraftEditor(text string, cursor int) {
+	i.enterDraft()
+	i.editor.Set(text, cursor)
+}
+
+// enterDraft switches to the draft editor presentation, keeping the text.
+// Without an explicit choice, structured drafts default to Verbatim.
+func (i *Input) enterDraft() {
 	if !i.modeExplicit {
 		i.submissionMode = input.ModeVerbatim
 	}
 	i.Deselect()
-	i.draftEditor = newDraftEditor(text, cursor)
+	i.draft = true
 	i.discardPending = false
 }
 
-// InsertPaste inserts one atomic bracketed-paste payload. Safe, plain
-// single-line pastes retain the existing textinput UX; structured or
-// terminal-active content switches in place at the current cursor without
-// losing the already-typed prefix or suffix.
-func (i *Input) InsertPaste(text string) tea.Cmd {
+// InsertPaste inserts one atomic bracketed-paste payload at the cursor.
+// Structured or terminal-active content opens the draft editor in place,
+// keeping the already-typed prefix and suffix.
+func (i *Input) InsertPaste(text string) {
 	if i.selected {
 		// Pasting over a selection replaces it, like typing.
 		i.Reset()
-		i.Deselect()
 	}
-	i.discardPending = false
 	text = input.NormalizeDraftText(text)
-	if i.draftEditor != nil {
-		i.draftEditor.Insert(text)
-		return nil
+	if !i.draft && input.RequiresStructuredEditor(text) {
+		i.enterDraft()
 	}
-	if input.RequiresStructuredEditor(text) {
-		value := i.textinput.Value()
-		cursor := i.textinput.Position()
-		i.OpenDraftEditor(value, cursor)
-		i.draftEditor.Insert(text)
-		return nil
-	}
-
-	var cmd tea.Cmd
-	msg := tea.PasteMsg{Content: text}
-	i.textinput, cmd = i.textinput.Update(msg)
-	return cmd
-}
-
-// UpdateDraftEditor applies local editing/navigation keys. The return value is
-// false for keys owned by the controller (notably plain Enter, Escape,
-// Ctrl+C, and Ctrl+E). Draft editor mode remains sticky until submit/cancel so an
-// edit can never silently change the draft's interpretation.
-func (i *Input) UpdateDraftEditor(msg tea.KeyPressMsg) bool {
-	if i.draftEditor == nil {
-		return false
-	}
-	if i.selected {
-		i.resolveSelection(msg)
-		if i.draftEditor == nil {
-			// Typing or deleting over the selection starts a fresh draft.
-			i.UpdateTextInput(msg)
-			return true
-		}
-	}
-	revision := i.draftEditor.revision
-	handled := i.draftEditor.Update(msg, i.width)
-	if handled {
-		i.discardPending = false
-		// Text edits get their final width and scroll position from SetSize.
-		if i.draftEditor.revision == revision {
-			i.scrollToCursor()
-		}
-	}
-	return handled
+	i.editor.Insert(text)
+	i.afterEdit()
 }
 
 // ConfirmDiscard arms the first cancel action and confirms on the second.
@@ -455,10 +348,10 @@ func (i *Input) ContinueEditing() {
 // remain inside the current visual document. Controllers use the boundary to
 // hand unmodified recalled entries back to Lua history navigation.
 func (i *Input) CanMoveDraftEditorVertically(delta int) bool {
-	if i.draftEditor == nil || delta == 0 {
+	if !i.draft || delta == 0 {
 		return false
 	}
-	layout := i.draftEditor.layout(i.width)
+	layout := i.editor.layout(i.width)
 	if delta < 0 {
 		return layout.cursorRow > 0
 	}
@@ -477,7 +370,7 @@ func (i *Input) ShowPicker(opts ui.PickerOptions) {
 	if opts.Inline {
 		i.overlay = overlayPickerInline
 		i.picker.SetHeader("")
-		i.picker.Filter(i.textinput.Value())
+		i.picker.Filter(i.Value())
 	} else {
 		header := opts.Title
 		if header != "" {

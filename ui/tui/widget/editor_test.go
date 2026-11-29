@@ -51,7 +51,7 @@ func TestPlainPasteKeepsNormalInputAndLabels(t *testing.T) {
 	in.InsertPaste("y hello")
 
 	if in.DraftEditorActive() {
-		t.Fatal("plain one-line paste should retain the normal textinput")
+		t.Fatal("plain one-line paste should stay on the command line")
 	}
 	if got := in.Value(); got != "say hello" {
 		t.Fatalf("Value = %q, want %q", got, "say hello")
@@ -71,7 +71,7 @@ func TestSingleLineTabPasteUsesDraftEditorAndRetainsTab(t *testing.T) {
 	in.SetSize(40, in.MeasureHeight(40, 100))
 
 	if !in.DraftEditorActive() {
-		t.Fatal("a tab cannot be represented losslessly by textinput")
+		t.Fatal("a tab needs the draft editor to stay visible")
 	}
 	if got := in.Value(); got != "left\tright" {
 		t.Fatalf("Value = %q, want a retained tab", got)
@@ -91,24 +91,24 @@ func TestDraftEditorLocalKeySemantics(t *testing.T) {
 		{Code: tea.KeyEnter, Mod: tea.ModShift},
 		{Code: tea.KeyKpEnter, Mod: tea.ModCtrl},
 	} {
-		if in.UpdateDraftEditor(msg) {
+		if in.HandleKey(msg) {
 			t.Fatal("newline actions belong to the controller")
 		}
 	}
 
-	if in.UpdateDraftEditor(tea.KeyPressMsg{Code: tea.KeyEnter}) {
+	if in.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) {
 		t.Fatal("plain Enter belongs to the submit controller")
 	}
-	if in.UpdateDraftEditor(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
+	if in.HandleKey(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
 		t.Fatal("keypad Enter belongs to the submit controller")
 	}
 	if got := in.Value(); got != "one\ntwo" {
 		t.Fatalf("plain Enter mutated draft: %q", got)
 	}
-	if in.UpdateDraftEditor(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}) {
+	if in.HandleKey(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}) {
 		t.Fatal("Ctrl+E must remain available to the external editor binding")
 	}
-	if in.UpdateDraftEditor(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}) {
+	if in.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Enter should remain available as an Lua binding")
 	}
 	if got := in.Value(); got != "one\ntwo" {
@@ -121,7 +121,7 @@ func TestDraftEditorStaysVerbatimAfterLastStructureDeleted(t *testing.T) {
 	in.OpenDraftEditor("north\neast", len([]rune("north\n")))
 	in.SetSize(40, in.MeasureHeight(40, 100))
 
-	if !in.UpdateDraftEditor(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
+	if !in.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Fatal("Backspace should be handled locally")
 	}
 	if !in.DraftEditorActive() {
@@ -255,7 +255,7 @@ func TestDraftEditorHonorsAllocatedHeight(t *testing.T) {
 
 func TestDraftEditorFullWidthEndCursorUsesContinuationRow(t *testing.T) {
 	// Width 10 gives a 4-cell gutter and 6 cells of draft content.
-	layout := newDraftEditor("abcdef\nx", 6).layout(10)
+	layout := newEditor("abcdef\nx", 6).layout(10)
 	if layout.cursorRow != 1 || layout.cursorCol != 0 {
 		t.Fatalf("full-width end cursor = row %d col %d, want continuation row 1 col 0",
 			layout.cursorRow, layout.cursorCol)
@@ -266,7 +266,7 @@ func TestDraftEditorFullWidthEndCursorUsesContinuationRow(t *testing.T) {
 }
 
 func TestDraftEditorWideRunesWrapWithoutOverflow(t *testing.T) {
-	layout := newDraftEditor("abcd界x", len([]rune("abcd界x"))).layout(10)
+	layout := newEditor("abcd界x", len([]rune("abcd界x"))).layout(10)
 	if len(layout.rows) < 2 || !layout.rows[1].continuation {
 		t.Fatalf("wide-rune line did not soft-wrap: %+v", layout.rows)
 	}
@@ -283,7 +283,7 @@ func TestDraftEditorWideRunesWrapWithoutOverflow(t *testing.T) {
 
 func TestDraftEditorGraphemesShareTerminalCellWidths(t *testing.T) {
 	for _, value := range []string{"❤️", "👩‍💻", "1️⃣", "🇺🇸"} {
-		layout := newDraftEditor(value, len([]rune(value))).layout(40)
+		layout := newEditor(value, len([]rune(value))).layout(40)
 		if layout.cursorCol != 2 {
 			t.Errorf("cursor after %q = %d, want 2", value, layout.cursorCol)
 		}
@@ -294,7 +294,7 @@ func TestDraftEditorGraphemesShareTerminalCellWidths(t *testing.T) {
 }
 
 func TestDraftEditorVerticalMovementRetainsDisplayColumn(t *testing.T) {
-	c := newDraftEditor("123456\nab\n12345", len([]rune("123456\nab\n12345")))
+	c := newEditor("123456\nab\n12345", len([]rune("123456\nab\n12345")))
 	c.moveVertical(-1, 40)
 	if got, want := c.Position(), len([]rune("123456\nab")); got != want {
 		t.Fatalf("first Up Position = %d, want short-line end %d", got, want)
@@ -309,13 +309,13 @@ func TestDraftEditorAltArrowsMoveByWord(t *testing.T) {
 	in := newTestInput(40)
 	in.OpenDraftEditor("one two\nthree", len([]rune("one two\nthree")))
 
-	if !in.UpdateDraftEditor(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
+	if !in.HandleKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Left should be handled locally")
 	}
 	if got, want := in.Position(), len([]rune("one two\n")); got != want {
 		t.Fatalf("Alt+Left Position = %d, want word start %d", got, want)
 	}
-	if !in.UpdateDraftEditor(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
+	if !in.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Right should be handled locally")
 	}
 	if got, want := in.Position(), len([]rune("one two\nthree")); got != want {
