@@ -150,8 +150,8 @@ func TestInlinePickerDismissesOnLuaEditWithSpace(t *testing.T) {
 	}
 }
 
-func newTestPicker(maxVisible int, texts ...string) *Picker {
-	p := NewPicker(PickerConfig{MaxVisible: maxVisible}, DefaultStyles())
+func newTestPicker(maxVisible int, texts ...string) *picker {
+	p := newPicker(pickerConfig{MaxVisible: maxVisible}, defaultStyles())
 	items := make([]ui.PickerItem, len(texts))
 	for i, txt := range texts {
 		items[i] = ui.PickerItem{Text: txt, Value: txt}
@@ -161,7 +161,7 @@ func newTestPicker(maxVisible int, texts ...string) *Picker {
 }
 
 // Measure and allocate Input within the supplied limit before rendering.
-func pickerInput(p *Picker, width, limit int) *Input {
+func pickerInput(p *picker, width, limit int) *inputField {
 	in := newTestInput(width)
 	in.picker = p
 	in.overlay = overlayPickerModal
@@ -274,7 +274,7 @@ func TestPickerInputMeasuredHeight(t *testing.T) {
 
 func TestPickerRendersUntrustedTextAsOneSafeRow(t *testing.T) {
 	raw := "a\n\x1b]x\a\tz"
-	p := NewPicker(PickerConfig{MaxVisible: 5, Header: "History\n"}, DefaultStyles())
+	p := newPicker(pickerConfig{MaxVisible: 5, Header: "History\n"}, defaultStyles())
 	p.SetItems([]ui.PickerItem{{Text: raw, Description: "desc\x00\u202e", Value: raw}})
 	p.Filter("\n\x1b")
 

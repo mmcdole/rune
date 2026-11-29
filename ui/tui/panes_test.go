@@ -39,7 +39,7 @@ func TestPaneLookupPreservesOutputAndContent(t *testing.T) {
 }
 
 func TestOutputRetainsLastPlacementGeometryWhileHidden(t *testing.T) {
-	output := NewPane(ui.OutputPaneName, 100000, DefaultStyles())
+	output := newPane(ui.OutputPaneName, 100000, defaultStyles())
 	output.SetFallbackSize(80, 24)
 	output.SetFallbackSize(100, 30)
 	if output.Width() != 100 {
@@ -80,13 +80,13 @@ func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
 	if chat.View() == before {
 		t.Fatal("a wheel tick over the chat pane should scroll it")
 	}
-	if m.output.Mode() != ModeLive {
+	if !m.output.Live() {
 		t.Fatal("a wheel tick over the chat pane should leave the output live")
 	}
 
 	scrolled := chat.View()
 	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 5, Y: 5})
-	if m.output.Mode() == ModeLive {
+	if m.output.Live() {
 		t.Fatal("a wheel tick over the output should scroll the output")
 	}
 	if chat.View() != scrolled {

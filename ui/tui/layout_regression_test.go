@@ -191,18 +191,18 @@ func TestContainedInputModesPreserveLabelsAndCursor(t *testing.T) {
 }
 
 type countedPane struct {
-	pane
+	namedPane
 	applications int
 }
 
 func (p *countedPane) SetSize(width, height int) {
 	p.applications++
-	p.pane.SetSize(width, height)
+	p.namedPane.SetSize(width, height)
 }
 
 func TestUpdateAppliesGeometryOnce(t *testing.T) {
 	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 30)
-	probe := &countedPane{pane: m.pane("probe")}
+	probe := &countedPane{namedPane: m.pane("probe")}
 	m.panes["probe"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
@@ -285,13 +285,13 @@ func TestResolveAndViewDoNotResizeWidgets(t *testing.T) {
 	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
 	m.Update(setInputMsg{text: strings.Repeat("a\nb\n", 12)})
 	before := m.layoutPlan
-	mode, count := m.output.Mode(), m.output.NewLineCount()
+	live, count := m.output.Live(), m.output.NewLineCount()
 	for range 3 {
 		m.resolveLayout()
 		m.View()
 	}
 	if before.leaves[0] != m.layoutPlan.leaves[0] || before.output != m.layoutPlan.output ||
-		mode != m.output.Mode() || count != m.output.NewLineCount() {
+		live != m.output.Live() || count != m.output.NewLineCount() {
 		t.Fatal("measurement or rendering changed applied geometry/navigation")
 	}
 }

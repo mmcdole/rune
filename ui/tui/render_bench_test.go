@@ -234,7 +234,7 @@ func BenchmarkRenderSearch(b *testing.B) {
 	for _, colored := range []bool{false, true} {
 		for _, query := range []string{"room", "not-present"} {
 			b.Run(fmt.Sprintf("colored=%t/query=%s", colored, query), func(b *testing.B) {
-				buffer := NewScrollback(100000)
+				buffer := newScrollback(100000)
 				line := "You see an ordinary room with exits north and south."
 				if colored {
 					line = "\x1b[32m" + line + "\x1b[0m"
@@ -242,8 +242,8 @@ func BenchmarkRenderSearch(b *testing.B) {
 				for range 100000 {
 					buffer.Append(line)
 				}
-				search := NewSearch(buffer, DefaultStyles())
-				search.Open(query, SearchScope{})
+				search := newSearch(buffer, defaultStyles())
+				search.Open(query, searchScope{})
 				b.ReportAllocs()
 				for b.Loop() {
 					search.Reopen(query)
@@ -256,7 +256,7 @@ func BenchmarkRenderSearch(b *testing.B) {
 func BenchmarkRenderPane(b *testing.B) {
 	for _, height := range []int{24, 66, 200} {
 		b.Run(fmt.Sprintf("rows=%d", height), func(b *testing.B) {
-			pane := NewPane("chat", 1000, DefaultStyles())
+			pane := newPane("chat", 1000, defaultStyles())
 			for range 500 {
 				pane.Write("\x1b[32mSomeone says:\x1b[0m a short chat message.")
 			}

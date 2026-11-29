@@ -60,12 +60,12 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 	m = next.(*Model)
 	next, _ = m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
 	m = next.(*Model)
-	if m.output.Mode() != ModeScrolled {
+	if m.output.Live() {
 		t.Fatal("output pane did not honor pane scroll-to-top")
 	}
 	next, _ = m.Update(paneScrollToBottomMsg{Name: ui.OutputPaneName})
 	m = next.(*Model)
-	if m.output.Mode() != ModeLive {
+	if !m.output.Live() {
 		t.Fatal("output pane did not honor pane scroll-to-bottom")
 	}
 }
@@ -159,7 +159,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	m = next.(*Model)
 	next, _ = m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
 	m = next.(*Model)
-	if m.output.Mode() != ModeScrolled {
+	if m.output.Live() {
 		t.Fatal("test setup did not scroll output")
 	}
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{Query: "thief"}})
@@ -182,8 +182,8 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	if m.layoutPlan.output != normalOutput {
 		t.Fatal("clear did not restore output geometry after closing search")
 	}
-	if mode := m.output.Mode(); mode != ModeLive {
-		t.Fatalf("clear left output window mode %v, want live", mode)
+	if !m.output.Live() {
+		t.Fatal("clear left the output window scrolled")
 	}
 	if got := m.output.NewLineCount(); got != 0 {
 		t.Fatalf("clear left new-line count %d", got)
@@ -278,7 +278,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	m = next.(*Model)
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{Query: "thief"}})
 	m = next.(*Model)
-	if !m.input.SearchActive() || m.output.Mode() != ModeScrolled {
+	if !m.input.SearchActive() || m.output.Live() {
 		t.Fatal("test setup did not scroll and search output")
 	}
 	if m.layoutPlan.output == normalOutput {
@@ -298,8 +298,8 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	if m.layoutPlan.output != normalOutput {
 		t.Fatal("replace did not restore output geometry after closing search")
 	}
-	if mode := m.output.Mode(); mode != ModeLive {
-		t.Fatalf("replace left output window mode %v, want live", mode)
+	if !m.output.Live() {
+		t.Fatal("replace left the output window scrolled")
 	}
 	if got := m.output.Prompt(); got != "HP> " {
 		t.Fatalf("replace dropped the live prompt: %q", got)
@@ -339,8 +339,8 @@ func TestReplaceOrdinaryPaneCreatesAndSnapsToLive(t *testing.T) {
 	}
 }
 
-func newTestPane(width, height int, lines ...string) (*Pane, *Scrollback) {
-	v := NewPane(ui.OutputPaneName, 1000, DefaultStyles())
+func newTestPane(width, height int, lines ...string) (*pane, *scrollback) {
+	v := newPane(ui.OutputPaneName, 1000, defaultStyles())
 	buf := v.Scrollback()
 	v.SetSize(width, height)
 	for _, l := range lines {
@@ -350,7 +350,7 @@ func newTestPane(width, height int, lines ...string) (*Pane, *Scrollback) {
 	return v, buf
 }
 
-func viewRows(v *Pane) []string {
+func viewRows(v *pane) []string {
 	return strings.Split(v.View(), "\n")
 }
 
@@ -387,9 +387,9 @@ func TestPaneResizeClampsScrolledWindowToVisibleHistory(t *testing.T) {
 		t.Fatalf("new line count = %d, want 1 while scrolled", v.NewLineCount())
 	}
 	v.SetSize(40, 20)
-	if v.Mode() != ModeLive || v.NewLineCount() != 0 {
-		t.Fatalf("fully expanded output window = mode %v new %d, want live zero state",
-			v.Mode(), v.NewLineCount())
+	if !v.Live() || v.NewLineCount() != 0 {
+		t.Fatalf("fully expanded output window = live %v new %d, want live zero state",
+			v.Live(), v.NewLineCount())
 	}
 }
 
@@ -470,7 +470,7 @@ func TestPaneScrollAnchorsWhileNewLinesArrive(t *testing.T) {
 	v, buf := newTestPane(40, 2, "one", "two", "three", "four", "five", "six")
 
 	v.ScrollUp(3)
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Fatal("expected scrolled mode")
 	}
 	before := viewRows(v)
@@ -495,7 +495,7 @@ func TestPaneScrollAnchorsWhileNewLinesArrive(t *testing.T) {
 	if rows[len(rows)-1] != "eight" {
 		t.Errorf("ScrollToBottom should land on the newest line, got %q", rows)
 	}
-	if v.Mode() != ModeLive || v.NewLineCount() != 0 {
+	if !v.Live() || v.NewLineCount() != 0 {
 		t.Error("ScrollToBottom must restore live mode and clear the counter")
 	}
 }
@@ -520,7 +520,7 @@ func TestPanePagingClampsAndRestoresLive(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		v.PageDown()
 	}
-	if v.Mode() != ModeLive {
+	if !v.Live() {
 		t.Error("paging to the bottom must restore live mode")
 	}
 	rows = viewRows(v)
@@ -536,7 +536,7 @@ func TestPaneScrollToTop(t *testing.T) {
 	if rows[0] != "one" || rows[1] != "two" {
 		t.Errorf("ScrollToTop view = %q, want the two oldest lines", rows)
 	}
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Error("ScrollToTop with history should enter scrolled mode")
 	}
 }
@@ -573,7 +573,7 @@ func TestPaneEmptyBufferRendersBlankRows(t *testing.T) {
 // then emitted more rows than its assigned height, corrupting the frame
 // (issue #60).
 func TestPaneScrolledSurvivesRingBufferEviction(t *testing.T) {
-	v := NewPane(ui.OutputPaneName, 8, DefaultStyles())
+	v := newPane(ui.OutputPaneName, 8, defaultStyles())
 	buf := v.Scrollback()
 	v.SetSize(40, 3)
 	for i := 1; i <= 8; i++ {
@@ -582,7 +582,7 @@ func TestPaneScrolledSurvivesRingBufferEviction(t *testing.T) {
 	}
 
 	v.ScrollToTop() // anchored on lines 1-3
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Fatal("expected scrolled mode after ScrollToTop")
 	}
 
@@ -602,7 +602,7 @@ func TestPaneScrolledSurvivesRingBufferEviction(t *testing.T) {
 			t.Errorf("row %d = %q, want %q (view should pin to the oldest surviving rows)", i, rows[i], w)
 		}
 	}
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Error("eviction must not silently return the output window to live mode")
 	}
 
@@ -631,7 +631,7 @@ func TestPaneViewNeverExceedsHeight(t *testing.T) {
 }
 
 func TestScrollbackBufferWrapsAtCapacity(t *testing.T) {
-	buf := NewScrollback(3)
+	buf := newScrollback(3)
 	for i := 1; i <= 5; i++ {
 		buf.Append(fmt.Sprintf("line %d", i))
 	}
@@ -650,7 +650,7 @@ func TestScrollbackBufferWrapsAtCapacity(t *testing.T) {
 }
 
 func TestScrollbackBufferSeqSurvivesEviction(t *testing.T) {
-	buf := NewScrollback(5)
+	buf := newScrollback(5)
 	for i := 1; i <= 8; i++ {
 		buf.Append(fmt.Sprintf("line %d", i))
 	}
@@ -685,7 +685,7 @@ func TestPaneCenterOn(t *testing.T) {
 	if rows[2] != "line 10" {
 		t.Errorf("center row = %q, want %q (rows %q)", rows[2], "line 10", rows)
 	}
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Error("centering into history should enter scrolled mode")
 	}
 
@@ -698,14 +698,14 @@ func TestPaneCenterOn(t *testing.T) {
 
 	// Near the live edge: clamps to offset 0 and returns to live.
 	v.CenterOn(buf.Seq(19), 0)
-	if v.Mode() != ModeLive {
+	if !v.Live() {
 		t.Error("centering on the newest row should land live")
 	}
 
 	// Buffer smaller than the output window: always live, never negative.
 	small, sbuf := newTestPane(40, 10, "a", "b")
 	small.CenterOn(sbuf.Seq(0), 0)
-	if small.Mode() != ModeLive {
+	if !small.Live() {
 		t.Error("centering within a short buffer should stay live")
 	}
 }
@@ -713,7 +713,7 @@ func TestPaneCenterOn(t *testing.T) {
 func TestPaneHighlightRendersOnRightLineOnly(t *testing.T) {
 	v, buf := newTestPane(40, 3, "one thief", "two", "three", "four")
 	v.ScrollUp(1) // showing "one thief", "two", "three"
-	v.SetHighlight(buf.Seq(0), []ColRange{{Start: 4, End: 9}})
+	v.SetHighlight(buf.Seq(0), []colRange{{Start: 4, End: 9}})
 
 	rows := viewRows(v)
 	if !strings.Contains(rows[0], "\x1b[") || !strings.Contains(rows[0], "thief") {
@@ -745,7 +745,7 @@ func TestPaneHighlightRendersOnRightLineOnly(t *testing.T) {
 func TestPaneSetHighlightInvalidatesCache(t *testing.T) {
 	v, buf := newTestPane(40, 2, "alpha", "beta")
 	before := v.View()
-	v.SetHighlight(buf.Seq(1), []ColRange{{Start: 0, End: 4}})
+	v.SetHighlight(buf.Seq(1), []colRange{{Start: 0, End: 4}})
 	if v.View() == before {
 		t.Error("SetHighlight must invalidate the cached view")
 	}
@@ -778,7 +778,7 @@ func TestPaneRestoreScrollSameTextAfterAppends(t *testing.T) {
 			t.Errorf("restore changed the visible text: %q -> %q", before, after)
 		}
 	}
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Error("restore of a scrolled snapshot should stay scrolled")
 	}
 	if v.NewLineCount() != 5 {
@@ -795,7 +795,7 @@ func TestPaneRestoreScrollFromLiveReturnsToLive(t *testing.T) {
 	v.onNewLines(1)
 
 	v.RestoreScroll(saved)
-	if v.Mode() != ModeLive || v.NewLineCount() != 0 {
+	if !v.Live() || v.NewLineCount() != 0 {
 		t.Error("live snapshot must restore to live/tailing")
 	}
 	rows := viewRows(v)
@@ -812,13 +812,13 @@ func TestPaneRestoreScrollClampsAfterResize(t *testing.T) {
 
 	v.SetSize(40, 10) // The larger window now fits the entire buffer.
 	v.RestoreScroll(saved)
-	if v.Mode() != ModeLive || v.NewLineCount() != 0 {
+	if !v.Live() || v.NewLineCount() != 0 {
 		t.Fatal("restoring into a larger window must return to live with no unseen rows")
 	}
 }
 
 func TestPaneRestoreScrollClampsAfterEviction(t *testing.T) {
-	v := NewPane(ui.OutputPaneName, 6, DefaultStyles())
+	v := newPane(ui.OutputPaneName, 6, defaultStyles())
 	buf := v.Scrollback()
 	v.SetSize(40, 2)
 	for i := 1; i <= 6; i++ {
@@ -843,7 +843,7 @@ func TestPaneRestoreScrollClampsAfterEviction(t *testing.T) {
 	if rows[0] != "line 15" {
 		t.Errorf("evicted anchor should pin to the oldest surviving view, got %q", rows)
 	}
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Error("clamped restore should remain scrolled")
 	}
 }
@@ -852,7 +852,7 @@ func TestScrollbackAndPaneClearResetHistoryButKeepLivePrompt(t *testing.T) {
 	v, buf := newTestPane(20, 3, "one", "two", "three", "four")
 	lastSeq := buf.Seq(buf.Count() - 1)
 	v.ScrollUp(1)
-	v.SetHighlight(lastSeq, []ColRange{{Start: 0, End: 3}})
+	v.SetHighlight(lastSeq, []colRange{{Start: 0, End: 3}})
 	v.SetPrompt("HP> ")
 
 	buf.Clear()
@@ -860,8 +860,8 @@ func TestScrollbackAndPaneClearResetHistoryButKeepLivePrompt(t *testing.T) {
 	if buf.Count() != 0 {
 		t.Fatalf("buffer count after clear = %d, want 0", buf.Count())
 	}
-	if v.Mode() != ModeLive || v.NewLineCount() != 0 {
-		t.Fatalf("output window after clear = (%v, %d), want live with no unseen rows", v.Mode(), v.NewLineCount())
+	if !v.Live() || v.NewLineCount() != 0 {
+		t.Fatalf("output window after clear = live %v new %d, want live with no unseen rows", v.Live(), v.NewLineCount())
 	}
 	if got := v.View(); !strings.HasSuffix(got, "HP> ") {
 		t.Fatalf("clear removed prompt: %q", got)
@@ -902,7 +902,7 @@ func TestPaneScrollStepsRowsWithinWrappedLines(t *testing.T) {
 		t.Fatalf("two rows up = %q, want the wrapped line's first two rows", got)
 	}
 	v.ScrollDown(2)
-	if v.Mode() != ModeLive {
+	if !v.Live() {
 		t.Fatal("scrolling back to the newest row must return to live")
 	}
 }
@@ -924,7 +924,7 @@ func TestPaneResizeWhileScrolledKeepsBottomText(t *testing.T) {
 	if rows := viewRows(v); rows[2] != "line4 one" {
 		t.Fatalf("narrowed rows = %q, want line4's first row still at the bottom", rows)
 	}
-	if v.Mode() != ModeScrolled {
+	if v.Live() {
 		t.Fatal("resize while scrolled must stay scrolled")
 	}
 }
@@ -956,7 +956,7 @@ func TestPaneCenterOnTargetsMatchRowOfWrappedLine(t *testing.T) {
 
 func TestPaneHighlightSurvivesReflow(t *testing.T) {
 	v, buf := newTestPane(10, 2, "first line thief here")
-	v.SetHighlight(buf.Seq(0), []ColRange{{Start: 11, End: 16}})
+	v.SetHighlight(buf.Seq(0), []colRange{{Start: 11, End: 16}})
 	for _, width := range []int{10, 30} {
 		v.SetSize(width, 2)
 		found := false
@@ -995,21 +995,21 @@ func TestPaneMeasureHeightWrapsAtRequestedWidth(t *testing.T) {
 
 func TestClipRowTruncatesOverlongRows(t *testing.T) {
 	long := strings.Repeat("x", 50)
-	clipped := ClipRow(long, 20)
+	clipped := clipRow(long, 20)
 	if ansi.StringWidth(clipped) != 20 {
 		t.Errorf("clipped to %d cols, want 20", ansi.StringWidth(clipped))
 	}
-	if ClipRow("short", 20) != "short" {
+	if clipRow("short", 20) != "short" {
 		t.Error("short rows must pass through untouched")
 	}
 	styled := "\x1b[1;32m" + strings.Repeat("y", 50) + "\x1b[m"
-	if got := ansi.StringWidth(ClipRow(styled, 20)); got != 20 {
+	if got := ansi.StringWidth(clipRow(styled, 20)); got != 20 {
 		t.Errorf("ANSI row clipped to %d cols, want 20", got)
 	}
 }
 
 func TestNamedPaneTitleShowsScrollState(t *testing.T) {
-	p := NewPane("chat", 100, DefaultStyles())
+	p := newPane("chat", 100, defaultStyles())
 	p.SetSize(40, 2)
 	for i := 1; i <= 6; i++ {
 		p.Write(fmt.Sprintf("line %d", i))
@@ -1032,7 +1032,7 @@ func TestNamedPaneTitleShowsScrollState(t *testing.T) {
 }
 
 func TestOutputPaneHasNoDefaultTitleAndKeepsOneRow(t *testing.T) {
-	output := NewPane(ui.OutputPaneName, 100, DefaultStyles())
+	output := newPane(ui.OutputPaneName, 100, defaultStyles())
 	output.SetSize(40, 2)
 	for i := 1; i <= 6; i++ {
 		output.Write(fmt.Sprintf("line %d", i))
@@ -1044,7 +1044,7 @@ func TestOutputPaneHasNoDefaultTitleAndKeepsOneRow(t *testing.T) {
 	if got := output.MinimumSize().Y; got != 1 {
 		t.Fatalf("output minimum height = %d, want 1", got)
 	}
-	if got := NewPane("chat", 100, DefaultStyles()).MinimumSize().Y; got != 0 {
+	if got := newPane("chat", 100, defaultStyles()).MinimumSize().Y; got != 0 {
 		t.Fatalf("named pane minimum height = %d, want 0", got)
 	}
 }

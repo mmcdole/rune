@@ -15,17 +15,17 @@ import (
 // assert the settle-exactly-once invariant.
 type recordingSearchEffects struct {
 	opens    int
-	scope    SearchScope
+	scope    searchScope
 	previews []bool // ok flag of each previewSearch call
 	commits  int
 	cancels  int
 }
 
-func (r *recordingSearchEffects) openSearch() SearchScope {
+func (r *recordingSearchEffects) openSearch() searchScope {
 	r.opens++
 	return r.scope
 }
-func (r *recordingSearchEffects) previewSearch(_ SearchMatch, ok bool) {
+func (r *recordingSearchEffects) previewSearch(_ searchMatch, ok bool) {
 	r.previews = append(r.previews, ok)
 }
 func (r *recordingSearchEffects) commitSearch() { r.commits++ }
@@ -40,16 +40,16 @@ type controllerHarness struct {
 	submitted  []input.Submission
 	nextDrafts []string
 	accept     bool
-	buf        *Scrollback
+	buf        *scrollback
 }
 
 func newControllerHarness() *controllerHarness {
 	h := &controllerHarness{
 		accept: true,
-		buf:    NewScrollback(100),
+		buf:    newScrollback(100),
 	}
-	styles := DefaultStyles()
-	draftInput := NewInput(styles, NewSearch(h.buf, styles))
+	styles := defaultStyles()
+	draftInput := newInputField(styles, newSearch(h.buf, styles))
 	h.ctl = &inputController{input: draftInput, host: h}
 	return h
 }

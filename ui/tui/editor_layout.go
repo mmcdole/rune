@@ -186,7 +186,7 @@ func lenInt(n int) int {
 	return digits
 }
 
-func (i *Input) draftTopRow(layout editorLayout, bodyHeight int) int {
+func (i *inputField) draftTopRow(layout editorLayout, bodyHeight int) int {
 	maxTop := max(0, len(layout.rows)-bodyHeight)
 	top := clampInt(i.editor.topRow, 0, maxTop)
 	if layout.cursorRow < top {
@@ -197,7 +197,7 @@ func (i *Input) draftTopRow(layout editorLayout, bodyHeight int) int {
 	return clampInt(top, 0, maxTop)
 }
 
-func (i *Input) draftRows(bodyHeight int) []string {
+func (i *inputField) draftRows(bodyHeight int) []string {
 	layout := i.editor.layout(i.width)
 	top := i.draftTopRow(layout, bodyHeight)
 
@@ -215,7 +215,7 @@ func (i *Input) draftRows(bodyHeight int) []string {
 	return rows
 }
 
-func (i *Input) renderDraftRow(layout editorLayout, rowIndex int) string {
+func (i *inputField) renderDraftRow(layout editorLayout, rowIndex int) string {
 	row := layout.rows[rowIndex]
 	var b strings.Builder
 
@@ -237,7 +237,7 @@ func (i *Input) renderDraftRow(layout editorLayout, rowIndex int) string {
 
 // lineRow renders the command line: a prompt, then a horizontal window over
 // the text that always contains the cursor.
-func (i *Input) lineRow() string {
+func (i *inputField) lineRow() string {
 	prompt := i.prompt()
 	layout := i.editor.layout(unwrapped)
 	left := i.lineLeftCol(layout)
@@ -247,7 +247,7 @@ func (i *Input) lineRow() string {
 	return i.padRow(b.String())
 }
 
-func (i *Input) prompt() string {
+func (i *inputField) prompt() string {
 	if i.width < 3 {
 		return ""
 	}
@@ -256,7 +256,7 @@ func (i *Input) prompt() string {
 
 // lineLeftCol keeps the remembered window unless the cursor would leave it,
 // and never leaves blank columns after the end of the text.
-func (i *Input) lineLeftCol(layout editorLayout) int {
+func (i *inputField) lineLeftCol(layout editorLayout) int {
 	avail := max(1, i.width-len(i.prompt()))
 	end := layout.rows[0].points[len(layout.rows[0].points)-1].col
 	left := clampInt(i.editor.leftCol, 0, max(0, end+1-avail))
@@ -271,7 +271,7 @@ func (i *Input) lineLeftCol(layout editorLayout) int {
 // writeGlyphs draws the glyphs wholly inside columns [from, to), with the
 // cursor (if cursorCol >= 0) as a block. Selection replaces the cursor.
 // Consecutive glyphs share one styled run.
-func (i *Input) writeGlyphs(b *strings.Builder, row editorRow, cursorCol, from, to int) {
+func (i *inputField) writeGlyphs(b *strings.Builder, row editorRow, cursorCol, from, to int) {
 	text := i.styles.InputText
 	if i.selected {
 		text = i.styles.InputSelected
@@ -303,9 +303,9 @@ func (i *Input) writeGlyphs(b *strings.Builder, row editorRow, cursorCol, from, 
 	}
 }
 
-func (i *Input) padRow(view string) string {
+func (i *inputField) padRow(view string) string {
 	if padding := i.width - ansi.StringWidth(view); padding > 0 {
 		view += strings.Repeat(" ", padding)
 	}
-	return ClipRow(view, i.width)
+	return clipRow(view, i.width)
 }

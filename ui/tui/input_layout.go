@@ -4,18 +4,18 @@ import (
 	"image"
 )
 
-// InputLayoutState is a comparable description of input's geometry dependencies.
+// inputLayoutState is a comparable description of input's geometry dependencies.
 // Cursor, selection, labels, and command-line text do not change geometry.
 // Draft edits invalidate all measured widths, not just the current allocation.
-type InputLayoutState struct {
+type inputLayoutState struct {
 	overlay  inputOverlay
 	draft    bool
 	revision uint64
 	results  int
 }
 
-func (i *Input) LayoutState() InputLayoutState {
-	state := InputLayoutState{overlay: i.overlay}
+func (i *inputField) LayoutState() inputLayoutState {
+	state := inputLayoutState{overlay: i.overlay}
 	if i.SearchActive() {
 		state.results = i.search.resultHeight()
 		return state
@@ -42,7 +42,7 @@ type inputLayout struct {
 	separator int // -1 when there is no room for a separator
 }
 
-func (i *Input) layout(width, height int) inputLayout {
+func (i *inputField) layout(width, height int) inputLayout {
 	p := inputLayout{help: -1, separator: -1}
 	if width <= 0 || height <= 0 {
 		return p
@@ -67,6 +67,6 @@ func (i *Input) layout(width, height int) inputLayout {
 
 // SeparatorRow is the internal rule between results and editable content.
 // Outside borders are not part of the widget's allocated content rectangle.
-func (i *Input) SeparatorRow(width, height int) int {
+func (i *inputField) SeparatorRow(width, height int) int {
 	return i.layout(width, height).separator
 }

@@ -4,10 +4,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Styles holds the lipgloss styles the widgets render with. Server
+// styleSet holds the lipgloss styles the widgets render with. Server
 // output and bar/status text arrive pre-styled from Lua (rune.style);
 // text, borders, and labels drawn by the TUI are styled here.
-type Styles struct {
+type styleSet struct {
 	// Input
 	InputText     lipgloss.Style
 	InputCursor   lipgloss.Style
@@ -28,9 +28,9 @@ type Styles struct {
 	Warning lipgloss.Style
 }
 
-// DefaultStyles returns the default style configuration.
-func DefaultStyles() Styles {
-	return Styles{
+// defaultStyles returns the default style configuration.
+func defaultStyles() styleSet {
+	return styleSet{
 		// Input
 		InputText: lipgloss.NewStyle(),
 		InputCursor: lipgloss.NewStyle().

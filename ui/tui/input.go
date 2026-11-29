@@ -19,14 +19,14 @@ const (
 	overlaySearch
 )
 
-// Input owns editable content and the picker/search overlays.
-type Input struct {
+// inputField owns editable content and the picker/search overlays.
+type inputField struct {
 	keys   input.Bindings
 	editor *editor
 	draft  bool // present the editor as the multiline draft editor
-	picker *Picker
-	search *Search
-	styles Styles
+	picker *picker
+	search *search
+	styles styleSet
 
 	// State
 	submissionMode input.SubmissionMode
@@ -38,16 +38,16 @@ type Input struct {
 	height         int
 }
 
-// NewInput creates the input widget. Search supplies scrollback matches and
+// newInputField creates the input widget. Search supplies scrollback matches and
 // navigation state; Input owns rendering, measurement, and decoration.
-func NewInput(styles Styles, search *Search) *Input {
+func newInputField(styles styleSet, search *search) *inputField {
 	if search == nil {
 		panic("NewInput requires a search widget")
 	}
-	return &Input{
+	return &inputField{
 		keys:   input.DefaultBindings(),
 		editor: newEditor("", 0),
-		picker: NewPicker(PickerConfig{
+		picker: newPicker(pickerConfig{
 			MaxVisible: 10,
 			EmptyText:  "No matches",
 		}, styles),
@@ -61,7 +61,7 @@ func NewInput(styles Styles, search *Search) *Input {
 // Escape, Ctrl+C, and Ctrl+E). Draft editor mode remains sticky until
 // submit/cancel so an edit can never silently change the draft's
 // interpretation.
-func (i *Input) HandleKey(msg tea.KeyPressMsg) bool {
+func (i *inputField) HandleKey(msg tea.KeyPressMsg) bool {
 	if i.selected {
 		i.resolveSelection(msg)
 	}
@@ -79,7 +79,7 @@ func (i *Input) HandleKey(msg tea.KeyPressMsg) bool {
 // afterEdit dismisses a pending discard and keeps the command line's window
 // on the cursor. Draft text edits get their final width and scroll position from
 // SetSize.
-func (i *Input) afterEdit() {
+func (i *inputField) afterEdit() {
 	i.discardPending = false
 	if !i.draft {
 		i.scrollToCursor()
@@ -89,7 +89,7 @@ func (i *Input) afterEdit() {
 // resolveSelection applies select-and-replace semantics before an
 // editing key reaches the editor: typing or deleting replaces the
 // whole selected line, any other key deselects and edits in place.
-func (i *Input) resolveSelection(key tea.KeyPressMsg) {
+func (i *inputField) resolveSelection(key tea.KeyPressMsg) {
 	if key.Text != "" || matchesKey(key, tea.KeyBackspace, 0) ||
 		matchesKey(key, tea.KeyBackspace, tea.ModShift) || matchesKey(key, tea.KeyDelete, 0) {
 		i.Reset()
@@ -99,7 +99,7 @@ func (i *Input) resolveSelection(key tea.KeyPressMsg) {
 
 // SelectAll marks the whole draft selected: Enter resends it and typing
 // replaces it. Empty drafts have no selection.
-func (i *Input) SelectAll() {
+func (i *inputField) SelectAll() {
 	if i.Value() == "" {
 		return
 	}
@@ -107,7 +107,7 @@ func (i *Input) SelectAll() {
 }
 
 // Deselect leaves the selected state, keeping the text editable.
-func (i *Input) Deselect() {
+func (i *inputField) Deselect() {
 	if !i.selected {
 		return
 	}
@@ -115,12 +115,12 @@ func (i *Input) Deselect() {
 }
 
 // Selected reports whether the whole line is selected.
-func (i *Input) Selected() bool {
+func (i *inputField) Selected() bool {
 	return i.selected
 }
 
 // View draws within the allocated size; unallocated input has no content.
-func (i *Input) View() string {
+func (i *inputField) View() string {
 	if i.width <= 0 || i.height <= 0 {
 		return ""
 	}
@@ -158,14 +158,14 @@ func (i *Input) View() string {
 }
 
 // SetSize applies the allocated content size.
-func (i *Input) SetSize(width, height int) {
+func (i *inputField) SetSize(width, height int) {
 	i.width = width
 	i.height = height
 	i.scrollToCursor()
 }
 
 // Cursor navigation updates the local window even when outer geometry is reused.
-func (i *Input) scrollToCursor() {
+func (i *inputField) scrollToCursor() {
 	if i.width <= 0 || i.height <= 0 || i.SearchActive() {
 		return
 	}
@@ -177,12 +177,12 @@ func (i *Input) scrollToCursor() {
 	i.editor.leftCol = i.lineLeftCol(i.editor.layout(unwrapped))
 }
 
-func (i *Input) MinimumSize() image.Point {
+func (i *inputField) MinimumSize() image.Point {
 	return image.Pt(3, 1)
 }
 
 // MeasureHeight does not resize the draft editor or its children.
-func (i *Input) MeasureHeight(width, limit int) int {
+func (i *inputField) MeasureHeight(width, limit int) int {
 	if i.SearchActive() {
 		// Matching rows, help, an internal separator, and the query field.
 		return min(limit, i.search.resultHeight()+3)
@@ -202,11 +202,11 @@ func (i *Input) MeasureHeight(width, limit int) int {
 }
 
 // Value returns the current input text.
-func (i *Input) Value() string { return i.editor.Value() }
+func (i *inputField) Value() string { return i.editor.Value() }
 
 // SetValue sets the input text with the cursor at its end. Structured text
 // opens the draft editor; an open draft editor stays open.
-func (i *Input) SetValue(s string) {
+func (i *inputField) SetValue(s string) {
 	if s == "" {
 		i.Reset()
 		return
@@ -220,30 +220,30 @@ func (i *Input) SetValue(s string) {
 }
 
 // CursorEnd moves the cursor to the end.
-func (i *Input) CursorEnd() {
+func (i *inputField) CursorEnd() {
 	i.editor.CursorEnd()
 	i.scrollToCursor()
 }
 
 // Position returns the cursor position.
-func (i *Input) Position() int { return i.editor.Position() }
+func (i *inputField) Position() int { return i.editor.Position() }
 
 // SetCursor sets the cursor position.
-func (i *Input) SetCursor(pos int) {
+func (i *inputField) SetCursor(pos int) {
 	i.Deselect()
 	i.editor.SetCursor(pos)
 	i.scrollToCursor()
 }
 
 // WordLeft moves the cursor to the start of the previous word.
-func (i *Input) WordLeft() {
+func (i *inputField) WordLeft() {
 	i.Deselect()
 	i.editor.WordLeft()
 	i.scrollToCursor()
 }
 
 // WordRight moves the cursor to the start of the next word.
-func (i *Input) WordRight() {
+func (i *inputField) WordRight() {
 	i.Deselect()
 	i.editor.WordRight()
 	i.scrollToCursor()
@@ -251,14 +251,14 @@ func (i *Input) WordRight() {
 
 // DeleteWordBackward deletes from the start of the previous word to the
 // cursor.
-func (i *Input) DeleteWordBackward() {
+func (i *inputField) DeleteWordBackward() {
 	i.Deselect()
 	i.editor.DeleteWordBack()
 	i.afterEdit()
 }
 
 // Reset clears the input and returns to the command line.
-func (i *Input) Reset() {
+func (i *inputField) Reset() {
 	i.submissionMode = input.ModeCommand
 	i.modeExplicit = false
 	i.draft = false
@@ -268,11 +268,11 @@ func (i *Input) Reset() {
 }
 
 // SubmissionMode is the draft's interpretation, independent of its editor.
-func (i *Input) SubmissionMode() input.SubmissionMode { return i.submissionMode }
+func (i *inputField) SubmissionMode() input.SubmissionMode { return i.submissionMode }
 
 // SetSubmissionMode makes an explicit choice without changing text, cursor,
 // selection, or the draft editor. Structured pastes respect this choice.
-func (i *Input) SetSubmissionMode(mode input.SubmissionMode) {
+func (i *inputField) SetSubmissionMode(mode input.SubmissionMode) {
 	i.submissionMode = mode
 	i.modeExplicit = true
 	i.discardPending = false
@@ -280,7 +280,7 @@ func (i *Input) SetSubmissionMode(mode input.SubmissionMode) {
 
 // ToggleSubmissionMode opens the draft editor when necessary so an explicit mode
 // change is always visible, preserving text, cursor, and selection.
-func (i *Input) ToggleSubmissionMode() {
+func (i *inputField) ToggleSubmissionMode() {
 	mode := input.ModeVerbatim
 	if i.submissionMode == input.ModeVerbatim {
 		mode = input.ModeCommand
@@ -290,20 +290,20 @@ func (i *Input) ToggleSubmissionMode() {
 }
 
 // DraftEditorActive reports whether the lossless draft editor is active.
-func (i *Input) DraftEditorActive() bool {
+func (i *inputField) DraftEditorActive() bool {
 	return i.draft
 }
 
 // OpenDraftEditor replaces the active input with a canonical structured draft.
 // It does not submit.
-func (i *Input) OpenDraftEditor(text string, cursor int) {
+func (i *inputField) OpenDraftEditor(text string, cursor int) {
 	i.enterDraft()
 	i.editor.Set(text, cursor)
 }
 
 // enterDraft switches to the draft editor presentation, keeping the text.
 // Without an explicit choice, structured drafts default to Verbatim.
-func (i *Input) enterDraft() {
+func (i *inputField) enterDraft() {
 	if !i.modeExplicit {
 		i.submissionMode = input.ModeVerbatim
 	}
@@ -315,7 +315,7 @@ func (i *Input) enterDraft() {
 // InsertPaste inserts one atomic bracketed-paste payload at the cursor.
 // Structured or terminal-active content opens the draft editor in place,
 // keeping the already-typed prefix and suffix.
-func (i *Input) InsertPaste(text string) {
+func (i *inputField) InsertPaste(text string) {
 	if i.selected {
 		// Pasting over a selection replaces it, like typing.
 		i.Reset()
@@ -330,7 +330,7 @@ func (i *Input) InsertPaste(text string) {
 
 // ConfirmDiscard arms the first cancel action and confirms on the second.
 // Large drafts should never disappear from one accidental keypress.
-func (i *Input) ConfirmDiscard() bool {
+func (i *inputField) ConfirmDiscard() bool {
 	if i.discardPending {
 		return true
 	}
@@ -339,14 +339,14 @@ func (i *Input) ConfirmDiscard() bool {
 }
 
 // ContinueEditing dismisses a pending discard confirmation.
-func (i *Input) ContinueEditing() {
+func (i *inputField) ContinueEditing() {
 	i.discardPending = false
 }
 
 // CanMoveDraftEditorVertically reports whether a one-row vertical move would
 // remain inside the current visual document. Controllers use the boundary to
 // hand unmodified recalled entries back to Lua history navigation.
-func (i *Input) CanMoveDraftEditorVertically(delta int) bool {
+func (i *inputField) CanMoveDraftEditorVertically(delta int) bool {
 	if !i.draft || delta == 0 {
 		return false
 	}
@@ -362,7 +362,7 @@ func (i *Input) CanMoveDraftEditorVertically(delta int) bool {
 // ShowPicker displays the picker with items. The picker's session-side
 // state (callback ID, dismiss-on-space) is owned by the input
 // controller; the widget only renders the overlay.
-func (i *Input) ShowPicker(opts ui.PickerOptions) {
+func (i *inputField) ShowPicker(opts ui.PickerOptions) {
 	i.picker.SetItems(opts.Items)
 	i.overlay = overlayPickerModal
 
@@ -381,7 +381,7 @@ func (i *Input) ShowPicker(opts ui.PickerOptions) {
 }
 
 // HidePicker closes the picker.
-func (i *Input) HidePicker() {
+func (i *inputField) HidePicker() {
 	i.overlay = overlayNone
 	i.picker.Reset()
 }
@@ -390,37 +390,37 @@ func (i *Input) HidePicker() {
 
 // ShowSearch opens the search overlay. An empty query keeps the
 // previous search's query (the widget persists across open/close).
-func (i *Input) ShowSearch(query string, scope SearchScope) {
+func (i *inputField) ShowSearch(query string, scope searchScope) {
 	i.search.Open(query, scope)
 	i.overlay = overlaySearch
 }
 
 // HideSearch closes the search overlay. Query and match state persist
 // in the widget for the next ShowSearch.
-func (i *Input) HideSearch() {
+func (i *inputField) HideSearch() {
 	i.overlay = overlayNone
 }
 
 // SearchActive reports whether the search overlay is showing.
-func (i *Input) SearchActive() bool {
+func (i *inputField) SearchActive() bool {
 	return i.overlay == overlaySearch
 }
 
-func (i *Input) PickerActive() bool {
+func (i *inputField) PickerActive() bool {
 	return i.overlay == overlayPickerModal || i.overlay == overlayPickerInline
 }
 
-func (i *Input) PickerInline() bool { return i.overlay == overlayPickerInline }
+func (i *inputField) PickerInline() bool { return i.overlay == overlayPickerInline }
 
 // Picker exposes local query and selection operations; show/hide transitions
 // stay on Input so focus and geometry always agree.
-func (i *Input) Picker() *Picker { return i.picker }
+func (i *inputField) Picker() *picker { return i.picker }
 
-func (i *Input) Search() *Search { return i.search }
+func (i *inputField) Search() *search { return i.search }
 
 // SetBindings installs a registry snapshot used for matching and hints.
-func (i *Input) SetBindings(keys input.Bindings) {
+func (i *inputField) SetBindings(keys input.Bindings) {
 	i.keys = keys
 	i.discardPending = false
 }
-func (i *Input) Bindings() input.Bindings { return i.keys }
+func (i *inputField) Bindings() input.Bindings { return i.keys }

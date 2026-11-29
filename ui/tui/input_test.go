@@ -13,9 +13,9 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-func newTestInput(width int) *Input {
-	styles := DefaultStyles()
-	in := NewInput(styles, NewSearch(NewScrollback(100), styles))
+func newTestInput(width int) *inputField {
+	styles := defaultStyles()
+	in := newInputField(styles, newSearch(newScrollback(100), styles))
 	in.SetSize(width, in.MeasureHeight(width, ui.MaxLayoutCells))
 	return in
 }
@@ -46,7 +46,7 @@ func TestModalPickerShowsResultsAboveItsQueryField(t *testing.T) {
 	}
 }
 
-func inputLabels(in *Input) string {
+func inputLabels(in *inputField) string {
 	var labels []string
 	for _, label := range in.Labels() {
 		labels = append(labels, text.StripANSI(label.Text))
@@ -66,7 +66,7 @@ func TestInputRenderingHonorsAllocation(t *testing.T) {
 			case "inline", "modal":
 				in.ShowPicker(ui.PickerOptions{Inline: mode == "inline", Items: []ui.PickerItem{{Text: "世界"}}})
 			case "search":
-				in.ShowSearch("世界", SearchScope{})
+				in.ShowSearch("世界", searchScope{})
 			}
 			for _, width := range []int{-1, 0, 1, 2, 3, 10, 80} {
 				for _, height := range []int{-1, 0, 1, 2, 3, 10} {
@@ -139,7 +139,7 @@ func TestDraftEditorMeasurementAndViewDoNotChangeNavigation(t *testing.T) {
 func TestSearchKeepsCursorVisibleAtNarrowWidths(t *testing.T) {
 	for _, width := range []int{1, 3, 4, 5, 10, 40} {
 		in := newTestInput(width)
-		in.search.Open(strings.Repeat("query", 20), SearchScope{})
+		in.search.Open(strings.Repeat("query", 20), searchScope{})
 		in.overlay = overlaySearch
 		in.SetSize(width, in.MeasureHeight(in.width, 1<<14))
 		view := text.StripANSI(in.View())
@@ -341,7 +341,7 @@ func TestConstrainedModalPickerPreservesFocus(t *testing.T) {
 
 func TestConstrainedSearchKeepsActiveQueryVisible(t *testing.T) {
 	in := newTestInput(24)
-	in.ShowSearch("thief", SearchScope{})
+	in.ShowSearch("thief", searchScope{})
 
 	for _, height := range []int{1, 2} {
 		in.SetSize(24, height)
@@ -401,11 +401,11 @@ func TestInputInlinePickerSeedsFilterFromInput(t *testing.T) {
 
 func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
 	buf := newTestBuffer("a thief passes")
-	styles := DefaultStyles()
-	search := NewSearch(buf, styles)
-	in := NewInput(styles, search)
+	styles := defaultStyles()
+	search := newSearch(buf, styles)
+	in := newInputField(styles, search)
 	in.SetValue("COMMAND-DRAFT")
-	in.ShowSearch("thief", SearchScope{})
+	in.ShowSearch("thief", searchScope{})
 	in.SetSize(60, in.MeasureHeight(60, ui.MaxLayoutCells))
 
 	view := text.StripANSI(in.View())

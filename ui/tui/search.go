@@ -12,14 +12,14 @@ import (
 )
 
 // searchViewState tracks output position and highlighting during a search.
-// Search itself owns query/results; the controller owns interaction mode.
+// The search widget owns query/results; the controller owns interaction mode.
 type searchViewState struct {
-	snapshot   ScrollPos
-	focus      *SearchMatch
-	priorFocus *SearchMatch
+	snapshot   scrollPos
+	focus      *searchMatch
+	priorFocus *searchMatch
 	// Navigation waits until Update has applied the final output window size.
 	positionPending bool
-	restore         *ScrollPos
+	restore         *scrollPos
 }
 
 // Model supplies inputHost search effects: the output window half of scrollback
@@ -29,12 +29,12 @@ type searchViewState struct {
 
 // openSearch snapshots the output window and committed highlight for cancel, then
 // returns the temporal origin the Search widget should scan around.
-func (m *Model) openSearch() SearchScope {
+func (m *Model) openSearch() searchScope {
 	m.searchView.snapshot = m.output.SaveScroll()
 	m.searchView.priorFocus = m.searchView.focus
 	m.notifySession(ui.SearchStateChangedMsg(true))
 
-	scope := SearchScope{}
+	scope := searchScope{}
 	if m.output.Scrollback().Count() > 0 {
 		scope.OriginSeq = m.searchView.snapshot.BottomSeq
 		scope.OriginSet = true
@@ -63,7 +63,7 @@ func (m *Model) applySearchPosition(geometryChanged bool) {
 
 // previewSearch centers and highlights the selected match; with no
 // match it returns the output window to the pre-search position.
-func (m *Model) previewSearch(match SearchMatch, ok bool) {
+func (m *Model) previewSearch(match searchMatch, ok bool) {
 	m.searchView.positionPending = true
 	m.searchView.restore = nil
 	if ok {
@@ -126,26 +126,26 @@ const searchPageSize = 250
 // searchMaxVisible is the maximum number of match rows shown at once.
 const searchMaxVisible = 5
 
-// SearchScope anchors one search session. OriginSeq is
+// searchScope anchors one search session. OriginSeq is
 // the output window position from which a new query starts; ResumeSeq optionally
 // identifies the previously committed result when reopening a preserved
 // query.
-type SearchScope struct {
+type searchScope struct {
 	OriginSeq uint64
 	OriginSet bool
 	ResumeSeq uint64
 	ResumeSet bool
 }
 
-// Search is the scrollback-search navigator: a query line plus a small
+// search is the scrollback-search navigator: a query line plus a small
 // chronological window of matching rows. It owns query, match paging, and
 // selection state; Model owns the resulting output window position.
-type Search struct {
-	scrollback *Scrollback
-	styles     Styles
+type search struct {
+	scrollback *scrollback
+	styles     styleSet
 	query      string
 	pristine   bool // reopened with a preserved query: first typed rune replaces it
-	matches    []SearchMatch
+	matches    []searchMatch
 	selected   int // index into chronological matches
 	scrollOff  int
 	olderMore  bool
@@ -157,15 +157,15 @@ type Search struct {
 	notice     string
 }
 
-// NewSearch creates a search overlay over the retained scrollback.
-func NewSearch(scrollback *Scrollback, styles Styles) *Search {
-	return &Search{scrollback: scrollback, styles: styles}
+// newSearch creates a search overlay over the retained scrollback.
+func newSearch(scrollback *scrollback, styles styleSet) *search {
+	return &search{scrollback: scrollback, styles: styles}
 }
 
 // Open (re)opens the overlay over a frozen scrollback snapshot. An empty
 // query keeps the previous one; either way the first typed rune starts a
 // fresh query.
-func (s *Search) Open(query string, scope SearchScope) {
+func (s *search) Open(query string, scope searchScope) {
 	preservingQuery := query == ""
 	if query != "" {
 		s.query = query
@@ -195,7 +195,7 @@ func (s *Search) Open(query string, scope SearchScope) {
 
 // Reopen updates an already-visible navigator without replacing its cancel
 // snapshot or admitting rows appended after the session opened.
-func (s *Search) Reopen(query string) {
+func (s *search) Reopen(query string) {
 	preservingQuery := query == ""
 	if query != "" {
 		s.query = query
@@ -211,13 +211,13 @@ func (s *Search) Reopen(query string) {
 }
 
 // Query returns the current query.
-func (s *Search) Query() string {
+func (s *search) Query() string {
 	return s.query
 }
 
 // TypeRunes appends typed runes to the query, replacing a preserved
 // query on the first edit after Open.
-func (s *Search) TypeRunes(rs []rune) {
+func (s *search) TypeRunes(rs []rune) {
 	selected, selectedSet := s.Selected()
 	if s.pristine {
 		s.query = ""
@@ -233,7 +233,7 @@ func (s *Search) TypeRunes(rs []rune) {
 }
 
 // Backspace deletes the last rune of the query.
-func (s *Search) Backspace() {
+func (s *search) Backspace() {
 	selected, selectedSet := s.Selected()
 	s.pristine = false
 	if s.query == "" {
@@ -248,7 +248,7 @@ func (s *Search) Backspace() {
 	}
 }
 
-func (s *Search) rescan(anchor uint64, anchorSet bool) {
+func (s *search) rescan(anchor uint64, anchorSet bool) {
 	s.matches = nil
 	s.olderMore = false
 	s.newerMore = false
@@ -283,7 +283,7 @@ func (s *Search) rescan(anchor uint64, anchorSet bool) {
 
 // SelectOlder moves toward earlier scrollback, loading another result page
 // on demand. It stops rather than wrapping at the oldest match.
-func (s *Search) SelectOlder() {
+func (s *search) SelectOlder() {
 	if len(s.matches) == 0 {
 		return
 	}
@@ -311,7 +311,7 @@ func (s *Search) SelectOlder() {
 
 // SelectNewer moves toward the live tail, loading another result page on
 // demand. It stops rather than wrapping at the newest match.
-func (s *Search) SelectNewer() {
+func (s *search) SelectNewer() {
 	if len(s.matches) == 0 {
 		return
 	}
@@ -337,7 +337,7 @@ func (s *Search) SelectNewer() {
 	s.adjustScroll()
 }
 
-func (s *Search) adjustScroll() {
+func (s *search) adjustScroll() {
 	visible := min(searchMaxVisible, len(s.matches))
 	if visible == 0 {
 		s.scrollOff = 0
@@ -353,25 +353,25 @@ func (s *Search) adjustScroll() {
 }
 
 // Selected returns the currently selected match.
-func (s *Search) Selected() (SearchMatch, bool) {
+func (s *search) Selected() (searchMatch, bool) {
 	if len(s.matches) == 0 || s.selected < 0 || s.selected >= len(s.matches) {
-		return SearchMatch{}, false
+		return searchMatch{}, false
 	}
 	return s.matches[s.selected], true
 }
 
 // resultHeight measures matching rows only; Input owns query, help, and separators.
-func (s *Search) resultHeight() int {
+func (s *search) resultHeight() int {
 	return max(1, min(len(s.matches), searchMaxVisible))
 }
 
-func (s *Search) resultLines(width, limit int) []string {
+func (s *search) resultLines(width, limit int) []string {
 	if limit <= 0 {
 		return nil
 	}
 	if len(s.matches) == 0 {
 		empty := "  " + "No matches"
-		return []string{ClipRow(s.styles.Muted.Render(empty), width)}
+		return []string{clipRow(s.styles.Muted.Render(empty), width)}
 	}
 	visible := min(limit, len(s.matches))
 	start := s.scrollOff
@@ -393,7 +393,7 @@ func (s *Search) resultLines(width, limit int) []string {
 }
 
 // queryLine renders "Search: query█        cur/total", count right-aligned.
-func (s *Search) queryLine(width int) string {
+func (s *search) queryLine(width int) string {
 	count := "0/0"
 	if len(s.matches) > 0 {
 		if s.olderMore || s.newerMore {
@@ -418,10 +418,10 @@ func (s *Search) queryLine(width int) string {
 	if pad < 1 {
 		pad = 1
 	}
-	return ClipRow(left+strings.Repeat(" ", pad)+s.styles.Muted.Render(count), width)
+	return clipRow(left+strings.Repeat(" ", pad)+s.styles.Muted.Render(count), width)
 }
 
-func (s *Search) footerLine(width int, cancel string) string {
+func (s *search) footerLine(width int, cancel string) string {
 	help := "↑ older  ↓ newer  Enter keep"
 	if cancel != "" {
 		help += "  " + cancel + " cancel"
@@ -429,7 +429,7 @@ func (s *Search) footerLine(width int, cancel string) string {
 	if s.notice != "" {
 		help = s.notice + "  ·  " + help
 	}
-	return ClipRow(s.styles.Muted.Render(help), width)
+	return clipRow(s.styles.Muted.Render(help), width)
 }
 
 // renderMatch renders one match row, highlighting every occurrence.
@@ -437,7 +437,7 @@ func (s *Search) footerLine(width int, cancel string) string {
 // byte offsets, so multi-byte text cannot misalign the highlight. A
 // first occurrence past the row's width scrolls the text left behind an
 // ellipsis so the match stays visible.
-func (s *Search) renderMatch(m SearchMatch, width int, selected bool) string {
+func (s *search) renderMatch(m searchMatch, width int, selected bool) string {
 	prefix := "  "
 	if selected {
 		prefix = "> "
@@ -483,13 +483,13 @@ func (s *Search) renderMatch(m SearchMatch, width int, selected bool) string {
 	} else {
 		prefixStyled = s.styles.OverlayNormal.Render(prefix)
 	}
-	return ClipRow(prefixStyled+b.String(), max(1, width))
+	return clipRow(prefixStyled+b.String(), max(1, width))
 }
 
 // matchWindowStart returns the byte offset in Stripped where the list row
 // starts: 0 when the first occurrence fits in width cells, otherwise the
 // rune boundary that puts the occurrence about a third of the way in.
-func matchWindowStart(m SearchMatch, width int) int {
+func matchWindowStart(m searchMatch, width int) int {
 	if len(m.ByteRuns) == 0 || width < 1 {
 		return 0
 	}

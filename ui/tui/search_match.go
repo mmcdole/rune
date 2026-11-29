@@ -14,20 +14,20 @@ import (
 // as byte-offset pairs, left to right; empty means no match.
 type rowMatcher func(stripped string) [][2]int
 
-// SearchMatch is one matching scrollback line. The result unit is the
+// searchMatch is one matching scrollback line. The result unit is the
 // logical line, so an occurrence can span the output window's soft
 // wraps: every occurrence in it is carried (and highlighted), and
 // navigation steps lines.
-type SearchMatch struct {
+type searchMatch struct {
 	Seq      uint64     // absolute line sequence number
-	Ranges   []ColRange // occurrences as visible columns (output window splice)
+	Ranges   []colRange // occurrences as visible columns (output window splice)
 	ByteRuns [][2]int   // occurrences as byte offsets into Stripped (list render)
 	Stripped string     // ANSI-stripped line text
 }
 
 // Col is the line column of the first occurrence, where the output
 // window centers a jump.
-func (m SearchMatch) Col() int {
+func (m searchMatch) Col() int {
 	if len(m.Ranges) == 0 {
 		return 0
 	}
@@ -138,7 +138,7 @@ func foldEq(a, b rune) bool {
 	return false
 }
 
-func matchBufferRow(buf *Scrollback, index int, match rowMatcher) (SearchMatch, bool) {
+func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, bool) {
 	row := buf.At(index)
 	stripped := row
 	if strings.IndexByte(row, 0x1b) >= 0 {
@@ -146,21 +146,21 @@ func matchBufferRow(buf *Scrollback, index int, match rowMatcher) (SearchMatch, 
 	}
 	runs := match(stripped)
 	if len(runs) == 0 {
-		return SearchMatch{}, false
+		return searchMatch{}, false
 	}
 
-	m := SearchMatch{Seq: buf.Seq(index), ByteRuns: runs, Stripped: stripped}
+	m := searchMatch{Seq: buf.Seq(index), ByteRuns: runs, Stripped: stripped}
 	for _, r := range runs {
 		// Columns measured the same way the output window splice cuts
 		// (ansi.StringWidth), so wide runes stay aligned.
 		start := ansi.StringWidth(stripped[:r[0]])
 		end := start + ansi.StringWidth(stripped[r[0]:r[1]])
-		m.Ranges = append(m.Ranges, ColRange{Start: start, End: end})
+		m.Ranges = append(m.Ranges, colRange{Start: start, End: end})
 	}
 	return m, true
 }
 
-func indexAtOrBefore(buf *Scrollback, seq uint64) int {
+func indexAtOrBefore(buf *scrollback, seq uint64) int {
 	if buf.Count() == 0 || seq < buf.Seq(0) {
 		return -1
 	}
@@ -178,7 +178,7 @@ func indexAtOrBefore(buf *Scrollback, seq uint64) int {
 // scanOlder collects the nearest matches at-or-older-than throughSeq and
 // returns them in chronological order. more reports a confirmed additional
 // match beyond the returned page, not merely unscanned buffer rows.
-func scanOlder(buf *Scrollback, match rowMatcher, throughSeq uint64, limit int) (matches []SearchMatch, more bool) {
+func scanOlder(buf *scrollback, match rowMatcher, throughSeq uint64, limit int) (matches []searchMatch, more bool) {
 	for i := indexAtOrBefore(buf, throughSeq); i >= 0; i-- {
 		m, ok := matchBufferRow(buf, i, match)
 		if !ok {
@@ -200,7 +200,7 @@ func scanOlder(buf *Scrollback, match rowMatcher, throughSeq uint64, limit int) 
 
 // scanNewer collects the nearest matches strictly newer than afterSeq,
 // stopping at the frozen search-session tail.
-func scanNewer(buf *Scrollback, match rowMatcher, afterSeq, throughSeq uint64, limit int) (matches []SearchMatch, more bool) {
+func scanNewer(buf *scrollback, match rowMatcher, afterSeq, throughSeq uint64, limit int) (matches []searchMatch, more bool) {
 	end := indexAtOrBefore(buf, throughSeq)
 	if end < 0 {
 		return nil, false

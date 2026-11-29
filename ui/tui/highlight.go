@@ -6,12 +6,12 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-// ColRange is a half-open range of visible columns within a row.
-type ColRange struct {
+// colRange is a half-open range of visible columns within a row.
+type colRange struct {
 	Start, End int
 }
 
-// HighlightRange re-styles the visible columns [startCol, endCol) of an
+// highlightRange re-styles the visible columns [startCol, endCol) of an
 // SGR-bearing row: the ambient style is reset before the highlighted
 // text and restored after it. render receives the stripped match text.
 //
@@ -21,7 +21,7 @@ type ColRange struct {
 // truncates the right edge twice; stay on the grapheme-based Cut.)
 // Columns must be measured with ansi.StringWidth, the same method Cut
 // slices by, or wide runes misalign the splice.
-func HighlightRange(row string, startCol, endCol int, render func(string) string) string {
+func highlightRange(row string, startCol, endCol int, render func(string) string) string {
 	width := ansi.StringWidth(row)
 	if startCol < 0 {
 		startCol = 0
@@ -38,12 +38,12 @@ func HighlightRange(row string, startCol, endCol int, render func(string) string
 	return prefix + "\x1b[0m" + render(mid) + suffix
 }
 
-// HighlightRanges applies HighlightRange to each of several sorted,
+// highlightRanges applies HighlightRange to each of several sorted,
 // non-overlapping ranges, splicing rightmost-first so earlier column
 // offsets stay valid as the string grows.
-func HighlightRanges(row string, ranges []ColRange, render func(string) string) string {
+func highlightRanges(row string, ranges []colRange, render func(string) string) string {
 	for i := len(ranges) - 1; i >= 0; i-- {
-		row = HighlightRange(row, ranges[i].Start, ranges[i].End, render)
+		row = highlightRange(row, ranges[i].Start, ranges[i].End, render)
 	}
 	return row
 }

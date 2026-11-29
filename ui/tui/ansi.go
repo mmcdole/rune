@@ -6,9 +6,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// SplitLines splits text into lines, treating lone CR and CRLF as
+// splitLines splits text into lines, treating lone CR and CRLF as
 // line breaks.
-func SplitLines(s string) []string {
+func splitLines(s string) []string {
 	if !strings.ContainsAny(s, "\r\n") {
 		return []string{s}
 	}
@@ -17,12 +17,12 @@ func SplitLines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
-// WrapLine soft-wraps one line into rows of at most width columns,
+// wrapLine soft-wraps one line into rows of at most width columns,
 // returning at least one row. ANSI codes and wide runes are handled, and
 // each continuation row starts with the SGR state in effect at its break,
 // so it styles correctly even when drawn first. A line that fits, or a
 // width below 1, passes through unchanged.
-func WrapLine(line string, width int) []string {
+func wrapLine(line string, width int) []string {
 	if fits(line, width) {
 		return []string{line}
 	}
@@ -39,13 +39,13 @@ func WrapLine(line string, width int) []string {
 	return carrySGR(rows)
 }
 
-// RowCount returns how many rows WrapLine splits line into, without
+// rowCount returns how many rows WrapLine splits line into, without
 // building them when the line fits.
-func RowCount(line string, width int) int {
+func rowCount(line string, width int) int {
 	if fits(line, width) {
 		return 1
 	}
-	return len(WrapLine(line, width))
+	return len(wrapLine(line, width))
 }
 
 // fits reports whether line needs no wrapping. The byte-length check is a
@@ -54,15 +54,15 @@ func fits(line string, width int) bool {
 	return width < 1 || len(line) <= width || ansi.StringWidth(line) <= width
 }
 
-// WrapSpans reports the visible columns each of a line's WrapLine rows
+// wrapSpans reports the visible columns each of a line's WrapLine rows
 // covers, so callers can map line columns to rows. Break spaces the
 // wrapper drops fall between spans; carried SGR prefixes are zero-width.
-func WrapSpans(line string, rows []string) []ColRange {
+func wrapSpans(line string, rows []string) []colRange {
 	if len(rows) == 1 {
-		return []ColRange{{Start: 0, End: ansi.StringWidth(line)}}
+		return []colRange{{Start: 0, End: ansi.StringWidth(line)}}
 	}
 	plain := ansi.Strip(line)
-	spans := make([]ColRange, 0, len(rows))
+	spans := make([]colRange, 0, len(rows))
 	pos, col := 0, 0
 	for _, row := range rows {
 		text := ansi.Strip(row)
@@ -79,7 +79,7 @@ func WrapSpans(line string, rows []string) []ColRange {
 			pos = min(len(plain), pos+len(text))
 		}
 		w := ansi.StringWidth(text)
-		spans = append(spans, ColRange{Start: col, End: col + w})
+		spans = append(spans, colRange{Start: col, End: col + w})
 		col += w
 	}
 	return spans
@@ -148,12 +148,12 @@ func wrapCells(s string, width int) []string {
 // tabStop is the classic terminal tab width.
 const tabStop = 8
 
-// ExpandTabs replaces each tab with spaces up to the next 8-column tab
+// expandTabs replaces each tab with spaces up to the next 8-column tab
 // stop, measured in visible cells (ANSI sequences are zero-width). A raw
 // \t must never reach the renderer: bubbletea rerenders only rows that
 // changed, and a tab makes the terminal skip cells without erasing them,
 // resurrecting content from the previous frame as ghost columns.
-func ExpandTabs(line string) string {
+func expandTabs(line string) string {
 	if !strings.Contains(line, "\t") {
 		return line
 	}
@@ -175,8 +175,8 @@ func ExpandTabs(line string) string {
 	}
 }
 
-// ClipRow truncates a styled row to the available terminal cells.
-func ClipRow(s string, width int) string {
+// clipRow truncates a styled row to the available terminal cells.
+func clipRow(s string, width int) string {
 	if width < 1 || len(s) <= width || ansi.StringWidth(s) <= width {
 		return s
 	}

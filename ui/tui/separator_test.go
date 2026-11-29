@@ -24,7 +24,7 @@ func TestSeparatorChar(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewSeparator(tc.char, lipgloss.NewStyle())
+			s := newSeparator(tc.char, lipgloss.NewStyle())
 			s.SetSize(tc.width, 1)
 			if got := s.View(); got != tc.want {
 				t.Errorf("View() = %q, want %q", got, tc.want)
@@ -35,7 +35,7 @@ func TestSeparatorChar(t *testing.T) {
 
 func TestSeparatorUsesSuppliedStyle(t *testing.T) {
 	borderStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	s := NewSeparator("═", borderStyle)
+	s := newSeparator("═", borderStyle)
 	s.SetSize(3, 1)
 	if got, want := s.View(), borderStyle.Render("═══"); got != want {
 		t.Fatalf("View() = %q, want supplied style %q", got, want)
