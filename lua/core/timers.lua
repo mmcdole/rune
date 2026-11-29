@@ -59,7 +59,6 @@ local function create_timer(seconds, action, opts, repeating)
         seconds = seconds,
         action = action,
         repeating = repeating,
-        source = rune.caller_source(2),
     }
 
     local handle = registry:add(data, opts, api)

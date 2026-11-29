@@ -288,11 +288,11 @@ func TestRegistryInvalidOptionsLeaveExistingEntry(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
 	assertLua(t, engine, `
-		rune.timer.every(60, function() end, { name = "tick" })
-		local ok, err = pcall(rune.timer.every, 30, function() end, { name = "tick", priority = "high" })
+		rune.hooks.on("output", function() end, { name = "tick" })
+		local ok, err = pcall(rune.hooks.on, "output", function() end, { name = "tick", priority = "high" })
 		assert(not ok, "invalid priority must raise")
-		assert(tostring(err):find("rune.timer.every: opts.priority must be a number", 1, true), tostring(err))
-		assert(rune.timer.get("tick"), "existing timer must survive a rejected re-registration")
+		assert(tostring(err):find("rune.hooks.on: opts.priority must be a number", 1, true), tostring(err))
+		assert(rune.hooks.get("tick"), "existing hook must survive a rejected re-registration")
 	`)
 }
 
@@ -300,8 +300,12 @@ func TestRegistryInvalidOptionsLeaveExistingEntry(t *testing.T) {
 func TestRegistryConstructorsRejectBadArguments(t *testing.T) {
 	cases := []struct{ call, want string }{
 		{`rune.alias.exact("kill", nil)`, "rune.alias.exact: action must be a function or string"},
+		{`rune.alias.regex(nil, "kill")`, "rune.alias.regex: pattern must be a string"},
 		{`rune.alias.regex("^k$", 42)`, "rune.alias.regex: action must be a function or string"},
+		{`rune.trigger.contains(nil, "look")`, "rune.trigger.contains: pattern must be a string"},
+		{`rune.trigger.regex(42, "look")`, "rune.trigger.regex: pattern must be a string"},
 		{`rune.trigger.contains("x", 42)`, "rune.trigger.contains: action must be a function, string, or nil"},
+		{`rune.trigger.contains("x", "y", { gag = "no" })`, "rune.trigger.contains: opts.gag must be a boolean"},
 		{`rune.timer.after(-1, function() end)`, "rune.timer.after: seconds must be a positive number"},
 		{`rune.timer.every("5", function() end)`, "rune.timer.every: seconds must be a positive number"},
 		{`rune.timer.after(5, nil)`, "rune.timer.after: action must be a function or string"},
@@ -448,16 +452,30 @@ func TestRegistryUniformManagement(t *testing.T) {
 	`)
 }
 
-// An option no registry understands is ignored with a notice, which
-// catches typos; the registration still succeeds.
+// An option a registry does not understand is ignored with a notice, which
+// catches typos and unsupported options; the registration still succeeds.
 func TestRegistryUnknownOptionNotice(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.DrainPrintCalls()
-	assertLua(t, engine, `assert(rune.trigger.contains("x", "y", { gagg = true }))`)
-	printed := strings.Join(host.DrainPrintCalls(), "\n")
-	if !strings.Contains(printed, "unknown option 'gagg'") {
-		t.Fatalf("no notice for unknown option: %q", printed)
+	cases := []struct {
+		code, want string
+	}{
+		{`assert(rune.trigger.contains("x", "y", { gagg = true }))`, "unknown option 'gagg'"},
+		{`assert(rune.hooks.on("connected", function() end, { once = true }))`, "unknown option 'once'"},
+		{`assert(rune.timer.after(10, function() end, { priority = 1 }))`, "unknown option 'priority'"},
+	}
+	for _, tc := range cases {
+		host.DrainPrintCalls()
+		if err := engine.DoString("user_opts.lua", tc.code); err != nil {
+			t.Fatal(err)
+		}
+		printed := strings.Join(host.DrainPrintCalls(), "\n")
+		if !strings.Contains(printed, tc.want) {
+			t.Fatalf("%s: expected %q, got %q", tc.code, tc.want, printed)
+		}
+		if !strings.Contains(printed, "@user_opts.lua:") {
+			t.Fatalf("%s: expected caller attribution, got %q", tc.code, printed)
+		}
 	}
 	host.DrainPrintCalls()
 	assertLua(t, engine, `rune.trigger.contains("x", "y", { gag = true, priority = 10, once = true, group = "g" })`)

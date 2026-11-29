@@ -42,6 +42,7 @@ end
 
 local registry = rune.registry.new{
     kind = "hook",
+    options = { priority = "number" },
     index_by = "event",
     label = hook_label,
 }
@@ -66,7 +67,6 @@ function rune.hooks.on(event, handler, opts)
     return registry:add({
         event = event,
         action = handler,
-        source = rune.caller_source(1),
     }, opts, "rune.hooks.on")
 end
 

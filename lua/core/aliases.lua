@@ -83,6 +83,7 @@ end
 
 local registry = rune.registry.new{
     kind = "alias",
+    options = { priority = "number", once = "boolean" },
     on_add = function(data)
         if data.is_exact then
             index_exact(data)
@@ -105,7 +106,6 @@ local function create_alias(pattern, action, opts, is_exact)
         pattern = pattern,
         action = action,
         is_exact = is_exact,
-        source = rune.caller_source(2),
     }, opts, api)
 end
 
@@ -134,9 +134,12 @@ end
 -- Raises on an invalid pattern so typos fail loudly at registration,
 -- with the caller's file:line, instead of never matching.
 function rune.alias.regex(pattern, action, opts)
+    if type(pattern) ~= "string" then
+        error("rune.alias.regex: pattern must be a string", 2)
+    end
     local ok, err = rune.regex.validate(pattern)
     if not ok then
-        error("rune.alias.regex: invalid pattern '" .. tostring(pattern) .. "': " .. tostring(err), 2)
+        error("rune.alias.regex: invalid pattern '" .. pattern .. "': " .. tostring(err), 2)
     end
     return create_alias(pattern, action, opts, false)
 end

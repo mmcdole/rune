@@ -11,7 +11,7 @@
 --   rune.registry.new(spec)                  -- internal, for core modules:
 --     local registry = rune.registry.new{
 --         kind = "trigger",            -- names the kind in labels and messages
---         options = { "gag", "raw" },  -- module options beyond the common set
+--         options = { priority = "number", once = "boolean", gag = "boolean" },
 --         index_by = "event",          -- optional: registry.indexed[value] lists
 --         label = function(data) end,  -- optional: error label
 --         on_add = function(data) end, on_remove = function(data) end,
@@ -24,8 +24,7 @@
 -- Options (every registry):
 --   name     = "string"  -- unique; re-adding a name replaces the entry
 --   group    = "string"  -- membership for rune.group switches
---   priority = 50        -- lower runs first
---   once     = true      -- the module removes the entry after it fires
+--   (Registries opt into priority, once, and module options via spec.options.)
 --
 -- Notes:
 --   Every entry gets id (insertion order), enabled, priority, name, group,
@@ -123,7 +122,7 @@ Registry.__index = Registry
 -- an old init.lua would cost every registration below it.
 function rune.registry.keyed_opts(key, opts, label)
     if opts ~= nil and type(opts) ~= "table" then
-        error(label .. ": opts must be a table", 3)
+        rune._raise(label .. ": opts must be a table")
     end
     local merged = {}
     if opts then
@@ -132,7 +131,7 @@ function rune.registry.keyed_opts(key, opts, label)
         end
     end
     if merged.name ~= nil and merged.name ~= key then
-        local source = rune.caller_source(2)
+        local source = rune.caller_source()
         rune.echo(rune.style.yellow("[Deprecated]") .. " " .. label ..
             ": name '" .. tostring(merged.name) .. "' ignored, manage it as '" ..
             key .. "'" .. (source and (" @" .. source) or ""))
@@ -153,17 +152,17 @@ local function default_label(title)
     end
 end
 
-local COMMON_OPTIONS = { name = "string", group = "string", priority = "number", once = "boolean" }
+local COMMON_OPTIONS = { name = "string", group = "string" }
 
 function rune.registry.new(spec)
     spec = spec or {}
     local kind = spec.kind or "item"
     local allowed = {}
-    for key in pairs(COMMON_OPTIONS) do
-        allowed[key] = true
+    for key, want in pairs(COMMON_OPTIONS) do
+        allowed[key] = want
     end
-    for _, key in ipairs(spec.options or {}) do
-        allowed[key] = true
+    for key, want in pairs(spec.options or {}) do
+        allowed[key] = want
     end
     local registry = setmetatable({
         kind = kind,
@@ -219,21 +218,21 @@ local EMPTY = {}
 
 -- Check opts before anything changes: a bad option must not cost the
 -- entry it would have replaced. Unknown options are ignored with a notice.
-local function check_options(registry, opts, api)
+local function check_options(registry, opts, api, source)
     if opts == nil then
         return {}
     end
     if type(opts) ~= "table" then
         rune._raise(api .. ": opts must be a table")
     end
-    for key, want in pairs(COMMON_OPTIONS) do
-        if opts[key] ~= nil and type(opts[key]) ~= want then
+    for key, value in pairs(opts) do
+        local want = registry.allowed[key]
+        if type(want) == "string" and type(value) ~= want then
             rune._raise(api .. ": opts." .. key .. " must be a " .. want)
         end
     end
     for key in pairs(opts) do
         if not registry.allowed[key] then
-            local source = rune.caller_source(3)
             rune.echo(rune.style.yellow("[Warning]") .. " " .. api .. ": unknown option '" ..
                 tostring(key) .. "' ignored" .. (source and (" @" .. source) or ""))
         end
@@ -272,19 +271,20 @@ function Registry:_insert(data)
     end
 end
 
--- Register an entry. opts: name, group, priority, once, plus spec.options.
+-- Register an entry. opts: name, group, plus spec.options.
 -- `api` names the public function for messages (default "rune.<kind>").
--- The caller sets module fields, including `action` and `source` (only
--- the caller knows its stack depth for rune.caller_source).
+-- The caller sets module fields, including `action`.
 function Registry:add(data, opts, api)
-    opts = check_options(self, opts, api or ("rune." .. self.kind))
+    local source = rune.caller_source()
+    opts = check_options(self, opts, api or ("rune." .. self.kind), source)
     data.id = self.next_id
     self.next_id = self.next_id + 1
     data.enabled = true
-    data.priority = opts.priority or 50
+    data.priority = (self.allowed.priority and opts.priority) or 50
     data.name = opts.name
     data.group = opts.group
-    data.once = opts.once or false
+    data.once = (self.allowed.once and opts.once) or false
+    data.source = source
     data._handle = setmetatable({ _data = data, _registry = self }, Handle)
     self:_insert(data)
     return data._handle

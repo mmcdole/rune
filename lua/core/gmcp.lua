@@ -43,6 +43,7 @@ end
 
 local registry = rune.registry.new{
     kind = "gmcp",
+    options = { priority = "number" },
     index_by = "package",
     label = function(data)
         return 'GMCP "' .. data.package .. '"' ..
@@ -53,6 +54,7 @@ local registry = rune.registry.new{
 
 -- Per-package dispatch lists (lowercase package -> sorted entries).
 local by_package = registry.indexed
+local no_handlers = {}
 
 -- Attach a handler to a GMCP package (exact match, case-insensitive).
 -- handler receives (data, package): data is the decoded JSON value
@@ -70,7 +72,6 @@ function rune.gmcp.on(package, handler, opts)
     return registry:add({
         package = package:lower(),
         action = handler,
-        source = rune.caller_source(1),
     }, opts, "rune.gmcp.on")
 end
 
@@ -136,7 +137,7 @@ function rune.gmcp._dispatch(package, data, raw)
 
     -- The list is replaced, never mutated, when handlers change, so
     -- handlers added or removed mid-dispatch can't perturb this loop.
-    for _, entry in ipairs(by_package[package:lower()] or {}) do
+    for _, entry in ipairs(by_package[package:lower()] or no_handlers) do
         if registry:active(entry) then
             registry:call(entry, data, package)
         end
@@ -188,7 +189,7 @@ rune.command.add("gmcp", function(args)
     for _, h in ipairs(handlers) do
         local status_str = h.enabled and green("[on] ") or red("[off]")
         local name_str = h.name and ("  " .. gray("name:") .. h.name) or ""
-        local src_str = h.core and ("  " .. gray("core")) or (h.source and ("  " .. gray("@" .. h.source)) or "")
+        local src_str = rune.registry._origin(h)
         rune.echo(string.format("  %s %-24s%s%s",
             status_str, yellow(h.package), name_str, src_str))
     end

@@ -8,7 +8,7 @@
 --
 -- API (internal):
 --   rune.guarded_call(label, data, fn, ...)  -- run fn protected; ok, result
---   rune.caller_source(level)                -- "file:line" of a script frame
+--   rune.caller_source()                     -- "file:line" of the user frame
 --   rune._raise(message)                     -- error at the user's frame
 --
 -- Notes:
@@ -80,70 +80,52 @@ function rune._quarantine_runaway()
     disable_runaway(label, data)
 end
 
--- Source attribution
--- Returns "file:line" of the script frame `level` levels above the caller
--- (1 = the caller's caller), or nil. Registries record it so listings and
--- errors can say whose code is involved.
-function rune.caller_source(level)
+-- First script frame outside the embedded core, or the outermost core
+-- frame when called from core code itself (during boot). Returns the
+-- stack level as seen by the caller of user_frame(), plus debug info.
+local function user_frame()
     local getinfo = debug and debug.getinfo
     if not getinfo then
+        return nil, nil
+    end
+    local fallback_level, fallback_info
+    local level = 3 -- 1 = user_frame, 2 = caller_source/_raise, 3 = their caller
+    while true do
+        local info = getinfo(level, "Sl")
+        if not info then
+            return fallback_level, fallback_info
+        end
+        local src = info.source
+        if src and src ~= "=[C]" and src ~= "=(tail call)" then
+            if not src:find("^@?core/") then
+                return level - 1, info
+            end
+            fallback_level, fallback_info = level - 1, info
+        end
+        level = level + 1
+    end
+end
+
+-- Source attribution
+-- Returns "file:line" of the user script frame (or core frame during boot),
+-- or nil. Registries record it so listings and errors can say whose code
+-- is involved.
+function rune.caller_source()
+    local _, info = user_frame()
+    if not info then
         return nil
     end
-
-    local function format_source(info)
-        local src = info.source:gsub("^@", "")
-        if info.currentline and info.currentline > 0 then
-            return src .. ":" .. info.currentline
-        end
-        return src
+    local src = info.source:gsub("^@", "")
+    if info.currentline and info.currentline > 0 then
+        return src .. ":" .. info.currentline
     end
-
-    local function usable(info)
-        return info ~= nil and info.source ~= nil
-            and info.source ~= "=[C]" and info.source ~= "=(tail call)"
-    end
-
-    -- +2 skips this function and its caller. Engines differ on tail calls:
-    -- a `return helper(...)` frame may be eliminated or left as a
-    -- "(tail call)" pseudo frame. Probe upward past pseudo frames, then
-    -- back down if the level overshot a shortened stack.
-    local start = level + 2
-    for l = start, start + 4 do
-        local info = getinfo(l, "Sl")
-        if not info then
-            break
-        end
-        if usable(info) then
-            return format_source(info)
-        end
-    end
-    for l = start - 1, 1, -1 do
-        local info = getinfo(l, "Sl")
-        if usable(info) then
-            return format_source(info)
-        end
-    end
-    return nil
+    return src
 end
 
 -- Raise `message` at the first stack frame outside the embedded core, so
 -- argument checks inside shared helpers still point at the user's call.
--- Falls back to the immediate caller when every frame is core code.
+-- Falls back to the outermost core frame when every frame is core code.
 function rune._raise(message)
-    local getinfo = debug and debug.getinfo
-    if getinfo then
-        local level = 2
-        while true do
-            local info = getinfo(level, "S")
-            if not info then
-                break
-            end
-            local src = info.source or ""
-            if src ~= "=[C]" and src ~= "=(tail call)" and not src:find("^@?core/") then
-                error(message, level)
-            end
-            level = level + 1
-        end
-    end
-    error(message, 2)
+    local level = user_frame()
+    error(message, level or 2)
 end

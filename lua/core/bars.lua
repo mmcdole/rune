@@ -38,7 +38,6 @@ function rune.ui.bar(name, render_fn, opts)
     return registry:add({
         bar = name,
         action = render_fn,
-        source = rune.caller_source(1),
     }, rune.registry.keyed_opts(name, opts, "rune.ui.bar"), "rune.ui.bar")
 end
 

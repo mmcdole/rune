@@ -277,7 +277,7 @@ rune.bind("/", function()
         mode = "inline",
         match_description = true,
         dismiss_on_space = true,
-        on_select = function(val)
+        on_select = function()
             -- Selection completes - the UI already set input to "/command "
         end
     })

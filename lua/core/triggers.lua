@@ -43,7 +43,14 @@ local changes = 0
 
 local registry = rune.registry.new{
     kind = "trigger",
-    options = { "gag", "raw", "on", "span" },
+    options = {
+        priority = "number",
+        once = "boolean",
+        gag = "boolean",
+        raw = "boolean",
+        on = "string",
+        span = "table",
+    },
     on_change = function() changes = changes + 1 end,
 }
 
@@ -59,6 +66,15 @@ local ON_PROMPT = "prompt"
 -- Create a trigger (internal)
 local function create_trigger(pattern, action, opts, mode)
     local api = "rune.trigger." .. mode
+    if type(pattern) ~= "string" then
+        rune._raise(api .. ": pattern must be a string")
+    end
+    if mode == MODE_REGEX then
+        local ok, err = rune.regex.validate(pattern)
+        if not ok then
+            rune._raise(api .. ": invalid pattern '" .. pattern .. "': " .. tostring(err))
+        end
+    end
     local action_type = type(action)
     if action_type ~= "function" and action_type ~= "string" and action ~= nil then
         rune._raise(api .. ": action must be a function, string, or nil")
@@ -115,7 +131,6 @@ local function create_trigger(pattern, action, opts, mode)
         raw = opts.raw or false,
         on = on,
         span = span,
-        source = rune.caller_source(2),
     }, opts, api)
 end
 
@@ -142,10 +157,6 @@ end
 -- Raises on an invalid pattern so typos fail loudly at registration,
 -- with the caller's file:line, instead of never firing.
 function rune.trigger.regex(pattern, action, opts)
-    local ok, err = rune.regex.validate(pattern)
-    if not ok then
-        error("rune.trigger.regex: invalid pattern '" .. tostring(pattern) .. "': " .. tostring(err), 2)
-    end
     return create_trigger(pattern, action, opts, MODE_REGEX)
 end
 
