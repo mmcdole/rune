@@ -41,7 +41,7 @@ func TestPaneLookupPreservesOutputAndContent(t *testing.T) {
 }
 
 func TestOutputRetainsLastPlacementGeometryWhileHidden(t *testing.T) {
-	output := widget.NewOutput(100000, style.DefaultStyles())
+	output := widget.NewPane(ui.OutputPaneName, 100000, style.DefaultStyles())
 	output.SetFallbackSize(80, 24)
 	output.SetFallbackSize(100, 30)
 	if output.Width() != 100 {

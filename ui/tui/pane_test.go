@@ -236,6 +236,9 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 	next, _ = m.Update(layoutUpdate(shownChat))
 	m = next.(*Model)
 	findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat")
+	// Only history taller than the pane can scroll.
+	next, _ = m.Update(paneWriteMsg{Name: "chat", Text: strings.Repeat("more\n", 40)})
+	m = next.(*Model)
 	next, _ = m.Update(paneScrollToTopMsg{Name: "chat"})
 	m = next.(*Model)
 	if !strings.Contains(chat.Title(), "scroll") {

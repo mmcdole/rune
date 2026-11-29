@@ -194,11 +194,12 @@ All leaves implement the layout-owned `layoutWidget` interface: minimum size,
 bounded height measurement, size application, and `View`. Named panes also expose
 text and scroll operations.
 The model owns their map and creates missing panes on first write or placement.
-The reserved `output` entry is the same `widget.Output` used for main output,
-not a controller wrapping another widget. Output owns its prompt, scrolling,
-wrapping, and `Scrollback`, the bounded ring of retained terminal rows. Search
-reads that ring using eviction-stable sequence numbers. Output wraps on arrival;
-ordinary panes retain logical lines and re-wrap when their width changes.
+Every named pane is a `widget.Pane`; the reserved `output` entry is the one
+created at startup with a larger capacity, not a controller wrapping another
+widget. A pane owns its prompt, scrolling, wrapping, and `Scrollback`, the
+bounded ring of retained logical lines. It wraps only the lines it shows, so a
+width change reflows history. Search reads the output ring using
+eviction-stable sequence numbers.
 
 The draft editor keeps one layout of wrapped rows and insertion positions until
 text or width changes. Cursor movement locates an existing insertion point;

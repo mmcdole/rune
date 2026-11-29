@@ -25,7 +25,7 @@ type Model struct {
 	styles style.Styles
 
 	// Widgets
-	output *widget.Output
+	output *widget.Pane
 	input  *widget.Input
 	panes  map[string]pane
 
@@ -70,7 +70,7 @@ type Model struct {
 // NewModel creates a new TUI model.
 func NewModel(events chan<- ui.UIEvent) *Model {
 	styles := style.DefaultStyles()
-	output := widget.NewOutput(100000, styles)
+	output := widget.NewPane(ui.OutputPaneName, 100000, styles)
 	search := widget.NewSearch(output.Scrollback(), styles)
 	input := widget.NewInput(styles, search)
 

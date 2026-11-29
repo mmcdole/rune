@@ -33,7 +33,7 @@ func BenchmarkRenderSearch(b *testing.B) {
 func BenchmarkRenderPane(b *testing.B) {
 	for _, height := range []int{24, 66, 200} {
 		b.Run(fmt.Sprintf("rows=%d", height), func(b *testing.B) {
-			pane := NewPane("chat")
+			pane := NewPane("chat", 1000, style.DefaultStyles())
 			for range 500 {
 				pane.Write("\x1b[32mSomeone says:\x1b[0m a short chat message.")
 			}

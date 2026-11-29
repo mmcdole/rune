@@ -26,11 +26,9 @@ rune.pane.scroll_to_bottom(name)       -- return to live tailing
 
 Panes are push-based: scripts write lines as events happen. This is the
 opposite of [bars](/reference/api/ui/), whose callbacks Rune polls. An ordinary
-pane grows to 1000 logical lines, then trims to the newest 500. Its lines
-soft-wrap to the assigned content width during rendering, so they re-fit after
-a resize or layout change. The specialized `output` pane keeps up to 100,000
-logical lines of scrollback and wraps them the same way, so existing output
-reflows when its width changes.
+pane keeps the newest 1000 logical lines; the `output` pane keeps up to
+100,000. Lines soft-wrap to the assigned content width during rendering, so
+they re-fit after a resize or layout change.
 
 A pane's buffer and its placement are separate things. Placing
 `{ type = "pane", name = name }` in a layout creates the buffer if needed and
@@ -95,8 +93,8 @@ While scrolled, new writes still enter the buffer. The pane remains anchored
 on the history being read. With the default title its header shows
 `name · scroll +N`; a custom `title` replaces that suffix too. Calling
 `scroll_down` until it reaches the end, or calling `scroll_to_bottom`, returns
-it to live mode. User-created panes scroll by logical lines as written. The
-`output` pane scrolls by wrapped rows, so a scroll can stop inside a long line.
+it to live mode. Panes scroll by wrapped rows, so a scroll can stop inside a
+long line.
 
 ```lua
 rune.bind("shift+pgup", function()
