@@ -390,7 +390,7 @@ func TestSearchSeqStableAcrossEviction(t *testing.T) {
 // Scrollback holds logical lines, so a phrase the output window wraps
 // across rows still matches.
 func TestSearchMatchesAcrossOutputSoftWrap(t *testing.T) {
-	v := NewOutput(100, style.DefaultStyles())
+	v := NewPane(ui.OutputPaneName, 100, style.DefaultStyles())
 	v.SetSize(10, 3)
 	v.Write("you see a goblin warrior here")
 	matches, _ := scanOlder(v.Scrollback(), substringMatcher("goblin warrior"), v.Scrollback().Seq(0), searchPageSize)
