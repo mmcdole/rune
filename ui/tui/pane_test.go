@@ -58,12 +58,12 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 	}
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Join(rows, "\n")})
 	m = next.(*Model)
-	next, _ = m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
+	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	if m.output.Live() {
 		t.Fatal("output pane did not honor pane scroll-to-top")
 	}
-	next, _ = m.Update(paneScrollToBottomMsg{Name: ui.OutputPaneName})
+	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToBottom})
 	m = next.(*Model)
 	if !m.output.Live() {
 		t.Fatal("output pane did not honor pane scroll-to-bottom")
@@ -157,7 +157,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	rows[8] = "hidden thief"
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Join(rows, "\n")})
 	m = next.(*Model)
-	next, _ = m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
+	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	if m.output.Live() {
 		t.Fatal("test setup did not scroll output")
@@ -240,12 +240,12 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 	// Only history taller than the pane can scroll.
 	next, _ = m.Update(paneWriteMsg{Name: "chat", Text: strings.Repeat("more\n", 40)})
 	m = next.(*Model)
-	next, _ = m.Update(paneScrollToTopMsg{Name: "chat"})
+	next, _ = m.Update(paneScrollMsg{name: "chat", op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	if !strings.Contains(chat.Title(), "scroll") {
 		t.Fatalf("ordinary pane title does not expose scrolled state: %q", chat.Title())
 	}
-	next, _ = m.Update(paneScrollToBottomMsg{Name: "chat"})
+	next, _ = m.Update(paneScrollMsg{name: "chat", op: ui.PaneScrollToBottom})
 	m = next.(*Model)
 	if got := chat.Title(); got != "chat" {
 		t.Fatalf("ordinary pane did not return to live state: %q", got)
@@ -274,7 +274,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	rows[8] = "hidden thief"
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Join(rows, "\n")})
 	m = next.(*Model)
-	next, _ = m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
+	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{Query: "thief"}})
 	m = next.(*Model)
@@ -324,7 +324,7 @@ func TestReplaceOrdinaryPaneCreatesAndSnapsToLive(t *testing.T) {
 
 	next, _ = m.Update(paneWriteMsg{Name: "status", Text: "a\nb\nc"})
 	m = next.(*Model)
-	next, _ = m.Update(paneScrollToTopMsg{Name: "status"})
+	next, _ = m.Update(paneScrollMsg{name: "status", op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	if !strings.Contains(status.Title(), "scroll") {
 		t.Fatal("test setup did not scroll the pane")

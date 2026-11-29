@@ -25,7 +25,7 @@ func TestGrowingOutputOutputWindowPublishesLiveState(t *testing.T) {
 		next, _ := m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
 		m = next.(*Model)
 	}
-	next, _ := m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
+	next, _ := m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	if m.output.Live() {
 		t.Fatal("test setup did not scroll the constrained output pane")
@@ -78,7 +78,7 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 		t.Fatalf("search setup = active %v output height %d, want true and 1 (shared border)",
 			m.input.SearchActive(), m.layoutPlan.output.Dy())
 	}
-	next, _ = m.Update(paneScrollToTopMsg{Name: ui.OutputPaneName})
+	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*Model)
 	if m.output.Live() {
 		t.Fatal("test setup did not scroll the search-constrained output")
@@ -225,7 +225,7 @@ func TestManualOutputWindowEntryPointsClearCommittedSearchFocus(t *testing.T) {
 		},
 		{
 			name: "Lua output-pane navigation",
-			msg:  paneScrollUpMsg{Name: ui.OutputPaneName, Lines: 1},
+			msg:  paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 1},
 		},
 	}
 

@@ -96,10 +96,7 @@ func (u *countingUI) ReplacePane(string, string)                  {}
 func (u *countingUI) ClearPane(string)                            {}
 func (u *countingUI) InputSetCursor(int, uint64)                  {}
 func (u *countingUI) OpenEditor(string) (string, bool)            { return "", false }
-func (u *countingUI) PaneScrollUp(string, int)                    {}
-func (u *countingUI) PaneScrollDown(string, int)                  {}
-func (u *countingUI) PaneScrollToTop(string)                      {}
-func (u *countingUI) PaneScrollToBottom(string)                   {}
+func (u *countingUI) ScrollPane(string, ui.PaneScrollOp, int)     {}
 
 // Result is one replay's measurements.
 type Result struct {

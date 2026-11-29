@@ -314,24 +314,9 @@ func normalizeEditorText(content string) string {
 
 // --- Pane Scrolling Primitives for Lua ---
 
-// PaneScrollUp scrolls a pane up by N lines.
-func (b *BubbleTeaUI) PaneScrollUp(name string, lines int) {
-	b.send(paneScrollUpMsg{Name: name, Lines: lines})
-}
-
-// PaneScrollDown scrolls a pane down by N lines.
-func (b *BubbleTeaUI) PaneScrollDown(name string, lines int) {
-	b.send(paneScrollDownMsg{Name: name, Lines: lines})
-}
-
-// PaneScrollToTop scrolls a pane to the top.
-func (b *BubbleTeaUI) PaneScrollToTop(name string) {
-	b.send(paneScrollToTopMsg{Name: name})
-}
-
-// PaneScrollToBottom scrolls a pane to the bottom.
-func (b *BubbleTeaUI) PaneScrollToBottom(name string) {
-	b.send(paneScrollToBottomMsg{Name: name})
+// ScrollPane moves a named pane's scroll position.
+func (b *BubbleTeaUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {
+	b.send(paneScrollMsg{name: name, op: op, lines: lines})
 }
 
 // Events returns the ordered stream of user actions and UI state changes.

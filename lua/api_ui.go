@@ -138,7 +138,7 @@ func (e *Engine) registerPaneFuncs() {
 			if err != nil {
 				return err
 			}
-			e.host.PaneScrollUp(name, lines)
+			e.host.ScrollPane(name, ui.PaneScrollUp, lines)
 			return nil
 		},
 
@@ -152,7 +152,7 @@ func (e *Engine) registerPaneFuncs() {
 			if err != nil {
 				return err
 			}
-			e.host.PaneScrollDown(name, lines)
+			e.host.ScrollPane(name, ui.PaneScrollDown, lines)
 			return nil
 		},
 
@@ -162,7 +162,7 @@ func (e *Engine) registerPaneFuncs() {
 			if err != nil {
 				return err
 			}
-			e.host.PaneScrollToTop(name)
+			e.host.ScrollPane(name, ui.PaneScrollToTop, 0)
 			return nil
 		},
 
@@ -172,7 +172,7 @@ func (e *Engine) registerPaneFuncs() {
 			if err != nil {
 				return err
 			}
-			e.host.PaneScrollToBottom(name)
+			e.host.ScrollPane(name, ui.PaneScrollToBottom, 0)
 			return nil
 		},
 	}, nil)

@@ -225,21 +225,18 @@ func (m *mockUI) appliedInputRev() uint64 {
 	return m.inputRev
 }
 
-func (m *mockUI) UpdateBars(content map[string]ui.BarContent) {}
-func (m *mockUI) UpdateBinds(keys input.Bindings)             {}
-func (m *mockUI) UpdateLayout(layout ui.LayoutTree)           {}
-func (m *mockUI) UpdateConfig(cfg ui.Config)                  {}
-func (m *mockUI) ShowPicker(opts ui.PickerOptions)            {}
-func (m *mockUI) ShowSearch(opts ui.SearchOptions)            {}
-func (m *mockUI) SetClipboard(text string)                    {}
-func (m *mockUI) WritePane(name, text string)                 {}
-func (m *mockUI) ReplacePane(name, text string)               {}
-func (m *mockUI) ClearPane(name string)                       {}
-func (m *mockUI) OpenEditor(initial string) (string, bool)    { return "", false }
-func (m *mockUI) PaneScrollUp(name string, lines int)         {}
-func (m *mockUI) PaneScrollDown(name string, lines int)       {}
-func (m *mockUI) PaneScrollToTop(name string)                 {}
-func (m *mockUI) PaneScrollToBottom(name string)              {}
+func (m *mockUI) UpdateBars(content map[string]ui.BarContent)           {}
+func (m *mockUI) UpdateBinds(keys input.Bindings)                       {}
+func (m *mockUI) UpdateLayout(layout ui.LayoutTree)                     {}
+func (m *mockUI) UpdateConfig(cfg ui.Config)                            {}
+func (m *mockUI) ShowPicker(opts ui.PickerOptions)                      {}
+func (m *mockUI) ShowSearch(opts ui.SearchOptions)                      {}
+func (m *mockUI) SetClipboard(text string)                              {}
+func (m *mockUI) WritePane(name, text string)                           {}
+func (m *mockUI) ReplacePane(name, text string)                         {}
+func (m *mockUI) ClearPane(name string)                                 {}
+func (m *mockUI) OpenEditor(initial string) (string, bool)              { return "", false }
+func (m *mockUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *mockUI) printedContains(substr string) bool {
 	m.mu.Lock()

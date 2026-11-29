@@ -424,14 +424,6 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 		s.currentInput = event.Text
 		s.currentCursor = input.RuneCursorToByte(event.Text, event.Cursor)
 		s.engine.NotifyDraftChanged(event.Text)
-	case ui.DraftAppliedMsg:
-		// Match what the editor shows after our latest edit without calling
-		// draft observers a second time.
-		if event.Rev != s.inputRev {
-			return
-		}
-		s.currentInput = event.Text
-		s.currentCursor = input.RuneCursorToByte(event.Text, event.Cursor)
 	case ui.CursorMovedMsg:
 		if event.Rev != s.inputRev {
 			return

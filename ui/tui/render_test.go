@@ -182,7 +182,7 @@ func TestScrollStateReportsOnlyChangesOncePerInterval(t *testing.T) {
 		t.Fatalf("live output posted unchanged scroll state: %v", got)
 	}
 
-	m.Update(paneScrollUpMsg{Name: ui.OutputPaneName, Lines: 5})
+	m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5})
 	if got := drainScrollReports(events); len(got) != 1 || !got[0].Scrolled {
 		t.Fatalf("scrolling from idle reported %v, want one scrolled report", got)
 	}
@@ -211,7 +211,7 @@ func TestScrollStateRetriesAfterFullQueue(t *testing.T) {
 	m.Update(renderTick{})
 	m.Update(renderTick{})
 
-	m.Update(paneScrollUpMsg{Name: ui.OutputPaneName, Lines: 5})
+	m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5})
 	rendered := m.renders
 	for range 3 {
 		if _, cmd := m.Update(renderTick{}); cmd == nil {
@@ -241,7 +241,7 @@ func TestScrollReportRetryWaitsForPendingFrame(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
 	events <- ui.WindowSizeChangedMsg{Width: 80, Height: 24}
 	m.events = events
-	m.Update(paneScrollUpMsg{Name: ui.OutputPaneName, Lines: 5})
+	m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5})
 	rendered, screen := m.renders, m.screen
 	m.Update(printLineMsg("arrived while report was rejected"))
 	<-events
@@ -298,7 +298,7 @@ func TestZeroIntervalRetriesScrollReportOnNextUpdate(t *testing.T) {
 	m := NewModel(events)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) // fills the queue
 	m.Update(printLineMsg(strings.Repeat("history\n", 100)))
-	if _, cmd := m.Update(paneScrollUpMsg{Name: ui.OutputPaneName, Lines: 5}); cmd != nil || m.throttled || m.dirty {
+	if _, cmd := m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5}); cmd != nil || m.throttled || m.dirty {
 		t.Fatal("rejected report scheduled a timer or dirtied the screen")
 	}
 	rendered := m.renders

@@ -35,9 +35,8 @@ type inputHost interface {
 // inputController owns input transitions and Session effects:
 // the active picker's Lua callback, and the invariant that every path
 // out of a picker mode resets the mode, hides the overlay, and settles
-// the callback (exactly one PickerSelectMsg per shown picker). It is
-// also reports user edits and applied-state acknowledgments so Session can
-// keep its draft mirror aligned without repeating script callbacks.
+// the callback (exactly one PickerSelectMsg per shown picker). It also
+// reports user edits so Session can keep its draft mirror aligned.
 type inputController struct {
 	input *inputField
 
@@ -171,10 +170,9 @@ func (c *inputController) applyEditAction(action string) bool {
 	return true
 }
 
-// SetCursor applies a Session-owned cursor move and acknowledges it.
+// SetCursor applies a Session-owned cursor move. Session already mirrors it.
 func (c *inputController) SetCursor(pos int) {
 	c.input.SetCursor(pos)
-	c.reportApplied()
 }
 
 // reportChanged reports a user edit, which runs Session's draft observers.
@@ -182,12 +180,7 @@ func (c *inputController) reportChanged() {
 	c.host.notifySession(ui.InputChangedMsg{Text: c.input.Value(), Cursor: c.input.Position(), Rev: c.rev})
 }
 
-// reportApplied acknowledges the state left by a Session-owned edit.
-func (c *inputController) reportApplied() {
-	c.host.notifySession(ui.DraftAppliedMsg{Text: c.input.Value(), Cursor: c.input.Position(), Rev: c.rev})
-}
-
-// SetText applies a Session-owned edit and acknowledges its state. Lua editing
+// SetText applies a Session-owned edit, which Session already mirrors. Lua editing
 // binds (ctrl+u, ctrl+w) change input while the inline picker is open;
 // keep its filter in sync, and close the picker (cancelling its
 // callback) when the input is cleared.
@@ -200,7 +193,6 @@ func (c *inputController) SetText(text string) {
 	wasInline := c.mode() == modePickerInline
 	c.input.SetValue(text)
 	c.input.CursorEnd()
-	c.reportApplied()
 
 	if c.input.DraftEditorActive() {
 		if wasPicker {
@@ -213,7 +205,7 @@ func (c *inputController) SetText(text string) {
 	}
 }
 
-// SetSubmission applies and acknowledges a Session-owned history recall.
+// SetSubmission applies a Session-owned history recall.
 // Unlike SetText, an explicit command entry exits sticky draft editor mode, while
 // verbatim is forced even for one safe, non-empty physical line.
 func (c *inputController) SetSubmission(submission input.Submission) {
@@ -232,7 +224,6 @@ func (c *inputController) SetSubmission(submission input.Submission) {
 		c.input.CursorEnd()
 	}
 
-	c.reportApplied()
 	if wasPicker {
 		c.closePicker(false, "")
 	}

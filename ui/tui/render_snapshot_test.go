@@ -32,7 +32,7 @@ func TestRenderSnapshots(t *testing.T) {
 			case "search":
 				m.Update(showSearchMsg{options: ui.SearchOptions{Query: "dragon"}})
 			case "scrolled":
-				m.Update(paneScrollUpMsg{Name: ui.OutputPaneName, Lines: 10})
+				m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 10})
 				m.Update(printLineMsg("new output while reading history"))
 			}
 			view := m.View().Content
