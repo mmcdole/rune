@@ -20,5 +20,5 @@
 "\x1b[32mRoom 189\x1b[m: a \x1b[31;1mdragon\x1b[m watches the northern gate.         \x1b[38;5;240m│\x1b[mwatches the northern    \x1b[38;5;240m│\x1b[m"
 "\x1b[32mRoom 190\x1b[m: a \x1b[31;1mdragon\x1b[m watches the northern gate.         \x1b[38;5;240m│\x1b[mgate.                   \x1b[38;5;240m│\x1b[m"
 "\x1b[38;5;240m──────────────────────────────────────────────────────┴────────────────────────┘\x1b[m"
-"> look north\x1b[38;5;255;7m \x1b[m                                                                   "
+"> look north\x1b[30;48;5;255m \x1b[m                                                                   "
 "\x1b[38;5;240m────────────────────────────────────────────────────────────────────────────────\x1b[m"

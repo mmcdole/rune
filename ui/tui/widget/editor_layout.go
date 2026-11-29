@@ -2,6 +2,7 @@ package widget
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -11,42 +12,46 @@ import (
 	"github.com/mmcdole/rune/ui/tui/util"
 )
 
-type draftGlyph struct {
+// unwrapped is the layout width of the command line, which scrolls
+// horizontally instead of wrapping.
+const unwrapped = -1
+
+type editorGlyph struct {
 	text  string
 	width int
 }
 
-type draftPoint struct {
+type editorPoint struct {
 	offset int
 	col    int
 }
 
-type draftRow struct {
+type editorRow struct {
 	line         int
 	continuation bool
-	glyphs       []draftGlyph
-	points       []draftPoint
+	glyphs       []editorGlyph
+	points       []editorPoint
 }
 
-type draftLayout struct {
-	rows       []draftRow
+type editorLayout struct {
+	rows       []editorRow
 	cursorRow  int
 	cursorCol  int
 	gutterSize int
 }
 
-// buildDraftLayout derives safe terminal rows from the canonical buffer.
+// buildEditorLayout derives safe terminal rows from the canonical buffer.
 // Source tabs remain one rune but expand to cells at classic 8-column stops.
 // Every source insertion offset is retained on exactly one visual row so
 // vertical movement and cursor rendering never need to reverse-map strings.
-func buildDraftLayout(content []rune, width, lineCount, rowLimit int) draftLayout {
-	gutter := draftGutterSize(lineCount, width)
-	contentWidth := width - gutter
-	if contentWidth < 1 {
-		contentWidth = 1
+func buildEditorLayout(content []rune, width, lineCount, rowLimit int) editorLayout {
+	gutter, contentWidth := 0, math.MaxInt32
+	if width != unwrapped {
+		gutter = draftGutterSize(lineCount, width)
+		contentWidth = max(1, width-gutter)
 	}
 
-	layout := draftLayout{
+	layout := editorLayout{
 		gutterSize: gutter,
 	}
 
@@ -58,22 +63,22 @@ func buildDraftLayout(content []rune, width, lineCount, rowLimit int) draftLayou
 			lineEnd++
 		}
 
-		layout.rows = append(layout.rows, draftRow{line: line})
+		layout.rows = append(layout.rows, editorRow{line: line})
 		rowIndex := len(layout.rows) - 1
 		col := 0
 		logicalCol := 0
 
 		newContinuation := func() {
-			layout.rows = append(layout.rows, draftRow{line: line, continuation: true})
+			layout.rows = append(layout.rows, editorRow{line: line, continuation: true})
 			rowIndex = len(layout.rows) - 1
 			col = 0
 		}
 		addPoint := func(offset int) {
-			layout.rows[rowIndex].points = append(layout.rows[rowIndex].points, draftPoint{offset: offset, col: col})
+			layout.rows[rowIndex].points = append(layout.rows[rowIndex].points, editorPoint{offset: offset, col: col})
 		}
-		appendGlyph := func(g draftGlyph) {
+		appendGlyph := func(g editorGlyph) {
 			if g.width > contentWidth {
-				g = draftGlyph{text: "�", width: 1}
+				g = editorGlyph{text: "�", width: 1}
 			}
 			if col > 0 && col+g.width > contentWidth {
 				newContinuation()
@@ -104,7 +109,7 @@ func buildDraftLayout(content []rune, width, lineCount, rowLimit int) draftLayou
 					if col >= contentWidth {
 						newContinuation()
 					}
-					appendGlyph(draftGlyph{text: " ", width: 1})
+					appendGlyph(editorGlyph{text: " ", width: 1})
 				}
 				offset++
 				remaining = remaining[1:]
@@ -114,7 +119,7 @@ func buildDraftLayout(content []rune, width, lineCount, rowLimit int) draftLayou
 			cluster, _ := ansi.FirstGraphemeCluster(remaining, ansi.GraphemeWidth)
 			remaining = remaining[len(cluster):]
 			display := text.VisualizeTerminalControls(cluster, false)
-			glyph := draftGlyph{text: display, width: ansi.StringWidth(display)}
+			glyph := editorGlyph{text: display, width: ansi.StringWidth(display)}
 			// A wide glyph that does not fit belongs wholly to the next
 			// visual row; its source cursor point must move with it.
 			if col > 0 && col+glyph.width > contentWidth {
@@ -146,7 +151,7 @@ func buildDraftLayout(content []rune, width, lineCount, rowLimit int) draftLayou
 
 // Each row retains one point per consecutive rune offset. Tab expansion can
 // leave rows without insertion points; skip those when locating the cursor.
-func (l draftLayout) withCursor(cursor int) draftLayout {
+func (l editorLayout) withCursor(cursor int) editorLayout {
 	for rowIndex, row := range l.rows {
 		if len(row.points) == 0 {
 			continue
@@ -182,9 +187,9 @@ func lenInt(n int) int {
 	return digits
 }
 
-func (i *Input) draftTopRow(layout draftLayout, bodyHeight int) int {
+func (i *Input) draftTopRow(layout editorLayout, bodyHeight int) int {
 	maxTop := max(0, len(layout.rows)-bodyHeight)
-	top := clampInt(i.draftEditor.topRow, 0, maxTop)
+	top := clampInt(i.editor.topRow, 0, maxTop)
 	if layout.cursorRow < top {
 		top = layout.cursorRow
 	} else if layout.cursorRow >= top+bodyHeight {
@@ -194,7 +199,7 @@ func (i *Input) draftTopRow(layout draftLayout, bodyHeight int) int {
 }
 
 func (i *Input) draftRows(bodyHeight int) []string {
-	layout := i.draftEditor.layout(i.width)
+	layout := i.editor.layout(i.width)
 	top := i.draftTopRow(layout, bodyHeight)
 
 	rows := make([]string, 0, bodyHeight)
@@ -211,7 +216,7 @@ func (i *Input) draftRows(bodyHeight int) []string {
 	return rows
 }
 
-func (i *Input) renderDraftRow(layout draftLayout, rowIndex int) string {
+func (i *Input) renderDraftRow(layout editorLayout, rowIndex int) string {
 	row := layout.rows[rowIndex]
 	var b strings.Builder
 
@@ -223,25 +228,83 @@ func (i *Input) renderDraftRow(layout draftLayout, rowIndex int) string {
 			b.WriteString(i.styles.Muted.Render(fmt.Sprintf("%*d │ ", digits, row.line+1)))
 		}
 	}
+	cursorCol := -1
+	if rowIndex == layout.cursorRow {
+		cursorCol = layout.cursorCol
+	}
+	i.writeGlyphs(&b, row, cursorCol, 0, math.MaxInt32)
+	return i.padRow(b.String())
+}
 
+// lineRow renders the command line: a prompt, then a horizontal window over
+// the text that always contains the cursor.
+func (i *Input) lineRow() string {
+	prompt := i.prompt()
+	layout := i.editor.layout(unwrapped)
+	left := i.lineLeftCol(layout)
+	var b strings.Builder
+	b.WriteString(i.styles.InputText.Render(prompt))
+	i.writeGlyphs(&b, layout.rows[0], layout.cursorCol, left, left+i.width-len(prompt))
+	return i.padRow(b.String())
+}
+
+func (i *Input) prompt() string {
+	if i.width < 3 {
+		return ""
+	}
+	return "> "
+}
+
+// lineLeftCol keeps the remembered window unless the cursor would leave it,
+// and never leaves blank columns after the end of the text.
+func (i *Input) lineLeftCol(layout editorLayout) int {
+	avail := max(1, i.width-len(i.prompt()))
+	end := layout.rows[0].points[len(layout.rows[0].points)-1].col
+	left := clampInt(i.editor.leftCol, 0, max(0, end+1-avail))
+	if layout.cursorCol < left {
+		left = layout.cursorCol
+	} else if layout.cursorCol >= left+avail {
+		left = layout.cursorCol - avail + 1
+	}
+	return left
+}
+
+// writeGlyphs draws the glyphs wholly inside columns [from, to), with the
+// cursor (if cursorCol >= 0) as a block. Selection replaces the cursor.
+// Consecutive glyphs share one styled run.
+func (i *Input) writeGlyphs(b *strings.Builder, row editorRow, cursorCol, from, to int) {
+	text := i.styles.InputText
+	if i.selected {
+		text = i.styles.InputSelected
+		cursorCol = -1
+	}
+	var run strings.Builder
+	flush := func() {
+		if run.Len() > 0 {
+			b.WriteString(text.Render(run.String()))
+			run.Reset()
+		}
+	}
 	col := 0
-	cursorDrawn := false
 	for _, glyph := range row.glyphs {
-		if i.selected {
-			b.WriteString(i.styles.InputSelected.Render(glyph.text))
-		} else if rowIndex == layout.cursorRow && col == layout.cursorCol && !cursorDrawn {
-			b.WriteString(i.styles.InputCursor.Render(glyph.text))
-			cursorDrawn = true
-		} else {
-			b.WriteString(i.styles.InputText.Render(glyph.text))
+		if col >= from && col+glyph.width <= to {
+			if col == cursorCol {
+				flush()
+				b.WriteString(i.styles.InputCursor.Render(glyph.text))
+				cursorCol = -1
+			} else {
+				run.WriteString(glyph.text)
+			}
 		}
 		col += glyph.width
 	}
-	if rowIndex == layout.cursorRow && !cursorDrawn && !i.selected {
+	flush()
+	if cursorCol >= 0 {
 		b.WriteString(i.styles.InputCursor.Render(" "))
 	}
+}
 
-	view := b.String()
+func (i *Input) padRow(view string) string {
 	if padding := i.width - ansi.StringWidth(view); padding > 0 {
 		view += strings.Repeat(" ", padding)
 	}

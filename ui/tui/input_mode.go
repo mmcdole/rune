@@ -255,7 +255,7 @@ func (c *inputController) tryNormalBind(msg tea.KeyPressMsg) bool {
 }
 
 func (c *inputController) handleNormalKey(msg tea.KeyPressMsg, action string) {
-	// Newline opens the draft editor when the draft is still single-line.
+	// Newline inserts a line break, opening the draft editor from the command line.
 	if action == "input.newline" {
 		c.insertDraftText("\n")
 		return
@@ -322,7 +322,7 @@ func (c *inputController) handleDraftEditorKey(msg tea.KeyPressMsg, action strin
 
 	oldValue := c.input.Value()
 	oldCursor := c.input.Position()
-	if c.input.UpdateDraftEditor(msg) {
+	if c.input.HandleKey(msg) {
 		if c.reportInputUpdate(oldValue, oldCursor) {
 			c.historyRecall = false
 		}
@@ -336,7 +336,7 @@ func (c *inputController) handleDraftEditorKey(msg tea.KeyPressMsg, action strin
 	}
 
 	// Non-editing chords remain scriptable in draft editor mode. In
-	// particular, Ctrl+E keeps using the existing external-editor bind.
+	// particular, Ctrl+E reaches the external-editor bind.
 	if keyStr := keyToString(msg); keyStr != "" && c.input.Bindings().Has(keyStr) {
 		c.host.notifySession(ui.ExecuteBindMsg(keyStr))
 	}
@@ -417,13 +417,13 @@ func (c *inputController) inputAction(msg tea.KeyPressMsg) string {
 	return binding.Action
 }
 
-// forwardToInput passes an editing key to the text input and reports
+// forwardToInput passes an editing key to the input and reports
 // the resulting text or cursor change to the session. Returns true if
 // the text changed.
 func (c *inputController) forwardToInput(msg tea.KeyPressMsg) bool {
 	oldValue := c.input.Value()
 	oldCursor := c.input.Position()
-	c.input.UpdateTextInput(msg)
+	c.input.HandleKey(msg)
 	return c.reportInputUpdate(oldValue, oldCursor)
 }
 

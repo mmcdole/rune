@@ -20,14 +20,14 @@ type Label struct {
 // Labels supplies current styled text at the applied size. It uses the same
 // content geometry as View without changing placement or navigation state.
 func (i *Input) Labels() []Label {
-	if i.width <= 0 || i.height <= 0 || i.draftEditor == nil || i.SearchActive() || (i.PickerActive() && !i.PickerInline()) {
+	if i.width <= 0 || i.height <= 0 || !i.draft || i.SearchActive() || (i.PickerActive() && !i.PickerInline()) {
 		return nil
 	}
 	headerRow := -1
 	if i.PickerInline() {
 		headerRow = i.SeparatorRow(i.width, i.height)
 	}
-	header, toggle, footer := i.draftLabels(i.draftEditor.lines(), i.width-4)
+	header, toggle, footer := i.draftLabels(i.editor.lines(), i.width-4)
 	var labels []Label
 	if !i.PickerInline() || headerRow >= 0 {
 		modeStyle := i.styles.InputText

@@ -3,11 +3,11 @@ package widget
 import "image"
 
 // InputLayoutState is a comparable description of input's geometry dependencies.
-// Cursor, selection, labels, and single-line text do not change geometry.
+// Cursor, selection, labels, and command-line text do not change geometry.
 // Draft edits invalidate all measured widths, not just the current allocation.
 type InputLayoutState struct {
 	overlay  inputOverlay
-	draft    *draftEditor
+	draft    bool
 	revision uint64
 	results  int
 }
@@ -24,9 +24,9 @@ func (i *Input) LayoutState() InputLayoutState {
 			return state
 		}
 	}
-	state.draft = i.draftEditor
-	if state.draft != nil {
-		state.revision = state.draft.revision
+	state.draft = i.draft
+	if i.draft {
+		state.revision = i.editor.revision
 	}
 	return state
 }

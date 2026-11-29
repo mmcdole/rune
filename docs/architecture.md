@@ -200,7 +200,7 @@ wrapping, and `Scrollback`, the bounded ring of retained terminal rows. Search
 reads that ring using eviction-stable sequence numbers. Output wraps on arrival;
 ordinary panes retain logical lines and re-wrap when their width changes.
 
-The `draftEditor` keeps one layout of wrapped rows and insertion positions until
+The draft editor keeps one layout of wrapped rows and insertion positions until
 text or width changes. Cursor movement locates an existing insertion point;
 height measurement stops at eight rows and preserves the editing layout.
 Incoming output does not rebuild an unchanged draft.
