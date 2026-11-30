@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // separator renders a horizontal line.
@@ -18,7 +18,7 @@ type separator struct {
 // newSeparator creates a separator with a fixed character and border style.
 // Anything but a single-cell value falls back to the default rule.
 func newSeparator(char string, borderStyle lipgloss.Style) *separator {
-	if runewidth.StringWidth(char) != 1 {
+	if ansi.StringWidth(char) != 1 {
 		char = "─"
 	}
 	return &separator{char: char, borderStyle: borderStyle}
