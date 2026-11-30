@@ -1,12 +1,14 @@
 package session
 
-import "github.com/mmcdole/rune/input"
+import (
+	"slices"
+
+	"github.com/mmcdole/rune/input"
+)
 
 // GetHistoryEntries implements lua.Host and preserves submission mode.
 func (s *Session) GetHistoryEntries() []input.Submission {
-	result := make([]input.Submission, len(s.historyEntries))
-	copy(result, s.historyEntries)
-	return result
+	return slices.Clone(s.historyEntries)
 }
 
 // AddToHistory implements lua.Host.

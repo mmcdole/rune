@@ -18,7 +18,6 @@ func (s *Session) resetConnectionState() {
 	s.activeBatch = nil
 	s.protocol = network.NewProtocol(s.clientState.Width, s.clientState.Height)
 	s.engine.DiscardSpans()
-	s.prompt.discard()
 }
 
 // Connect starts a dial without blocking the Session loop.

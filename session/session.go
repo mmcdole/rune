@@ -59,7 +59,6 @@ type Session struct {
 	// or Lua state.
 	internalEvents chan internalEvent
 	timerEvents    chan timer.Event
-	barTicker      *time.Ticker
 	// One stale flag per UI snapshot, set during an event and cleared by
 	// flushPresentation when it publishes that snapshot.
 	reloadPending        bool // set by Reload; applied after the current event
@@ -123,7 +122,6 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 		backgroundCtx:        backgroundCtx,
 		cancelBackgroundWork: cancelBackgroundWork,
 		config:               cfg,
-		historyEntries:       make([]input.Submission, 0, 10000),
 		historyLimit:         10000,
 		prompt:               newPromptOverlay(uiInstance),
 	}
@@ -151,9 +149,6 @@ func (s *Session) Run(ctx context.Context) error {
 		// The event loop has stopped, so no more workers can be started.
 		s.backgroundWork.Wait()
 		s.engine.Close()
-		if s.barTicker != nil {
-			s.barTicker.Stop()
-		}
 		s.timer.Stop()
 		s.LogStop()
 		s.ui.Quit()
@@ -162,8 +157,6 @@ func (s *Session) Run(ctx context.Context) error {
 	if err := s.startup(); err != nil {
 		s.ui.Print(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
 	}
-
-	s.barTicker = time.NewTicker(250 * time.Millisecond)
 
 	eventLoopDone := make(chan struct{})
 	go func() {
@@ -191,6 +184,8 @@ func (s *Session) Run(ctx context.Context) error {
 // batches. UI events arrive at human rate, so they cannot starve the network.
 // A reload requested during an event runs before the next one.
 func (s *Session) processEvents(ctx context.Context) {
+	barTicker := time.NewTicker(250 * time.Millisecond)
+	defer barTicker.Stop()
 	for {
 		s.applyPendingReload()
 
@@ -210,7 +205,7 @@ func (s *Session) processEvents(ctx context.Context) {
 			s.handleInbound(inbound)
 		case evt := <-s.timerEvents:
 			s.handleTimer(evt)
-		case <-s.barTicker.C:
+		case <-barTicker.C:
 			s.handleBarTick()
 		case event := <-s.ui.Events():
 			s.handleUIEvent(event)
@@ -390,9 +385,9 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 		s.submit(event)
 	case ui.OpenEditorMsg:
 		if result, ok := s.ui.OpenEditor(event.Text); ok {
-			changed := s.currentInput != input.NormalizeDraftText(result)
+			before := s.currentInput
 			s.SetInput(result)
-			if changed {
+			if s.currentInput != before {
 				s.engine.NotifyDraftChanged(s.currentInput)
 			}
 		}
@@ -480,7 +475,7 @@ func (s *Session) boot() error {
 }
 
 // startup boots the first VM as one presentation transaction, like the event
-// handlers that run afterwards. A /reload boots inside handleInternalEvent,
+// handlers that run afterwards. A /reload boots inside applyPendingReload,
 // which flushes the same way.
 func (s *Session) startup() error {
 	defer s.flushPresentation()

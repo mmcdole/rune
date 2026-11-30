@@ -39,26 +39,23 @@ func (b *partialLineBuffer) appendData(data []byte) []string {
 	last := 0
 
 	for i := 0; i < len(buf); i++ {
-		switch buf[i] {
-		case '\n':
-			lines = append(lines, string(buf[last:i]))
-			if i+1 < len(buf) && buf[i+1] == '\r' {
-				i++ // \n\r pair
-			} else if i+1 == len(buf) {
-				// The \r of an \n\r pair may arrive in the next event.
-				b.pendingPartner = '\r'
-			}
-			last = i + 1
-		case '\r':
-			lines = append(lines, string(buf[last:i]))
-			if i+1 < len(buf) && buf[i+1] == '\n' {
-				i++ // \r\n pair
-			} else if i+1 == len(buf) {
-				// The \n of a \r\n pair may arrive in the next event.
-				b.pendingPartner = '\n'
-			}
-			last = i + 1
+		c := buf[i]
+		if c != '\n' && c != '\r' {
+			continue
 		}
+		// \r\n and \n\r each end one line; partner is the other half.
+		partner := byte('\n')
+		if c == '\n' {
+			partner = '\r'
+		}
+		lines = append(lines, string(buf[last:i]))
+		if i+1 < len(buf) && buf[i+1] == partner {
+			i++
+		} else if i+1 == len(buf) {
+			// The partner may arrive in the next event.
+			b.pendingPartner = partner
+		}
+		last = i + 1
 	}
 
 	if last > 0 {

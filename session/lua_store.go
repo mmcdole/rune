@@ -52,13 +52,14 @@ func (s *Session) saveStore() error {
 	if err != nil {
 		return err
 	}
+	// Once renamed, the temporary name is gone and Remove is a no-op;
+	// on any failure it removes the partial file.
+	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		tmp.Close()
-		os.Remove(tmp.Name())
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
 		return err
 	}
 	return os.Rename(tmp.Name(), s.storePath)
