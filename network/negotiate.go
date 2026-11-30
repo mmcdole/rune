@@ -85,13 +85,13 @@ func clientName() string {
 }
 
 // onNegotiation reacts to option state changes that require an
-// immediate client subnegotiation. Returns frames to write.
-func (h *handshake) onNegotiation(cmd, opt byte) [][]byte {
+// immediate client subnegotiation. Returns the frame to write, or nil.
+func (h *handshake) onNegotiation(cmd, opt byte) []byte {
 	if opt == OptNAWS {
 		switch cmd {
 		case CmdDO:
 			h.nawsActive = true
-			return [][]byte{h.nawsFrame()}
+			return h.nawsFrame()
 		case CmdDONT:
 			h.nawsActive = false
 		}
@@ -100,8 +100,8 @@ func (h *handshake) onNegotiation(cmd, opt byte) [][]byte {
 }
 
 // onSubnegotiation answers a server subnegotiation request.
-// Returns frames to write (nil when the option is not ours to answer).
-func (h *handshake) onSubnegotiation(opt byte, data []byte) [][]byte {
+// Returns the frame to write, or nil when there is nothing to answer.
+func (h *handshake) onSubnegotiation(opt byte, data []byte) []byte {
 	switch opt {
 	case OptTTYPE:
 		return h.ttypeReply(data)
@@ -138,7 +138,7 @@ func (h *handshake) nawsFrame() []byte {
 
 // ttypeReply answers TTYPE SEND per the MTTS cycle:
 // client name, then terminal type, then "MTTS <bits>" (repeated).
-func (h *handshake) ttypeReply(data []byte) [][]byte {
+func (h *handshake) ttypeReply(data []byte) []byte {
 	if len(data) < 1 || data[0] != CmdSEND {
 		return nil
 	}
@@ -157,13 +157,13 @@ func (h *handshake) ttypeReply(data []byte) [][]byte {
 	}
 
 	payload := append([]byte{CmdIS}, []byte(answer)...)
-	return [][]byte{subnegFrame(OptTTYPE, payload)}
+	return subnegFrame(OptTTYPE, payload)
 }
 
 // charsetReply answers a CHARSET REQUEST: ACCEPTED UTF-8 when offered,
 // REJECTED otherwise. Handles the optional [TTABLE] prefix by refusing
 // translation tables (we only ever accept UTF-8 verbatim).
-func charsetReply(data []byte) [][]byte {
+func charsetReply(data []byte) []byte {
 	if len(data) < 1 || data[0] != charsetRequest {
 		return nil
 	}
@@ -174,22 +174,22 @@ func charsetReply(data []byte) [][]byte {
 	if bytes.HasPrefix(rest, []byte("[TTABLE]")) {
 		rest = rest[len("[TTABLE]"):]
 		if len(rest) < 1 {
-			return [][]byte{subnegFrame(OptCharset, []byte{charsetRejected})}
+			return subnegFrame(OptCharset, []byte{charsetRejected})
 		}
 		rest = rest[1:] // version byte
 	}
 	if len(rest) < 2 {
-		return [][]byte{subnegFrame(OptCharset, []byte{charsetRejected})}
+		return subnegFrame(OptCharset, []byte{charsetRejected})
 	}
 
 	sep := rest[0]
 	for _, cs := range bytes.Split(rest[1:], []byte{sep}) {
 		if strings.EqualFold(string(cs), "UTF-8") {
 			payload := append([]byte{charsetAccepted}, []byte("UTF-8")...)
-			return [][]byte{subnegFrame(OptCharset, payload)}
+			return subnegFrame(OptCharset, payload)
 		}
 	}
-	return [][]byte{subnegFrame(OptCharset, []byte{charsetRejected})}
+	return subnegFrame(OptCharset, []byte{charsetRejected})
 }
 
 // environValue returns the MNES value for a variable, or ok=false for
@@ -218,7 +218,7 @@ var mnesVars = []string{"CLIENT_NAME", "CLIENT_VERSION", "CHARSET", "MTTS", "TER
 // requested variables get VALUE entries (echoing the VAR/USERVAR type
 // they were requested with); unknown ones are echoed without a VALUE;
 // an empty SEND gets every variable we define.
-func (h *handshake) environReply(data []byte) [][]byte {
+func (h *handshake) environReply(data []byte) []byte {
 	if len(data) < 1 || data[0] != environSEND {
 		return nil
 	}
@@ -245,7 +245,7 @@ func (h *handshake) environReply(data []byte) [][]byte {
 		}
 	}
 
-	return [][]byte{subnegFrame(OptNewEnviron, payload)}
+	return subnegFrame(OptNewEnviron, payload)
 }
 
 type environName struct {

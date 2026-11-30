@@ -83,7 +83,7 @@ func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
 
 		case TelnetEventNegotiation:
 			gmcpJustEnabled := p.applyNegotiation(event.Command, event.Option)
-			for _, frame := range p.handshake.onNegotiation(event.Command, event.Option) {
+			if frame := p.handshake.onNegotiation(event.Command, event.Option); frame != nil {
 				if !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
 					return false
 				}
@@ -105,7 +105,7 @@ func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
 				}
 				continue
 			}
-			for _, frame := range p.handshake.onSubnegotiation(event.Option, event.Data) {
+			if frame := p.handshake.onSubnegotiation(event.Option, event.Data); frame != nil {
 				if !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
 					return false
 				}
