@@ -56,9 +56,10 @@ func (e *Engine) registerUIFuncs() {
 			callbackID := e.pickerNextID
 			e.host.ShowPicker(ui.PickerOptions{
 				Title:          title,
-				Items:          parsePickerItems(items, matchDesc),
+				Items:          parsePickerItems(items),
 				CallbackID:     callbackID,
 				Inline:         inline,
+				MatchDesc:      matchDesc,
 				DismissOnSpace: dismissOnSpace,
 			})
 			c.Return(callbackID)
@@ -95,13 +96,13 @@ func (e *Engine) registerPaneFuncs() {
 		// rune._pane.create(name): Validate a pane name. Buffers are created
 		// on first write or layout placement, so there is nothing to create.
 		"create": func(c *script.Call) error {
-			_, err := paneVisibility.key(c, "create")
+			_, err := nonEmptyStringArg(c, "rune.pane.create", "name")
 			return err
 		},
 
 		// rune._pane.write(name, text): Write to a pane
 		"write": func(c *script.Call) error {
-			name, err := paneVisibility.key(c, "write")
+			name, err := nonEmptyStringArg(c, "rune.pane.write", "name")
 			if err != nil {
 				return err
 			}
@@ -112,7 +113,7 @@ func (e *Engine) registerPaneFuncs() {
 		// rune._pane.replace(name, text): Replace the pane's contents in one
 		// UI update.
 		"replace": func(c *script.Call) error {
-			name, err := paneVisibility.key(c, "replace")
+			name, err := nonEmptyStringArg(c, "rune.pane.replace", "name")
 			if err != nil {
 				return err
 			}
@@ -128,7 +129,7 @@ func (e *Engine) registerPaneFuncs() {
 
 		// rune._pane.clear(name): Clear pane contents
 		"clear": func(c *script.Call) error {
-			name, err := paneVisibility.key(c, "clear")
+			name, err := nonEmptyStringArg(c, "rune.pane.clear", "name")
 			if err != nil {
 				return err
 			}
@@ -147,7 +148,7 @@ func (e *Engine) registerPaneFuncs() {
 // paneScroll builds rune._pane.<operation>(name[, lines]).
 func (e *Engine) paneScroll(operation string, op ui.PaneScrollOp, takesLines bool) script.GoFunc {
 	return func(c *script.Call) error {
-		name, err := paneVisibility.key(c, operation)
+		name, err := nonEmptyStringArg(c, "rune.pane."+operation, "name")
 		if err != nil {
 			return err
 		}
@@ -166,16 +167,11 @@ func paneScrollLines(c *script.Call, operation string) (int, error) {
 	if c.Arg(2).Kind() == script.KindNil {
 		return 1, nil
 	}
-	value := c.Arg(2)
-	if value.Kind() != script.KindNumber {
+	n, ok := finiteInt(c.Arg(2), 1, math.MaxInt)
+	if !ok {
 		return 0, c.Errorf("rune.pane.%s: lines must be a positive integer", operation)
 	}
-	n := value.Num()
-	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n ||
-		n < 1 || n > math.MaxInt {
-		return 0, c.Errorf("rune.pane.%s: lines must be a positive integer", operation)
-	}
-	return int(n), nil
+	return n, nil
 }
 
 // HandleKeyBind dispatches a pressed key to the Lua bind module.
@@ -190,28 +186,24 @@ func (e *Engine) HandleKeyBind(key string) {
 // keys were unbound.
 func (e *Engine) GetBindings() input.Bindings {
 	var bindings input.Bindings
-	err := e.guard(func() error {
-		_, callErr := e.vm.CallModuleScoped("rune.binds", "_bindings", 1,
-			nil, func(vals []script.Value) error {
-				tbl := vals[0].Table()
-				if tbl == nil {
-					return nil
+	_, err := e.callModule("rune.binds", "_bindings", 1, nil, func(vals []script.Value) error {
+		tbl := vals[0].Table()
+		if tbl == nil {
+			return nil
+		}
+		bindings = input.Bindings{}
+		tbl.Each(func(k, v script.Value) bool {
+			row := v.Table()
+			if row != nil {
+				bindings[k.Str()] = input.Binding{
+					Action:  row.Field("action").Str(),
+					Enabled: row.Field("enabled").Bool(),
+					Order:   int(row.Field("order").Num()),
 				}
-				bindings = input.Bindings{}
-				tbl.Each(func(k, v script.Value) bool {
-					row := v.Table()
-					if row != nil {
-						bindings[k.Str()] = input.Binding{
-							Action:  row.Field("action").Str(),
-							Enabled: row.Field("enabled").Bool(),
-							Order:   int(row.Field("order").Num()),
-						}
-					}
-					return true
-				})
-				return nil
-			})
-		return callErr
+			}
+			return true
+		})
+		return nil
 	})
 	if err != nil {
 		e.reportError("bind listing", err)
@@ -226,31 +218,27 @@ func (e *Engine) GetBindings() input.Bindings {
 // Must be called from the Session goroutine (single Lua owner).
 func (e *Engine) RenderBars(width int) map[string]ui.BarContent {
 	result := make(map[string]ui.BarContent)
-	err := e.guard(func() error {
-		_, callErr := e.vm.CallModuleScoped("rune.bars", "_render_all", 1,
-			[]any{width}, func(vals []script.Value) error {
-				tbl := vals[0].Table()
-				if tbl == nil {
-					return nil
+	_, err := e.callModule("rune.bars", "_render_all", 1, []any{width}, func(vals []script.Value) error {
+		tbl := vals[0].Table()
+		if tbl == nil {
+			return nil
+		}
+		tbl.Each(func(k, v script.Value) bool {
+			name := k.Str()
+			switch v.Kind() {
+			case script.KindString:
+				result[name] = ui.BarContent{Left: v.Str()}
+			case script.KindTable:
+				t := v.Table()
+				result[name] = ui.BarContent{
+					Left:   t.Field("left").Str(),
+					Center: t.Field("center").Str(),
+					Right:  t.Field("right").Str(),
 				}
-				tbl.Each(func(k, v script.Value) bool {
-					name := k.Str()
-					switch v.Kind() {
-					case script.KindString:
-						result[name] = ui.BarContent{Left: v.Str()}
-					case script.KindTable:
-						t := v.Table()
-						result[name] = ui.BarContent{
-							Left:   t.Field("left").Str(),
-							Center: t.Field("center").Str(),
-							Right:  t.Field("right").Str(),
-						}
-					}
-					return true
-				})
-				return nil
-			})
-		return callErr
+			}
+			return true
+		})
+		return nil
 	})
 	if err != nil {
 		e.reportError("bar render", err)
@@ -269,7 +257,7 @@ func (e *Engine) OnPickerResult(id int, value string, accepted bool) {
 // Supports both simple strings and tables with text/value/desc fields.
 // Item order is semantic, so read the array part by index (Each
 // visits in engine-defined order).
-func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
+func parsePickerItems(tbl script.TableView) []ui.PickerItem {
 	var items []ui.PickerItem
 	count := tbl.Len()
 	for i := 1; i <= count; i++ {
@@ -278,7 +266,7 @@ func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
 		case script.KindString:
 			// Simple string: text and value are the same
 			s := v.Str()
-			items = append(items, ui.PickerItem{Text: s, Value: s, MatchDesc: matchDesc})
+			items = append(items, ui.PickerItem{Text: s, Value: s})
 		case script.KindTable:
 			t := v.Table()
 			text := t.Field("text").Str()
@@ -288,7 +276,7 @@ func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
 			if value == "" {
 				value = text
 			}
-			items = append(items, ui.PickerItem{Text: text, Description: desc, Value: value, MatchDesc: matchDesc})
+			items = append(items, ui.PickerItem{Text: text, Description: desc, Value: value})
 		}
 	}
 	return items

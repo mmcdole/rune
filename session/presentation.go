@@ -1,9 +1,6 @@
 package session
 
-import (
-	"github.com/mmcdole/rune/input"
-	"github.com/mmcdole/rune/ui"
-)
+import "github.com/mmcdole/rune/input"
 
 // publishClientState mirrors clientState into rune.state and marks bars
 // stale, since renderers commonly display it.
@@ -35,11 +32,10 @@ func (s *Session) flushPresentation() {
 }
 
 // pushConfig publishes the UI-facing settings when they differ from what the
-// UI has. Settings only Session reads, such as the command separator, never
-// reach the UI.
+// UI has. Lua-only settings, such as command_separator, are not part of
+// ui.Config and never reach the UI.
 func (s *Session) pushConfig() {
-	config := s.engine.Config()
-	next := ui.Config{KeepInput: config.KeepInput, Numpad: config.Numpad, Mouse: config.Mouse}
+	next := s.engine.Config()
 	if next == s.uiConfig {
 		return
 	}

@@ -21,15 +21,10 @@
 -- Configuration
 -- Go owns the typed values and defaults.
 
-rune.config = {}
-
-function rune.config.get(key)
-    return rune._config.get(key)
-end
-
-function rune.config.set(key, value)
-    return rune._config.set(key, value)
-end
+rune.config = {
+    get = rune._config.get,
+    set = rune._config.set,
+}
 
 setmetatable(rune.config, {
     __newindex = function()
@@ -39,28 +34,17 @@ setmetatable(rune.config, {
 
 -- Core actions
 
-function rune.echo(text)
-    rune._echo(text)
-end
+rune.echo = rune._echo
 
 -- Wall-clock seconds since the Unix epoch, with sub-second precision.
 -- Subtract two readings for a duration; os.date accepts it for display.
-function rune.time()
-    return rune._time()
-end
+rune.time = rune._time
 
-function rune.quit()
-    rune._quit()
-end
-
-function rune.reload()
-    rune._reload()
-end
+rune.quit = rune._quit
+rune.reload = rune._reload
 
 -- Load a Lua script. Returns true, or nil + error message.
-function rune.load(path)
-    return rune._load(path)
-end
+rune.load = rune._load
 
 rune.debug = false
 
@@ -108,38 +92,19 @@ end
 -- Scoped to this client session: survives /reload (the VM is rebuilt)
 -- but not exit. Values are strings; encode anything richer yourself.
 
-rune.session = {}
-
-function rune.session.set(key, value)
-    rune._session.set(key, value)
-end
-
--- Returns the stored string, or nil if unset.
-function rune.session.get(key)
-    return rune._session.get(key)
-end
-
-function rune.session.delete(key)
-    rune._session.delete(key)
-end
+rune.session = {
+    set = rune._session.set,
+    get = rune._session.get,
+    delete = rune._session.delete,
+}
 
 -- Durable store
 -- Backed by store.json in rune.config_dir, so values survive exit. Values
 -- may be strings, numbers, booleans, or JSON-able tables. Writes hit disk
 -- immediately.
 
-rune.store = {}
-
--- Returns true, or nil + error message. set(key, nil) deletes.
-function rune.store.set(key, value)
-    return rune._store.set(key, value)
-end
-
--- Returns the stored value (decoded), or nil if unset.
-function rune.store.get(key)
-    return rune._store.get(key)
-end
-
-function rune.store.delete(key)
-    return rune._store.delete(key)
-end
+rune.store = {
+    set = rune._store.set,
+    get = rune._store.get,
+    delete = rune._store.delete,
+}

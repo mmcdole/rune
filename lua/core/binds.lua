@@ -41,20 +41,24 @@ local editor_actions = {
 -- An array is shorthand for independent bindings; returns an array of handles.
 function rune.bind(key, action, opts)
     if type(action) ~= "function" and not editor_actions[action] then
-        error("rune.bind: expected a callback or known input action", 2)
+        rune._raise("rune.bind: expected a callback or known input action")
     end
     local keys = type(key) == "table" and key or {key}
-    local count = 0
+    local count, highest = 0, 0
     for index, value in pairs(keys) do
         if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or
             type(value) ~= "string" or value == "" then
-            error("rune.bind: expected a key or non-empty array of keys", 2)
+            rune._raise("rune.bind: expected a key or non-empty array of keys")
         end
         count = count + 1
+        if index > highest then
+            highest = index
+        end
     end
-    if count == 0 or count ~= #keys then
-        error("rune.bind: expected a key or non-empty array of keys", 2)
+    if count == 0 or highest ~= count then
+        rune._raise("rune.bind: expected a key or non-empty array of keys")
     end
+    opts = registry:validate_options(opts, "rune.bind")
     local handles = {}
     for _, name in ipairs(keys) do
         handles[#handles + 1] = registry:add({

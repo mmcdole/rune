@@ -14,7 +14,6 @@ type PickerItem struct {
 	Text        string
 	Description string
 	Value       string // ID or Value passed back to caller
-	MatchDesc   bool   // If true, include Description in fuzzy matching
 }
 
 // Config carries the UI-facing subset of Rune's typed configuration.
@@ -42,6 +41,8 @@ type PickerOptions struct {
 	// a space - for pickers over single-token items (slash commands) where
 	// a space means the user has committed and is typing arguments.
 	DismissOnSpace bool
+	// MatchDesc includes item descriptions in fuzzy matching.
+	MatchDesc bool
 }
 
 // SearchOptions configures the scrollback-search overlay opened by UI.ShowSearch.

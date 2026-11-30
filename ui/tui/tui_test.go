@@ -38,7 +38,7 @@ func TestUpdateConfigQueuesKeypadModeOnlyWhenItChanges(t *testing.T) {
 	b := NewBubbleTeaUI()
 
 	b.UpdateConfig(ui.Config{Numpad: false})
-	if msg := <-b.msgQueue; msg != (updateConfigMsg{Numpad: false}) {
+	if msg := <-b.msgQueue; msg != (ui.Config{Numpad: false}) {
 		t.Fatalf("first queued message = %#v, want disabled config", msg)
 	}
 	if msg := <-b.msgQueue; msg != (tea.RawMsg{Msg: ansi.KeypadNumericMode}) {
@@ -46,7 +46,7 @@ func TestUpdateConfigQueuesKeypadModeOnlyWhenItChanges(t *testing.T) {
 	}
 
 	b.UpdateConfig(ui.Config{KeepInput: true, Numpad: false})
-	if msg := <-b.msgQueue; msg != (updateConfigMsg{KeepInput: true, Numpad: false}) {
+	if msg := <-b.msgQueue; msg != (ui.Config{KeepInput: true, Numpad: false}) {
 		t.Fatalf("unchanged keypad config message = %#v", msg)
 	}
 	if got := len(b.msgQueue); got != 0 {
@@ -54,7 +54,7 @@ func TestUpdateConfigQueuesKeypadModeOnlyWhenItChanges(t *testing.T) {
 	}
 
 	b.UpdateConfig(ui.Config{KeepInput: true, Numpad: true})
-	if msg := <-b.msgQueue; msg != (updateConfigMsg{KeepInput: true, Numpad: true}) {
+	if msg := <-b.msgQueue; msg != (ui.Config{KeepInput: true, Numpad: true}) {
 		t.Fatalf("enabled keypad config message = %#v", msg)
 	}
 	if msg := <-b.msgQueue; msg != (tea.RawMsg{Msg: ansi.KeypadApplicationMode}) {

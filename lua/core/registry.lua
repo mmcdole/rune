@@ -191,28 +191,33 @@ end
 
 local EMPTY = {}
 
--- Check opts before anything changes: a bad option must not cost the
--- entry it would have replaced. Unknown options are ignored with a notice.
-local function check_options(registry, opts, api, source)
+-- Validate opts against this registry's allowed keys before anything mutates.
+-- Returns a table containing only allowed keys, warning once per unknown key.
+function Registry:validate_options(opts, api, source)
     if opts == nil then
         return {}
     end
     if type(opts) ~= "table" then
         rune._raise(api .. ": opts must be a table")
     end
+    source = source or rune._caller_source()
+    local valid = {}
     for key, value in pairs(opts) do
-        local want = registry.allowed[key]
+        local want = self.allowed[key]
         if type(want) == "string" and type(value) ~= want then
             rune._raise(api .. ": opts." .. key .. " must be a " .. want)
         end
+        if want then
+            valid[key] = value
+        end
     end
     for key in pairs(opts) do
-        if not registry.allowed[key] then
+        if not self.allowed[key] then
             rune.echo(rune.style.yellow("[Warning]") .. " " .. api .. ": unknown option '" ..
                 tostring(key) .. "' ignored" .. (source and (" @" .. source) or ""))
         end
     end
-    return opts
+    return valid
 end
 
 -- Put an entry (new, or a core default being restored) into the indexes.
@@ -252,7 +257,7 @@ end
 function Registry:add(data, opts, api)
     local source = rune._caller_source()
     api = api or ("rune." .. self.kind)
-    opts = check_options(self, opts, api, source)
+    opts = self:validate_options(opts, api, source)
     data.id = self.next_id
     self.next_id = self.next_id + 1
     data.enabled = true
@@ -295,6 +300,9 @@ function Registry:_remove_data(data)
     end
     if data.group and self.by_group[data.group] then
         self.by_group[data.group][data._handle] = nil
+        if next(self.by_group[data.group]) == nil then
+            self.by_group[data.group] = nil
+        end
     end
     if self.on_remove then
         self.on_remove(data)
@@ -356,14 +364,10 @@ end
 -- matching core default: re-inserted if it was removed or replaced,
 -- re-enabled, and its failure count reset.
 function Registry:clear(match)
-    local doomed = {}
     for _, data in ipairs(self.entries) do
         if not data.core and (not match or match(data)) then
-            doomed[#doomed + 1] = data
+            self:_remove_data(data)
         end
-    end
-    for _, data in ipairs(doomed) do
-        self:_remove_data(data)
     end
     for _, data in ipairs(self.defaults) do
         if not match or match(data) then

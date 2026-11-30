@@ -144,7 +144,6 @@ func (m *mockNetwork) drainSent() []string {
 type mockUI struct {
 	mu            sync.Mutex
 	printed       []string
-	echoed        []string
 	displayEvents []string
 	prompts       []string // every SetPrompt call, including clears
 	submissions   []input.Submission
@@ -197,13 +196,6 @@ func (m *mockUI) Print(text string) {
 	defer m.mu.Unlock()
 	m.printed = append(m.printed, text)
 	m.displayEvents = append(m.displayEvents, "print:"+text)
-}
-
-func (m *mockUI) Echo(text string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.echoed = append(m.echoed, text)
-	m.displayEvents = append(m.displayEvents, "echo:"+text)
 }
 
 func (m *mockUI) SetPrompt(text string) {
@@ -315,7 +307,7 @@ func (m *mockUI) WritePane(name, text string)      {}
 func (m *mockUI) ReplacePane(name, text string)    {}
 func (m *mockUI) ClearPane(name string)            {}
 
-func (m *mockUI) InputSetCursor(pos int, rev uint64) {
+func (m *mockUI) SetInputCursor(pos int, rev uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.inputCursor = append(m.inputCursor, pos)
@@ -335,14 +327,6 @@ func (m *mockUI) drainPrinted() []string {
 	printed := m.printed
 	m.printed = nil
 	return printed
-}
-
-func (m *mockUI) drainEchoed() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	echoed := m.echoed
-	m.echoed = nil
-	return echoed
 }
 
 func (m *mockUI) drainPrompts() []string {

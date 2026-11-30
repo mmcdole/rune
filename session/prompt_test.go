@@ -66,7 +66,7 @@ func TestSubmissionCommitsLatestPartialLineBeforeLocalOutput(t *testing.T) {
 	for i, event := range events {
 		plainEvents[i] = runetext.StripANSI(event)
 	}
-	if !contains(plainEvents, "echo:> /help") || !contains(plainEvents, "print:[Commands]") {
+	if !contains(plainEvents, "print:> /help") || !contains(plainEvents, "print:[Commands]") {
 		t.Fatalf("submission output missing after commit: %q", events)
 	}
 	if sent := net.drainSent(); len(sent) != 0 {
@@ -136,13 +136,18 @@ func TestEverySubmissionFinishesPartialLine(t *testing.T) {
 			if s.prompt.active || s.partialLine.peek() != "" {
 				t.Fatalf("submission left partial line: prompt=%+v partial=%q", s.prompt, s.partialLine.peek())
 			}
-			if printed := uiMock.drainPrinted(); !contains(printed, "Question:") {
+			printed := uiMock.drainPrinted()
+			if !contains(printed, "Question:") {
 				t.Fatalf("submission did not commit partial line: %q", printed)
 			} else if tt.wantError && !contains(printed, "not connected") {
 				t.Fatalf("failed game send did not report error: %q", printed)
 			}
-			if !tt.localEcho && len(uiMock.drainEchoed()) != 0 {
-				t.Fatal("echo-disabled submission was displayed")
+			if !tt.localEcho {
+				for _, line := range printed {
+					if runetext.StripANSI(line) == "> "+tt.input {
+						t.Fatalf("echo-disabled submission was displayed: %q", printed)
+					}
+				}
 			}
 		})
 	}
@@ -577,7 +582,7 @@ func TestContentlessTailIsNotAPrompt(t *testing.T) {
 			completeLine(s, "Hello")
 			tt.deliver(s)
 			for _, event := range uiMock.drainDisplayEvents() {
-				if event != "print:Hello" && event != "print:E2E-SEND" && !strings.HasPrefix(event, "echo:") {
+				if event != "print:Hello" && event != "print:E2E-SEND" && runetext.StripANSI(event) != "print:> look" {
 					t.Fatalf("contentless tail reached the display: %q", event)
 				}
 			}
@@ -627,7 +632,7 @@ func TestPromptRewrittenWithoutContentCommitsNoRow(t *testing.T) {
 	serverData(s, "HP> ")
 	uiMock.drainPrinted()
 	userInput(s, "look")
-	if printed := uiMock.drainPrinted(); len(printed) != 0 {
-		t.Fatalf("printed = %q, want no committed row", printed)
+	if printed := uiMock.drainPrinted(); len(printed) != 1 || runetext.StripANSI(printed[0]) != "> look" {
+		t.Fatalf("printed = %q, want only local echo (no committed prompt row)", printed)
 	}
 }

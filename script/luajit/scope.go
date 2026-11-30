@@ -59,8 +59,8 @@ func (s *callScope) wrap(idx int) script.Value {
 	case C.LUA_TFUNCTION:
 		return script.OpaqueValue(script.KindFunction)
 	case C.LUA_TUSERDATA:
-		if s.payloadAt(idx) != nil {
-			return script.OpaqueValue(script.KindObject)
+		if p := s.payloadAt(idx); p != nil {
+			return script.ObjectValue(p)
 		}
 		return script.OpaqueValue(script.KindForeign)
 	default:
@@ -102,14 +102,6 @@ func (s *callScope) Arg(i int) script.Value {
 		return script.NilValue()
 	}
 	return s.wrap(i)
-}
-
-func (s *callScope) Payload(i int) (any, bool) {
-	if i > s.n {
-		return nil, false
-	}
-	p := s.payloadAt(i)
-	return p, p != nil
 }
 
 func (s *callScope) SetReturn(vals []any) { s.rets = vals }
@@ -167,6 +159,20 @@ func (t *tableView) Index(i int) script.Value {
 	e := t.s.e
 	t.push()
 	C.lua_rawgeti(e.l, -1, C.int(i))
+	v := t.s.wrap(int(C.lua_gettop(e.l)))
+	e.pop(2)
+	return v
+}
+
+func (t *tableView) Lookup(key script.TableView) script.Value {
+	k, ok := key.(*tableView)
+	if !ok || k.s != t.s {
+		return script.NilValue()
+	}
+	e := t.s.e
+	t.push()
+	k.push()
+	C.lua_rawget(e.l, -2)
 	v := t.s.wrap(int(C.lua_gettop(e.l)))
 	e.pop(2)
 	return v

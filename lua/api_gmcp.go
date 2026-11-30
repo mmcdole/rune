@@ -10,7 +10,7 @@ import (
 // registerGMCPFuncs registers rune._gmcp.* primitives.
 // The public rune.gmcp API (handlers, subscriptions, the Core.Hello
 // handshake) is defined in Lua (gmcp.lua). Encoding goes through
-// the shared script-tree/JSON bridge (see json_codec.go).
+// the shared script/JSON bridge (see api_json.go).
 func (e *Engine) registerGMCPFuncs() {
 	e.vm.RegisterModule("rune._gmcp", map[string]script.GoFunc{
 		// rune._gmcp.send(package, value?): value may be a string, number,

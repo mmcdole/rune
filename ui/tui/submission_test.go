@@ -18,8 +18,8 @@ func TestPasteMessageRoutesAtomicallyToDraftEditor(t *testing.T) {
 	next, _ := m.Update(tea.PasteMsg{Content: "say hello\nsay goodbye"})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modeDraftEditor {
-		t.Fatalf("paste mode = %v, want draft editor", m.inputCtl.mode())
+	if m.input.mode() != modeDraftEditor {
+		t.Fatalf("paste mode = %v, want draft editor", m.input.mode())
 	}
 	if got := m.input.value(); got != "say hello\nsay goodbye" {
 		t.Fatalf("pasted input = %q", got)
@@ -61,7 +61,7 @@ func TestKeptSubmissionCarriesPostSubmitDraftInOneAcceptedEvent(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
 	m := newModel(events)
 
-	next, _ := m.Update(updateConfigMsg{KeepInput: true})
+	next, _ := m.Update(ui.Config{KeepInput: true})
 	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "north"})
 	m = next.(*model)
@@ -106,7 +106,7 @@ func TestFullUIEventQueueRejectsSubmissionWithoutLosingDraft(t *testing.T) {
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(*model)
 
-	if got := m.inputCtl.input.value(); got != "look" {
+	if got := m.input.value(); got != "look" {
 		t.Fatalf("rejected submission changed draft to %q", got)
 	}
 	if got := m.output.scrollback.len(); got != 1 {
@@ -141,7 +141,7 @@ func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
 	next, _ := m.Update(setInputSubmissionMsg{submission: input.Verbatim("one line;still data")})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modeDraftEditor || !m.input.draft {
+	if m.input.mode() != modeDraftEditor || !m.input.draft {
 		t.Fatal("explicit verbatim message did not enter draft editor")
 	}
 	if got := m.input.value(); got != "one line;still data" {
@@ -154,7 +154,7 @@ func TestPushedDraftSendsNothingBack(t *testing.T) {
 	events := make(chan ui.UIEvent, 10)
 	m.events = events
 	m.Update(setInputMsg{text: "script edit", rev: 1})
-	m.Update(inputSetCursorMsg{pos: 3, rev: 2})
+	m.Update(setInputCursorMsg{pos: 3, rev: 2})
 	select {
 	case event := <-events:
 		t.Fatalf("pushed draft produced %#v; Session already mirrors it", event)

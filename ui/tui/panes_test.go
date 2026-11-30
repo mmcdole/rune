@@ -60,8 +60,8 @@ func TestOutputRetainsLastPlacementGeometryWhileHidden(t *testing.T) {
 func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
 	m := newModel(make(chan ui.UIEvent, 1024))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m.Update(updateConfigMsg{Mouse: true})
-	m.Update(updateLayoutMsg{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+	m.Update(ui.Config{Mouse: true})
+	m.Update(ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypeRow, Size: ui.Fraction(1), Dividers: true, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(1), Border: ui.PaneBorderNone},
 			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(30), Border: ui.PaneBorderNone},

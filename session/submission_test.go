@@ -45,9 +45,9 @@ func TestInputRewriteControlsEchoHistoryAndDispatch(t *testing.T) {
 	if got := s.historyEntries; !slices.Equal(got, []input.Submission{input.Command("east")}) {
 		t.Fatalf("history = %+v, want rewritten submission", got)
 	}
-	echoed := uiMock.drainEchoed()
-	if len(echoed) != 1 || runetext.StripANSI(echoed[0]) != "> east" {
-		t.Fatalf("echo = %q, want rewritten submission", echoed)
+	printed := uiMock.drainPrinted()
+	if len(printed) != 1 || runetext.StripANSI(printed[0]) != "> east" {
+		t.Fatalf("echo = %q, want rewritten submission", printed)
 	}
 	assertSessionLua(t, s.engine, `
 		assert(history_seen_by_input == 0)
@@ -76,11 +76,9 @@ func TestConsumedInputHasNoEchoHistoryOrDispatch(t *testing.T) {
 	if history := s.historyEntries; len(history) != 0 {
 		t.Fatalf("consumed input entered history: %+v", history)
 	}
-	if echoed := uiMock.drainEchoed(); len(echoed) != 0 {
-		t.Fatalf("consumed input was locally echoed: %q", echoed)
-	}
-	if printed := uiMock.drainPrinted(); !contains(printed, "input rejected") {
-		t.Fatalf("consuming handler feedback missing: %q", printed)
+	printed := uiMock.drainPrinted()
+	if len(printed) != 1 || !contains(printed, "input rejected") {
+		t.Fatalf("printed = %q, want only consuming handler feedback (no local echo)", printed)
 	}
 }
 
@@ -104,11 +102,12 @@ func TestControlCommandRewriteHasNoEchoHistoryOrDispatch(t *testing.T) {
 	if history := s.historyEntries; len(history) != 0 {
 		t.Fatalf("structured command rewrite entered history: %+v", history)
 	}
-	if echoed := uiMock.drainEchoed(); len(echoed) != 0 {
-		t.Fatalf("structured command rewrite was locally echoed: %q", echoed)
-	}
-	if printed := uiMock.drainPrinted(); !contains(printed, "command rewrite must be valid command text") {
+	printed := uiMock.drainPrinted()
+	if !contains(printed, "command rewrite must be valid command text") {
 		t.Fatalf("structured command rewrite produced no useful error: %q", printed)
+	}
+	if len(printed) != 1 {
+		t.Fatalf("structured command rewrite printed unexpected lines (local echo?): %q", printed)
 	}
 }
 
@@ -168,7 +167,7 @@ func TestVerbatimSubmissionPreservesPhysicalLines(t *testing.T) {
 	if history := s.historyEntries; len(history) != 1 || history[0] != input.Verbatim(strings.Join(want, "\n")) {
 		t.Fatalf("structured history = %+v, want one verbatim submission", history)
 	}
-	echoed := uiMock.drainEchoed()
+	echoed := uiMock.drainPrinted()
 	if len(echoed) != len(want) {
 		t.Fatalf("echoed %d physical lines, want %d: %q", len(echoed), len(want), echoed)
 	}
@@ -196,7 +195,7 @@ func TestSubmissionEchoVisualizesControlsWithoutChangingWireData(t *testing.T) {
 		t.Fatalf("wire data = %q, want exact %q", got, wantSent)
 	}
 
-	echoed := uiMock.drainEchoed()
+	echoed := uiMock.drainPrinted()
 	if len(echoed) != 2 {
 		t.Fatalf("echoed %d lines, want 2: %q", len(echoed), echoed)
 	}
@@ -219,7 +218,7 @@ func TestCommandBatchProcessesLinesAndKeepsHistory(t *testing.T) {
 	if got := s.historyEntries; !slices.Equal(got, []input.Submission{input.Command(strings.Join(input.Command(source).Lines(), "\n"))}) {
 		t.Fatalf("history = %+v", got)
 	}
-	if got := uiMock.drainEchoed(); len(got) != 4 {
+	if got := uiMock.drainPrinted(); len(got) != 4 {
 		t.Fatalf("echo = %q", got)
 	}
 }
@@ -403,8 +402,8 @@ func TestCommandBatchContinuesAfterCommandErrors(t *testing.T) {
 			if got := net.drainSent(); !slices.Equal(got, []string{"north", "south"}) {
 				t.Fatalf("sent %q", got)
 			}
-			if got := strings.Join(uiMock.drainPrinted(), "\n"); got == "" {
-				t.Fatalf("missing error: %s", got)
+			if printed := uiMock.drainPrinted(); len(printed) <= 3 {
+				t.Fatalf("missing error: %q", printed)
 			}
 		})
 	}
@@ -521,7 +520,7 @@ func TestSubmissionStopsAfterInputHookDeadline(t *testing.T) {
 			disabled++
 		}
 	}
-	if reports != 1 || disabled != 1 || len(printed) > 3 {
+	if reports != 1 || disabled != 1 || len(printed) > 4 {
 		t.Fatalf("expected one interruption report and one disable notice, got %q", printed)
 	}
 	s.engine.CallTimeout = time.Second

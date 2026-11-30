@@ -63,7 +63,11 @@ type Effect struct {
 // callback handling one effect observes negotiation state exactly as of that
 // point in wire order - never state from later in the batch.
 type Protocol struct {
-	handshake  *handshake
+	secure     bool
+	width      int
+	height     int
+	ttypeIndex int
+	nawsActive bool
 	gmcpLocal  bool
 	gmcpRemote bool
 	localEcho  bool
@@ -76,7 +80,8 @@ type Protocol struct {
 // event does.
 func NewProtocol(width, height int) *Protocol {
 	return &Protocol{
-		handshake: newHandshake(width, height),
+		width:     width,
+		height:    height,
 		localEcho: true,
 	}
 }
@@ -85,7 +90,7 @@ func NewProtocol(width, height int) *Protocol {
 // synchronously for each externally visible effect. Returning false from emit
 // stops the batch, allowing Session to abandon stale or failed connections.
 func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
-	p.handshake.setSecure(batch.secure)
+	p.secure = batch.secure
 
 	for _, event := range batch.events {
 		switch event.kind {
@@ -100,16 +105,13 @@ func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
 			}
 
 		case telnetEventIAC:
-			if event.command != cmdGA && event.command != cmdEOR {
-				continue
-			}
 			if !emit(Effect{Kind: EffectPromptBoundary}) {
 				return false
 			}
 
 		case telnetEventNegotiation:
-			gmcpJustEnabled := p.applyNegotiation(event.command, event.option)
-			if frame := p.handshake.onNegotiation(event.command, event.option); frame != nil {
+			frame, gmcpJustEnabled := p.applyNegotiation(event.command, event.option)
+			if frame != nil {
 				if !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
 					return false
 				}
@@ -121,7 +123,9 @@ func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
 			}
 
 		case telnetEventSubnegotiation:
-			if event.option == optGMCP {
+			var frame []byte
+			switch event.option {
+			case optGMCP:
 				if !p.GMCPActive() {
 					continue
 				}
@@ -129,12 +133,15 @@ func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
 				if pkg != "" && !emit(Effect{Kind: EffectGMCPMessage, Package: pkg, Payload: payload}) {
 					return false
 				}
-				continue
+			case optTTYPE:
+				frame = p.ttypeReply(event.data)
+			case optCharset:
+				frame = charsetReply(event.data)
+			case optNewEnviron:
+				frame = p.environReply(event.data)
 			}
-			if frame := p.handshake.onSubnegotiation(event.option, event.data); frame != nil {
-				if !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
-					return false
-				}
+			if frame != nil && !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
+				return false
 			}
 		}
 	}
@@ -166,11 +173,14 @@ func (p *Protocol) GMCPFrame(pkg, data string) ([]byte, error) {
 // SetWindowSize records the terminal size and returns a NAWS report when the
 // server has enabled that option.
 func (p *Protocol) SetWindowSize(width, height int) []byte {
-	return p.handshake.setWindowSize(width, height)
+	p.width, p.height = width, height
+	if !p.nawsActive {
+		return nil
+	}
+	return p.nawsFrame()
 }
 
-func (p *Protocol) applyNegotiation(command, option byte) (gmcpJustEnabled bool) {
-	wasGMCPActive := p.GMCPActive()
+func (p *Protocol) applyNegotiation(command, option byte) (frame []byte, gmcpJustEnabled bool) {
 	switch option {
 	case optEcho:
 		switch command {
@@ -181,6 +191,7 @@ func (p *Protocol) applyNegotiation(command, option byte) (gmcpJustEnabled bool)
 		}
 
 	case optGMCP:
+		wasActive := p.GMCPActive()
 		switch command {
 		case cmdWILL:
 			p.gmcpRemote = true
@@ -191,8 +202,18 @@ func (p *Protocol) applyNegotiation(command, option byte) (gmcpJustEnabled bool)
 		case cmdDONT:
 			p.gmcpLocal = false
 		}
+		return nil, !wasActive && p.GMCPActive()
+
+	case optNAWS:
+		switch command {
+		case cmdDO:
+			p.nawsActive = true
+			return p.nawsFrame(), false
+		case cmdDONT:
+			p.nawsActive = false
+		}
 	}
-	return option == optGMCP && !wasGMCPActive && p.GMCPActive()
+	return nil, false
 }
 
 // splitGMCP separates "Package.SubPackage <json>" into the package

@@ -99,7 +99,7 @@ end
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
-				if _, _, err := engine.vm.CallModule("rune", "_bench_churn", 0); err != nil {
+				if _, err := engine.vm.CallModule("rune", "_bench_churn", 0, nil, nil); err != nil {
 					b.Fatal(err)
 				}
 				for events[i].prompt {

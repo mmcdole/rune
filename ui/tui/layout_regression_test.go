@@ -72,7 +72,7 @@ func TestContainedPickerBordersUseColumnBoundary(t *testing.T) {
 			t.Run(fmt.Sprintf("inline=%t/gap=%d", inline, gap), func(t *testing.T) {
 				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 				setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), gap))
-				m.Update(showPickerMsg{Title: "Aliases", Inline: inline, Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
+				m.Update(ui.PickerOptions{Title: "Aliases", Inline: inline, Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				rows := strings.Split(ansi.Strip(m.View().Content), "\n")
 				// Results share one separator with the query field below them.
@@ -118,9 +118,9 @@ func TestInputResultsWithoutLeftNeighborHaveNoLeftWall(t *testing.T) {
 			{Type: ui.LayoutTypePane, Name: "sidebar"},
 		}})
 		if mode == "search" {
-			m.Update(showSearchMsg{Query: "north"})
+			m.Update(ui.SearchOptions{Query: "north"})
 		} else {
-			m.Update(showPickerMsg{Title: "History", Inline: mode == "inline", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
+			m.Update(ui.PickerOptions{Title: "History", Inline: mode == "inline", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
 		}
 		input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 		rows := strings.Split(ansi.Strip(m.View().Content), "\n")
@@ -155,9 +155,9 @@ func TestContainedInputModesPreserveLabelsAndCursor(t *testing.T) {
 				case "draft_editor":
 					m.Update(setInputMsg{text: "first\nsecond"})
 				case "picker":
-					m.Update(showPickerMsg{Title: "Aliases", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
+					m.Update(ui.PickerOptions{Title: "Aliases", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
 				case "search":
-					m.Update(showSearchMsg{Query: "query"})
+					m.Update(ui.SearchOptions{Query: "query"})
 				}
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				if input.content.Empty() {
@@ -200,7 +200,7 @@ func TestUpdateAppliesGeometryOnce(t *testing.T) {
 	for _, msg := range []tea.Msg{
 		tea.WindowSizeMsg{Width: 90, Height: 30},
 		updateBarsMsg{"status": {Left: "changed status"}},
-		showSearchMsg{Query: "test"},
+		ui.SearchOptions{Query: "test"},
 		tea.KeyPressMsg{Code: tea.KeyEsc},
 		setInputMsg{text: "first\nsecond"},
 	} {
@@ -393,7 +393,7 @@ func BenchmarkLayoutFrame(b *testing.B) {
 
 func TestSearchToDraftEditorUsesFinalGeometry(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
-	m.Update(showSearchMsg{Query: "missing"})
+	m.Update(ui.SearchOptions{Query: "missing"})
 	m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
 	leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 	if got, want := leaf.content.Dy(), m.input.measureHeight(leaf.content.Dx(), ui.MaxLayoutCells); got != want {
@@ -470,7 +470,7 @@ func TestNestedInputSurvivesConstrainedGeometryInEveryMode(t *testing.T) {
 				case "draft_editor":
 					m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
 				case "search":
-					m.Update(showSearchMsg{Query: "query"})
+					m.Update(ui.SearchOptions{Query: "query"})
 				}
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				if input.content.Empty() || !input.content.In(image.Rect(0, 0, width, height)) {

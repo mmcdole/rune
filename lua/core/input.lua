@@ -19,33 +19,29 @@
 --   expansion stops with one error. "!" history expansion runs once per
 --   typed line, before input hooks; history navigation is history.lua.
 
-rune.input = {}
-
 -- The input line
 
-function rune.input.get()
-    return rune._input.get()
-end
-
-function rune.input.set(text)
-    rune._input.set(text)
-end
-
-function rune.input.get_cursor()
-    return rune._input.get_cursor()
-end
-
-function rune.input.set_cursor(pos)
-    rune._input.set_cursor(pos)
-end
-
--- Open $EDITOR with the given initial text.
--- Returns edited_text, ok.
-function rune.input.open_editor(initial)
-    return rune._input.open_editor(initial)
-end
+rune.input = {
+    get = rune._input.get,
+    set = rune._input.set,
+    get_cursor = rune._input.get_cursor,
+    set_cursor = rune._input.set_cursor,
+    open_editor = rune._input.open_editor,
+}
 
 -- Sending
+
+local function trim(s)
+    return s:match("^%s*(.-)%s*$")
+end
+
+local function send_one(line)
+    local ok, err = rune._send_raw(line)
+    if not ok then
+        rune.echo(rune.style.red("[Error]") .. " " .. tostring(err))
+    end
+    return ok, err
+end
 
 -- Send literal game text, splitting LF, CRLF, and bare CR into physical lines.
 -- Bypasses history expansion, input hooks, aliases, repeats, and slash commands.
@@ -56,18 +52,14 @@ function rune.send_raw(text)
         text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
         local ok, err
         for line in (text .. "\n"):gmatch("(.-)\n") do
-            ok, err = rune.send_raw(line)
+            ok, err = send_one(line)
             if not ok then
                 return ok, err
             end
         end
         return ok, err
     end
-    local ok, err = rune._send_raw(text)
-    if not ok then
-        rune.echo(rune.style.red("[Error]") .. " " .. tostring(err))
-    end
-    return ok, err
+    return send_one(text)
 end
 
 -- Iterate separator-delimited commands, yielding each raw source segment.
@@ -104,7 +96,7 @@ end
 -- "!" and "!!" return "" (latest eligible line); "!nor" returns "nor".
 -- Return nil for ordinary text, including "say !!" or an escaped separator.
 local function parse_history_reference(piece, marker, separator)
-    local token = piece:match("^%s*(.-)%s*$")
+    local token = trim(piece)
     if token:sub(1, #separator) == separator or token:sub(1, #marker) ~= marker then
         return nil
     end
@@ -135,6 +127,14 @@ local function has_history_reference(text, separator, marker)
     return false
 end
 
+local function eligible_history_line(line, prefix, separator, marker)
+    local candidate = trim(line)
+    return candidate ~= ""
+        and line:sub(1, 1) ~= "/"
+        and not has_history_reference(line, separator, marker)
+        and (prefix == "" or candidate:sub(1, #prefix) == prefix)
+end
+
 -- Find the newest eligible physical history line matching prefix; "" matches
 -- any prefix. Skip Verbatim entries, blank lines, slash-command lines, and lines
 -- containing unresolved history references. Return the original line, which may
@@ -143,21 +143,23 @@ local function find_previous(prefix, history, separator, marker)
     for i = #history, 1, -1 do
         local entry = history[i]
         if entry.mode == "command" then
-            -- A history entry can hold a batch. Expansion selects its most
-            -- recent eligible command line; history navigation recalls the block.
-            local lines = {}
-            local normalized = entry.text:gsub("\r\n", "\n"):gsub("\r", "\n")
-            for line in (normalized .. "\n"):gmatch("(.-)\n") do
-                lines[#lines + 1] = line
-            end
-            for j = #lines, 1, -1 do
-                local candidate = lines[j]:match("^%s*(.-)%s*$")
-                if candidate ~= ""
-                    and lines[j]:sub(1, 1) ~= "/"
-                    and not has_history_reference(lines[j], separator, marker)
-                    and (prefix == "" or candidate:sub(1, #prefix) == prefix)
-                then
-                    return lines[j]
+            local text = entry.text
+            if not text:find("[\r\n]") then
+                if eligible_history_line(text, prefix, separator, marker) then
+                    return text
+                end
+            else
+                -- A history entry can hold a batch. Expansion selects its most
+                -- recent eligible command line; history navigation recalls the block.
+                local lines = {}
+                local normalized = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+                for line in (normalized .. "\n"):gmatch("(.-)\n") do
+                    lines[#lines + 1] = line
+                end
+                for j = #lines, 1, -1 do
+                    if eligible_history_line(lines[j], prefix, separator, marker) then
+                        return lines[j]
+                    end
                 end
             end
         end
@@ -178,9 +180,8 @@ local function expand_commands(text, separator, marker)
             history = history or rune._history.entries()
             local replacement = find_previous(prefix, history, separator, marker)
             if not replacement then
-                local token = piece:match("^%s*(.-)%s*$")
                 rune.echo(rune.style.yellow("[History]") ..
-                    " no matching command: " .. token)
+                    " no matching command: " .. trim(piece))
                 return false
             end
             pieces[#pieces + 1] = replacement
@@ -251,7 +252,7 @@ local function execute_commands(input)
     local literal_separator = separator:gsub("%%", "%%%%")
     for source in commands(input, separator) do
         if state.stopped then return end
-        local command = source:gsub(escaped_pattern, literal_separator):match("^%s*(.-)%s*$")
+        local command = trim(source:gsub(escaped_pattern, literal_separator))
         -- Recognize the prefix before decoding can introduce a literal '#'.
         local count = source:match("^%s*#(%d+)%s+%S")
         local line = count and command:match("^#%d+%s+(.-)%s*$") or command

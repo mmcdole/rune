@@ -3,8 +3,12 @@ package lua
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mmcdole/rune/script"
 )
 
 func TestJSONValues(t *testing.T) {
@@ -67,18 +71,6 @@ func TestJSONValues(t *testing.T) {
    local o = setmetatable({x=1}, mt)
    assert(rune.json.encode(o) == '{"x":1}')
   `},
-		{"container marks do not retain tables", `
-   local weak = setmetatable({}, {__mode="v"})
-   local function make_array()
-    local a = rune.json.array({1})
-    weak[1] = a
-    assert(rune.json.encode(a) == "[1]")
-   end
-   make_array()
-   collectgarbage("collect")
-   collectgarbage("collect")
-   assert(weak[1] == nil)
-  `},
 		{"shared subtrees", `
    local child = {value=1}
    assert(rune.json.encode({child,child}) == '[{"value":1},{"value":1}]')
@@ -97,6 +89,32 @@ func TestJSONValues(t *testing.T) {
 			}
 		})
 	}
+	t.Run("container marks do not retain tables", func(t *testing.T) {
+		engine, _, cleanup := setupTest(t)
+		defer cleanup()
+		if err := engine.DoString("json weak mark setup", `
+			weak = setmetatable({}, {__mode="v"})
+			local function make_array()
+				local a = rune.json.array({1})
+				weak[1] = a
+				assert(rune.json.encode(a) == "[1]")
+			end
+			make_array()
+		`); err != nil {
+			t.Fatal(err)
+		}
+		// Lunar roots Go-published *lua.Table handles until Go's GC collects
+		// the temporary handle created during encode.
+		runtime.GC()
+		runtime.GC()
+		if err := engine.DoString("json weak mark check", `
+			collectgarbage("collect")
+			collectgarbage("collect")
+			assert(weak[1] == nil)
+		`); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestJSONRejectsUnsupportedValues(t *testing.T) {
@@ -174,7 +192,7 @@ func TestJSONLimits(t *testing.T) {
 		if (err == nil) != (size == jsonMaxBytes) {
 			t.Fatalf("decode size %d: %v", size, err)
 		}
-		_, err = encodeJSON(text[1:len(text)-1], scriptJSON)
+		_, err = encodeJSONValue(script.StringValue(text[1:len(text)-1]), nil, scriptJSON)
 		if (err == nil) != (size == jsonMaxBytes) {
 			t.Fatalf("encode size %d: %v", size, err)
 		}
@@ -217,21 +235,17 @@ func TestJSONCompatibilityPolicy(t *testing.T) {
 		if err := json.Unmarshal([]byte(text), &want); err != nil {
 			t.Fatal(err)
 		}
-		actual, err := encodeJSON(got, compatibleJSON)
-		if err != nil {
-			t.Fatal(err)
-		}
-		expected, _ := json.Marshal(want)
-		if actual != string(expected) {
-			t.Fatalf("%q: got %q want %q", text, actual, expected)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q: got %#v want %#v", text, got, want)
 		}
 	}
-	engine, _, cleanup := setupTest(t)
+	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	if err := engine.DoString("json compatibility", `
   assert(rune.store.set("empty", {}))
   assert(rune.store.set("large", 9007199254740992))
   assert(rune.store.get("large") == 9007199254740992)
+  assert(rune.store.set("rawbytes", string.char(255)))
   rune.gmcp.on("Test.Data", function(data)
    assert(data.n == nil and data.a == 2)
    assert(data.large == 9007199254740992)
@@ -239,6 +253,9 @@ func TestJSONCompatibilityPolicy(t *testing.T) {
   end)
  `); err != nil {
 		t.Fatal(err)
+	}
+	if host.StoreData["empty"] != "{}" || host.StoreData["large"] != "9007199254740992" || host.StoreData["rawbytes"] != "\"\ufffd\"" {
+		t.Fatalf("unexpected store encodings: %+v", host.StoreData)
 	}
 	engine.OnGMCP("Test.Data", `{"n":null,"a":1,"a":2,"large":9007199254740992}`)
 	if err := engine.DoString("check compatibility", `assert(gmcp_json_seen)`); err != nil {

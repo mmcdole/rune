@@ -16,7 +16,6 @@ type Call struct {
 // directly.
 type CallBackend interface {
 	Arg(i int) Value
-	Payload(i int) (any, bool) // typed-object payload at position i
 	SetReturn(vals []any)
 	Raise(msg string) // unwinds the call; never returns
 	Where() string    // "file:line: " of the script caller, or ""
@@ -83,11 +82,11 @@ func (c *Call) Table(i int) TableView {
 // Payload returns the Go payload of the typed object at position i or
 // raises. Method implementations use position 1 (the receiver).
 func (c *Call) Payload(i int) any {
-	p, ok := c.B.Payload(i)
-	if !ok {
-		c.typeError(i, "object", c.B.Arg(i).Kind())
+	v := c.B.Arg(i)
+	if v.k != KindObject {
+		c.typeError(i, "object", v.k)
 	}
-	return p
+	return v.p
 }
 
 // Return sets the call's results. See script.go for accepted types.

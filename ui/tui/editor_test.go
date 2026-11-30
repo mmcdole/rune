@@ -31,7 +31,7 @@ func TestDraftEditorNormalizesNewlinesAndPreservesWhitespace(t *testing.T) {
 func TestDraftEditorPasteSplicesAtNormalInputCursor(t *testing.T) {
 	in := newTestInput(80)
 	in.setValue("prepost")
-	in.setCursor(3)
+	in.setCursor(3, 0)
 	in.insertPaste("  a;\r\n\tb  ")
 
 	want := "pre  a;\n\tb  post"
@@ -91,24 +91,24 @@ func TestDraftEditorLocalKeySemantics(t *testing.T) {
 		{Code: tea.KeyEnter, Mod: tea.ModShift},
 		{Code: tea.KeyKpEnter, Mod: tea.ModCtrl},
 	} {
-		if in.handleKey(msg) {
+		if in.handleEditKey(msg) {
 			t.Fatal("newline actions belong to the controller")
 		}
 	}
 
-	if in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) {
+	if in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyEnter}) {
 		t.Fatal("plain Enter belongs to the submit controller")
 	}
-	if in.handleKey(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
+	if in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
 		t.Fatal("keypad Enter belongs to the submit controller")
 	}
 	if got := in.value(); got != "one\ntwo" {
 		t.Fatalf("plain Enter mutated draft: %q", got)
 	}
-	if in.handleKey(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}) {
+	if in.handleEditKey(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}) {
 		t.Fatal("Ctrl+E must remain available to the external editor binding")
 	}
-	if in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}) {
+	if in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Enter should remain available as an Lua binding")
 	}
 	if got := in.value(); got != "one\ntwo" {
@@ -121,7 +121,7 @@ func TestDraftEditorStaysVerbatimAfterLastStructureDeleted(t *testing.T) {
 	in.openDraftEditor("north\neast", len([]rune("north\n")))
 	in.setSize(40, in.measureHeight(40, 100))
 
-	if !in.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
+	if !in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Fatal("Backspace should be handled locally")
 	}
 	if !in.draft {
@@ -309,13 +309,13 @@ func TestDraftEditorAltArrowsMoveByWord(t *testing.T) {
 	in := newTestInput(40)
 	in.openDraftEditor("one two\nthree", len([]rune("one two\nthree")))
 
-	if !in.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
+	if !in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Left should be handled locally")
 	}
 	if got, want := in.position(), len([]rune("one two\n")); got != want {
 		t.Fatalf("Alt+Left position = %d, want word start %d", got, want)
 	}
-	if !in.handleKey(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
+	if !in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Right should be handled locally")
 	}
 	if got, want := in.position(), len([]rune("one two\nthree")); got != want {

@@ -158,15 +158,19 @@ func (p *pane) view() string {
 
 	// Fill upward from the bottom row; rows left empty pad the top.
 	rows := make([]string, contentHeight)
-	y := contentHeight - 1
-	for line := bottom.line; line >= 0 && y >= 0; line-- {
-		last := bottom.row
-		if line != bottom.line {
-			last = p.rows(line) - 1
+	if p.scrollback.len() > 0 {
+		y := contentHeight - 1
+		var single [1]string
+		for line := bottom.line; line >= 0 && y >= 0; line-- {
+			lineRows := p.lineRows(line, &single)
+			last := len(lineRows) - 1
+			if line == bottom.line {
+				last = bottom.row
+			}
+			take := min(last+1, y+1)
+			copy(rows[y+1-take:y+1], lineRows[last+1-take:last+1])
+			y -= take
 		}
-		take := min(last+1, y+1)
-		p.renderRows(line, last+1-take, rows[y+1-take:y+1])
-		y -= take
 	}
 
 	var b strings.Builder
@@ -237,19 +241,22 @@ func (p *pane) clear() {
 // setHighlight marks visible column ranges of the line with the given
 // sequence number to render restyled (search-match highlighting).
 func (p *pane) setHighlight(seq uint64, ranges []colRange) {
+	if p.hlSet {
+		delete(p.wrapCache, p.hlSeq)
+	}
+	delete(p.wrapCache, seq)
 	p.hlSet = true
 	p.hlSeq = seq
 	p.hlRanges = ranges
-	clear(p.wrapCache)
 	p.cacheValid = false
 }
 
 // clearHighlight removes the search-match highlight.
 func (p *pane) clearHighlight() {
 	if p.hlSet {
+		delete(p.wrapCache, p.hlSeq)
 		p.hlSet = false
 		p.hlRanges = nil
-		clear(p.wrapCache)
 		p.cacheValid = false
 	}
 }
@@ -363,21 +370,49 @@ func (p *pane) onNewLines(count int) {
 	p.cacheValid = false
 }
 
-// renderRows fills dst with the wrapped rows of line index i starting at row first.
-func (p *pane) renderRows(i, first int, dst []string) {
-	if p.rows(i) > 1 {
-		copy(dst, p.wrapped(i).rows[first:])
-		return
+// lineRows returns the rendered rows of line index i at the current width,
+// wrapping at most once on first draw and reusing single for one-row lines.
+func (p *pane) lineRows(i int, single *[1]string) []string {
+	raw := p.scrollback.at(i)
+	seq := p.scrollback.seq(i)
+	if p.width < 1 || len(raw) <= p.width {
+		return p.singleRow(raw, seq, single)
 	}
-	line := p.scrollback.at(i)
-	if p.hlSet && p.scrollback.seq(i) == p.hlSeq {
-		line = p.highlight(line)
+	if w, ok := p.wrapCache[seq]; ok {
+		return w.rows
 	}
-	dst[0] = line
+	memo := &p.rowMemo[seq%uint64(len(p.rowMemo))]
+	if memo.rows > 0 && memo.seq == seq && int(memo.width) == p.width {
+		if memo.rows == 1 {
+			return p.singleRow(raw, seq, single)
+		}
+		return p.wrapped(i).rows
+	}
+	if fits(raw, p.width) {
+		p.memoizeRows(seq, 1)
+		return p.singleRow(raw, seq, single)
+	}
+	return p.wrapped(i).rows
+}
+
+func (p *pane) singleRow(raw string, seq uint64, single *[1]string) []string {
+	if p.hlSet && seq == p.hlSeq {
+		raw = p.highlight(raw)
+	}
+	single[0] = raw
+	return single[:]
 }
 
 func (p *pane) highlight(line string) string {
 	return highlightRanges(line, p.hlRanges, func(s string) string { return p.styles.overlayMatch.Render(s) })
+}
+
+func (p *pane) memoizeRows(seq uint64, count int) {
+	p.rowMemo[seq%uint64(len(p.rowMemo))] = rowMemo{
+		seq:   seq,
+		width: int32(p.width),
+		rows:  int32(count),
+	}
 }
 
 // rows returns how many rows line index i wraps to at the current width.
@@ -388,15 +423,19 @@ func (p *pane) rows(i int) int {
 	}
 	seq := p.scrollback.seq(i)
 	memo := &p.rowMemo[seq%uint64(len(p.rowMemo))]
-	if memo.rows == 0 || memo.seq != seq || int(memo.width) != p.width {
-		*memo = rowMemo{seq: seq, width: int32(p.width), rows: int32(rowCount(line, p.width))}
+	if memo.rows > 0 && memo.seq == seq && int(memo.width) == p.width {
+		return int(memo.rows)
 	}
-	return int(memo.rows)
+	if fits(line, p.width) {
+		p.memoizeRows(seq, 1)
+		return 1
+	}
+	return len(p.wrapped(i).rows)
 }
 
 // wrapped splits line index i into rows at the current width. Lines are
 // cached while they stay on screen, so redrawing a very long line does
-// not rewrap it every frame.
+// not rewrap it every frame. Column spans are computed lazily by spans().
 func (p *pane) wrapped(i int) wrappedLine {
 	seq := p.scrollback.seq(i)
 	if w, ok := p.wrapCache[seq]; ok {
@@ -411,9 +450,21 @@ func (p *pane) wrapped(i int) wrappedLine {
 		line = p.highlight(line)
 	}
 	rows := wrapLine(line, p.width)
-	w := wrappedLine{rows: rows, spans: wrapSpans(line, rows)}
+	p.memoizeRows(seq, len(rows))
+	w := wrappedLine{rows: rows}
 	p.wrapCache[seq] = w
 	return w
+}
+
+// spans returns the line columns each wrapped row of line index i covers,
+// computing and caching them on demand for anchor and scroll calculations.
+func (p *pane) spans(i int) []colRange {
+	w := p.wrapped(i)
+	if w.spans == nil {
+		w.spans = wrapSpans(p.scrollback.at(i), w.rows)
+		p.wrapCache[p.scrollback.seq(i)] = w
+	}
+	return w.spans
 }
 
 // rowAt returns the row of line index i that contains column col.
@@ -422,7 +473,7 @@ func (p *pane) rowAt(i, col int) int {
 		return 0
 	}
 	row := 0
-	for k, span := range p.wrapped(i).spans {
+	for k, span := range p.spans(i) {
 		if span.start <= col {
 			row = k
 		}
@@ -435,7 +486,7 @@ func (p *pane) colOf(c cursor) int {
 	if c.row == 0 {
 		return 0
 	}
-	return p.wrapped(c.line).spans[c.row].start
+	return p.spans(c.line)[c.row].start
 }
 
 // newest is the last row of the newest line.

@@ -357,7 +357,7 @@ func BenchmarkIdleMessage(b *testing.B) {
 func BenchmarkScreen(b *testing.B) {
 	m := newModel(make(chan ui.UIEvent, 4096))
 	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(updateLayoutMsg{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+	m.Update(ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
 			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(60)},

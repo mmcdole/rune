@@ -102,16 +102,16 @@ func (s *search) reopen(query string) {
 	s.rescan(anchor, anchorSet)
 }
 
-// typeRunes appends typed runes to the query, replacing a preserved
+// typeText appends typed text to the query, replacing a preserved
 // query on the first edit after open.
-func (s *search) typeRunes(rs []rune) {
+func (s *search) typeText(text string) {
 	selected, selectedSet := s.selectedMatch()
 	if s.pristine {
 		s.query = ""
 		s.pristine = false
 		selectedSet = false
 	}
-	s.query += string(rs)
+	s.query += text
 	if selectedSet {
 		s.rescan(selected.seq, true)
 	} else {

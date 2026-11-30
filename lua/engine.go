@@ -15,10 +15,10 @@ import (
 	"github.com/mmcdole/rune/version"
 )
 
-// DefaultCallTimeout bounds each entry into the Lua VM. A script that
+// defaultCallTimeout bounds each entry into the Lua VM. A script that
 // exceeds it (e.g. an accidental infinite loop) is interrupted with an
 // error instead of hanging the event loop forever.
-const DefaultCallTimeout = 5 * time.Second
+const defaultCallTimeout = 5 * time.Second
 
 // Engine drives Rune's scripting environment through the engine-neutral
 // script seam. It is a pure mechanism: it knows how to run Lua code and
@@ -43,14 +43,14 @@ type Engine struct {
 	layout ui.LayoutTree
 
 	// Application configuration, owned and validated by Go. Init resets it
-	// to the defaults; each change notifies the host.
-	config Config
+	// to the defaults; UI-facing changes notify the host.
+	config engineConfig
 
 	// Re-applied after every Init so reloads keep it visible.
 	configDir string
 
 	// Watchdog
-	CallTimeout time.Duration // Time budget per Lua entry; see DefaultCallTimeout
+	CallTimeout time.Duration // Time budget per Lua entry; see defaultCallTimeout
 	inLua       bool          // True while inside a guarded Lua call (re-entrancy)
 	deadline    time.Time     // Active watchdog deadline; zero outside Lua
 
@@ -81,7 +81,7 @@ func NewEngine(host Host) *Engine {
 		layout:       ui.DefaultLayoutTree(),
 		config:       defaultConfig(),
 		sessionStore: make(map[string]string),
-		CallTimeout:  DefaultCallTimeout,
+		CallTimeout:  defaultCallTimeout,
 	}
 	e.registerAPIs()
 	return e
@@ -302,7 +302,7 @@ func (e *Engine) quarantineRunaway() {
 		e.host.Print(text.Red("[Error] " + err.Error()))
 		return
 	}
-	_, found, err := e.vm.CallModule("rune", "_quarantine_runaway", 0)
+	found, err := e.vm.CallModule("rune", "_quarantine_runaway", 0, nil, nil)
 	if disarmErr := e.setDeadline(time.Time{}); err == nil {
 		err = disarmErr
 	}
@@ -319,21 +319,25 @@ func (e *Engine) quarantineRunaway() {
 
 // callModule invokes <module>.<fn> under the watchdog; found=false means the
 // module or function is unavailable (core failed to load or was clobbered).
-func (e *Engine) callModule(module, fn string, nret int, args ...any) ([]script.Result, bool, error) {
-	var results []script.Result
+func (e *Engine) callModule(
+	module, fn string,
+	nret int,
+	args []any,
+	consume func([]script.Value) error,
+) (bool, error) {
 	var found bool
 	err := e.guard(func() error {
 		var callErr error
-		results, found, callErr = e.vm.CallModule(module, fn, nret, args...)
+		found, callErr = e.vm.CallModule(module, fn, nret, args, consume)
 		return callErr
 	})
-	return results, found, err
+	return found, err
 }
 
 // dispatch calls a core module function under the watchdog and reports a
 // failure under label. A missing function (core unavailable) is ignored.
 func (e *Engine) dispatch(label, module, fn string, args ...any) {
-	if _, _, err := e.callModule(module, fn, 0, args...); err != nil {
+	if _, err := e.callModule(module, fn, 0, args, nil); err != nil {
 		e.reportError(label, err)
 	}
 }
@@ -342,7 +346,15 @@ func (e *Engine) dispatch(label, module, fn string, args ...any) {
 // "", false when a handler hid it. A missing or failing core falls back to
 // fallback, shown.
 func (e *Engine) rewriteHook(hook, fallback string, args ...any) (string, bool) {
-	results, found, err := e.callModule("rune.hooks", "_call", 2, append([]any{hook}, args...)...)
+	var out string
+	var show bool
+	found, err := e.callModule("rune.hooks", "_call", 2, append([]any{hook}, args...), func(vals []script.Value) error {
+		if vals[1].False() {
+			return nil
+		}
+		out, show = vals[0].String(), true
+		return nil
+	})
 	if !found {
 		e.reportCoreBroken()
 		return fallback, true
@@ -351,15 +363,12 @@ func (e *Engine) rewriteHook(hook, fallback string, args ...any) (string, bool) 
 		e.reportError(hook+" dispatch", err)
 		return fallback, true
 	}
-	if results[1].False() {
-		return "", false
-	}
-	return results[0].String(), true
+	return out, show
 }
 
 // notify dispatches a fire-and-forget event through the Lua hook registry.
 func (e *Engine) notify(event string, args ...any) {
-	_, found, err := e.callModule("rune.hooks", "_call", 0, append([]any{event}, args...)...)
+	found, err := e.callModule("rune.hooks", "_call", 0, append([]any{event}, args...), nil)
 	if !found {
 		e.reportCoreBroken()
 		// Errors must never disappear, even with hooks broken.

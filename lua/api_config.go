@@ -6,25 +6,21 @@ import (
 
 	"github.com/mattn/go-runewidth"
 	"github.com/mmcdole/rune/script"
+	"github.com/mmcdole/rune/ui"
 )
 
-// Config is Rune's typed application configuration. Go owns the values,
+// engineConfig is Rune's typed application configuration. Go owns the values,
 // defaults, and validation; Lua exposes the public rune.config facade.
-type Config struct {
-	CommandSeparator string
-	HistoryCharacter string
-	KeepInput        bool
-	Numpad           bool
-	Mouse            bool
+type engineConfig struct {
+	commandSeparator string
+	historyCharacter string
+	ui               ui.Config
 }
 
-func defaultConfig() Config {
-	return Config{
-		CommandSeparator: ";",
-		HistoryCharacter: "!",
-		KeepInput:        false,
-		Numpad:           false,
-		Mouse:            false,
+func defaultConfig() engineConfig {
+	return engineConfig{
+		commandSeparator: ";",
+		historyCharacter: "!",
 	}
 }
 
@@ -49,15 +45,15 @@ func (e *Engine) registerConfigFuncs() {
 			}
 			switch key := c.Str(1); key {
 			case "command_separator":
-				c.Return(e.config.CommandSeparator)
+				c.Return(e.config.commandSeparator)
 			case "history_character":
-				c.Return(e.config.HistoryCharacter)
+				c.Return(e.config.historyCharacter)
 			case "keep_input":
-				c.Return(e.config.KeepInput)
+				c.Return(e.config.ui.KeepInput)
 			case "numpad":
-				c.Return(e.config.Numpad)
+				c.Return(e.config.ui.Numpad)
 			case "mouse":
-				c.Return(e.config.Mouse)
+				c.Return(e.config.ui.Mouse)
 			default:
 				return c.Errorf("unknown config key %q", key)
 			}
@@ -78,7 +74,7 @@ func (e *Engine) registerConfigFuncs() {
 				if separator == "" {
 					return c.Errorf("config %q must not be empty", key)
 				}
-				e.config.CommandSeparator = separator
+				e.config.commandSeparator = separator
 			case "history_character":
 				if c.Arg(2).Kind() != script.KindString {
 					return c.Errorf("config %q must be a string", key)
@@ -90,17 +86,17 @@ func (e *Engine) registerConfigFuncs() {
 				if !validHistoryCharacter(value) {
 					return c.Errorf("config %q must be empty or one visible non-whitespace character", key)
 				}
-				e.config.HistoryCharacter = value
+				e.config.historyCharacter = value
 			case "keep_input":
-				e.config.KeepInput = c.Bool(2)
+				e.config.ui.KeepInput = c.Bool(2)
 			case "numpad":
-				e.config.Numpad = c.Bool(2)
+				e.config.ui.Numpad = c.Bool(2)
 			case "mouse":
-				e.config.Mouse = c.Bool(2)
+				e.config.ui.Mouse = c.Bool(2)
 			default:
 				return c.Errorf("unknown config key %q", key)
 			}
-			if e.config != before {
+			if e.config.ui != before.ui {
 				e.host.OnConfigChange()
 			}
 			return nil
@@ -108,5 +104,5 @@ func (e *Engine) registerConfigFuncs() {
 	}, nil)
 }
 
-// Config returns the current typed configuration.
-func (e *Engine) Config() Config { return e.config }
+// Config returns the current UI-facing configuration.
+func (e *Engine) Config() ui.Config { return e.config.ui }

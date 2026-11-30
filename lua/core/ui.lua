@@ -44,28 +44,15 @@ end
 
 -- A row or column with an id is a region. Region visibility hides or shows its
 -- subtree without changing the visibility or enabled state of contained resources.
-rune.ui.regions = {}
-
-function rune.ui.regions.show(id)
-    return rune._ui.region_show(id)
-end
-
-function rune.ui.regions.hide(id)
-    return rune._ui.region_hide(id)
-end
-
-function rune.ui.regions.toggle(id)
-    return rune._ui.region_toggle(id)
-end
-
-function rune.ui.regions.is_hidden(id)
-    return rune._ui.region_is_hidden(id)
-end
+rune.ui.regions = {
+    show = rune._ui.region_show,
+    hide = rune._ui.region_hide,
+    toggle = rune._ui.region_toggle,
+    is_hidden = rune._ui.region_is_hidden,
+}
 
 -- Render bars when the current event finishes.
-function rune.ui.refresh_bars()
-    rune._ui.bars_changed()
-end
+rune.ui.refresh_bars = rune._ui.bars_changed
 
 -- Pickers
 
@@ -86,10 +73,10 @@ local pending_pickers = {}
 -- }
 function rune.ui.picker.show(opts)
     if type(opts) ~= "table" then
-        error("rune.ui.picker.show: opts must be a table", 2)
+        rune._raise("rune.ui.picker.show: opts must be a table")
     end
     if type(opts.on_select) ~= "function" then
-        error("rune.ui.picker.show: on_select must be a function", 2)
+        rune._raise("rune.ui.picker.show: on_select must be a function")
     end
     local id = rune._ui.picker_show(opts)
     pending_pickers[id] = opts.on_select
@@ -111,80 +98,39 @@ end
 -- Open the scrollback-search overlay (also bound to Ctrl+F and /find).
 -- opts = { query = "thief" }  -- optional; omitted or empty reopens
 --                             -- with the previous search's query
-function rune.ui.search(opts)
-    rune._ui.search_show(opts or {})
-end
+rune.ui.search = rune._ui.search_show
 
 -- Panes
-
-rune.pane = {}
-
-function rune.pane.create(name)
-    rune._pane.create(name)
-end
-
-function rune.pane.write(name, text)
-    rune._pane.write(name, text)
-end
-
--- Replace the whole buffer in one UI update. Use this for panes redrawn as a
--- block (status forms, group lists) instead of clear followed by writes, which
--- can show an empty frame in between. Creates the pane like write does; a
--- scrolled pane returns to live.
-function rune.pane.replace(name, text)
-    rune._pane.replace(name, text)
-end
 
 -- Visibility is placement state on the active layout tree: show, hide, and
 -- toggle flip the pane's placement and return whether the layout places the
 -- pane at all. A new rune.ui.layout() or /reload restores declared state.
-function rune.pane.toggle(name)
-    return rune._pane.toggle(name)
-end
-
-function rune.pane.show(name)
-    return rune._pane.show(name)
-end
-
-function rune.pane.hide(name)
-    return rune._pane.hide(name)
-end
-
--- Reports the pane's local hidden state (not ancestors), or nil when
+-- is_hidden reports the pane's local hidden state (not ancestors), or nil when
 -- the layout does not place the pane.
-function rune.pane.is_hidden(name)
-    return rune._pane.is_hidden(name)
-end
-
-function rune.pane.clear(name)
-    rune._pane.clear(name)
-end
-
-function rune.pane.scroll_up(name, lines)
-    rune._pane.scroll_up(name, lines)
-end
-
-function rune.pane.scroll_down(name, lines)
-    rune._pane.scroll_down(name, lines)
-end
-
-function rune.pane.scroll_to_top(name)
-    rune._pane.scroll_to_top(name)
-end
-
-function rune.pane.scroll_to_bottom(name)
-    rune._pane.scroll_to_bottom(name)
-end
+-- replace empties the buffer and writes text in one UI update, creating the
+-- pane if needed and returning a scrolled pane to live.
+rune.pane = {
+    create = rune._pane.create,
+    write = rune._pane.write,
+    replace = rune._pane.replace,
+    toggle = rune._pane.toggle,
+    show = rune._pane.show,
+    hide = rune._pane.hide,
+    is_hidden = rune._pane.is_hidden,
+    clear = rune._pane.clear,
+    scroll_up = rune._pane.scroll_up,
+    scroll_down = rune._pane.scroll_down,
+    scroll_to_top = rune._pane.scroll_to_top,
+    scroll_to_bottom = rune._pane.scroll_to_bottom,
+}
 
 -- Clipboard
 
-rune.clipboard = {}
-
 -- Copy text to the system clipboard. Uses OSC 52, so it works over
 -- SSH; the terminal emulator has to support it.
-function rune.clipboard.set(text)
-    rune._ui.set_clipboard(text)
-end
+rune.clipboard = {
+    set = rune._ui.set_clipboard,
+}
 
 -- Defaults
 

@@ -248,12 +248,9 @@ func TestLeafPreferredMatchesBorderPlacement(t *testing.T) {
 							}
 							wantWidth, wantLimit := max(1, content.Dx()), max(0, limit-rows)
 							m := model{height: limits.terminal}
-							got := m.leafPreferred(leaf, axisVertical, width)
+							got := m.leafPreferredHeight(leaf, width)
 							if measured.measuredWidth != wantWidth || measured.measuredLimit != wantLimit || got != rows+min(7, wantLimit) {
 								t.Fatalf("measurement (%d, %d) -> %d; want (%d, %d) -> %d", measured.measuredWidth, measured.measuredLimit, got, wantWidth, wantLimit, rows+min(7, wantLimit))
-							}
-							if got := m.leafPreferred(leaf, axisHorizontal, width); got != 1 || measured.preferredCalls != 1 {
-								t.Fatal("horizontal preference changed or measured height")
 							}
 						})
 					}
@@ -309,11 +306,11 @@ func TestAutoRowMeasuresChildrenAtAllocatedWidths(t *testing.T) {
 		hasInput: true,
 	}
 	row.boundaries = childBoundaries(row.node, row.children, axisHorizontal)
-	if got := m.preferred(row, axisVertical, 20); got != 3 {
+	if got := m.preferredHeight(row, 20); got != 3 {
 		t.Fatalf("auto row preferred height = %d, want 3", got)
 	}
 	plan := layoutPlan{}
-	m.placeNode(row, image.Rect(0, 0, 20, 3), axisVertical, 0, &plan)
+	m.placeNode(row, image.Rect(0, 0, 20, 3), axisVertical, 0, false, &plan)
 	measured := findLeaf(t, plan, "", "wrapped")
 	input := findLeaf(t, plan, "", ui.LayoutTypeInput)
 	if got, want := measured.outer, image.Rect(0, 0, 10, 3); got != want {
@@ -337,7 +334,7 @@ func TestAutoColumnSumsNestedPreferredHeights(t *testing.T) {
 		hasInput: true,
 	}
 	column.boundaries = childBoundaries(column.node, column.children, axisVertical)
-	if got := m.preferred(column, axisVertical, 30); got != 5 {
+	if got := m.preferredHeight(column, 30); got != 5 {
 		t.Fatalf("auto column preferred height = %d, want 5", got)
 	}
 }
@@ -776,7 +773,7 @@ func TestSearchUsesTheSameResolvedOutputRectangleAsView(t *testing.T) {
 		t.Fatalf("normal output height = %d, want 13", got)
 	}
 
-	next, _ := m.Update(showSearchMsg{})
+	next, _ := m.Update(ui.SearchOptions{})
 	m = next.(*model)
 	plan := m.layoutPlan
 	if got := plan.output.Dy(); got != 10 {

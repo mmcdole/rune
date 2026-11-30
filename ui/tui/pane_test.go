@@ -162,7 +162,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	if m.output.live {
 		t.Fatal("test setup did not scroll output")
 	}
-	next, _ = m.Update(showSearchMsg{Query: "thief"})
+	next, _ = m.Update(ui.SearchOptions{Query: "thief"})
 	m = next.(*model)
 	if m.input.overlay != overlaySearch || m.searchView.focus == nil {
 		t.Fatal("test setup did not establish an active output search")
@@ -276,7 +276,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	m = next.(*model)
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*model)
-	next, _ = m.Update(showSearchMsg{Query: "thief"})
+	next, _ = m.Update(ui.SearchOptions{Query: "thief"})
 	m = next.(*model)
 	if m.input.overlay != overlaySearch || m.output.live {
 		t.Fatal("test setup did not scroll and search output")
@@ -1046,5 +1046,61 @@ func TestOutputPaneHasNoDefaultTitleAndKeepsOneRow(t *testing.T) {
 	}
 	if got := newPane("chat", 100, defaultStyles()).minimumSize().Y; got != 0 {
 		t.Fatalf("named pane minimum height = %d, want 0", got)
+	}
+}
+
+func TestPaneLazySpansAndSelectiveHighlightEviction(t *testing.T) {
+	v, buf := newTestPane(10, 6, "first wrapped line here", "second wrapped line here")
+	v.view()
+
+	seq0, seq1 := buf.seq(0), buf.seq(1)
+	w0, ok0 := v.wrapCache[seq0]
+	w1, ok1 := v.wrapCache[seq1]
+	if !ok0 || !ok1 {
+		t.Fatalf("multi-row lines were not cached on draw: ok0=%v ok1=%v", ok0, ok1)
+	}
+	if w0.spans != nil || w1.spans != nil {
+		t.Fatal("view() computed wrapSpans eagerly without scrolling/anchoring")
+	}
+	if m0 := v.rowMemo[seq0%uint64(len(v.rowMemo))]; m0.seq != seq0 || int(m0.rows) != len(w0.rows) {
+		t.Fatalf("rowMemo not populated by wrapped(): %+v", m0)
+	}
+
+	// Highlighting seq0 evicts only seq0, leaving seq1 cached.
+	v.setHighlight(seq0, []colRange{{start: 0, end: 5}})
+	if _, ok := v.wrapCache[seq0]; ok {
+		t.Fatal("setHighlight did not evict target seq")
+	}
+	if _, ok := v.wrapCache[seq1]; !ok {
+		t.Fatal("setHighlight evicted unrelated cached line")
+	}
+	v.view()
+	if _, ok := v.wrapCache[seq0]; !ok {
+		t.Fatal("highlighted multi-row line was not recached on draw")
+	}
+
+	// Moving highlight to seq1 evicts both old seq0 and new seq1; clearHighlight evicts only seq1.
+	v.setHighlight(seq1, []colRange{{start: 0, end: 6}})
+	if _, ok := v.wrapCache[seq0]; ok {
+		t.Fatal("setHighlight did not evict previously highlighted seq")
+	}
+	if _, ok := v.wrapCache[seq1]; ok {
+		t.Fatal("setHighlight did not evict newly highlighted seq")
+	}
+	v.view()
+	v.clearHighlight()
+	if _, ok := v.wrapCache[seq0]; !ok {
+		t.Fatal("clearHighlight evicted unrelated cached line")
+	}
+	if _, ok := v.wrapCache[seq1]; ok {
+		t.Fatal("clearHighlight did not evict highlighted seq")
+	}
+
+	// Spans compute lazily on demand and persist in wrapCache.
+	if got := v.rowAt(0, 11); got == 0 {
+		t.Fatalf("rowAt(0, 11) = 0, want continuation row")
+	}
+	if v.wrapCache[seq0].spans == nil {
+		t.Fatal("rowAt did not cache computed spans")
 	}
 }

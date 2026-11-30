@@ -3,6 +3,8 @@ package lua
 import (
 	"reflect"
 	"testing"
+
+	"github.com/mmcdole/rune/ui"
 )
 
 func TestConfigGetReturnsGoDefaults(t *testing.T) {
@@ -94,10 +96,10 @@ func TestConfigRejectsInvalidHistoryCharacterWithoutMutation(t *testing.T) {
 		t.Fatalf("validate history character before mutation: %v", err)
 	}
 
-	if got := host.DrainConfigChanges(); got != 1 {
-		t.Fatalf("history character change notifications = %d, want 1", got)
+	if got := host.DrainConfigChanges(); got != 0 {
+		t.Fatalf("history character change notifications = %d, want 0", got)
 	}
-	if got := engine.Config().HistoryCharacter; got != "?" {
+	if got := engine.config.historyCharacter; got != "?" {
 		t.Fatalf("history character = %q, want %q", got, "?")
 	}
 }
@@ -160,7 +162,7 @@ func TestConfigChangeNotifiesOnlyWhenValueChanges(t *testing.T) {
 	if got := host.DrainConfigChanges(); got != 1 {
 		t.Fatalf("config change notifications = %d, want 1", got)
 	}
-	if want := (Config{CommandSeparator: ";", HistoryCharacter: "!", KeepInput: true}); engine.Config() != want {
+	if want := (ui.Config{KeepInput: true}); engine.Config() != want {
 		t.Fatalf("config = %+v, want %+v", engine.Config(), want)
 	}
 	if binds, layout, bars := host.DrainSnapshotChanges(); binds+layout+bars != 0 {

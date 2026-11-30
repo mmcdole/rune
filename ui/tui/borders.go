@@ -164,31 +164,28 @@ func insetBorders(rect image.Rectangle, edges borderEdges) image.Rectangle {
 	return rect
 }
 
-// planBorders adds pane and input borders to the dividers and separators
-// marked during placement, without changing leaf geometry.
-// Shared coordinates merge in borderGrid, including T and cross junctions.
-func (m *model) planBorders(plan *layoutPlan) {
-	for i := range plan.leaves {
-		leaf := plan.leaves[i]
-		if leaf.widget == m.input {
-			if row := m.input.separatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
-				// Extend the internal separator to the surrounding side borders.
-				plan.borders.markHorizontal(leaf.content.Min.Y+row, leaf.outer.Min.X, leaf.outer.Max.X)
-			}
+// markLeafBorders adds a leaf's own borders and any internal input separator
+// to the border grid. Shared coordinates merge in borderGrid, including T and
+// cross junctions.
+func (m *model) markLeafBorders(borders *borderGrid, leaf *resolvedNode) {
+	if leaf.widget == m.input {
+		if row := m.input.separatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
+			// Extend the internal separator to the surrounding side borders.
+			borders.markHorizontal(leaf.content.Min.Y+row, leaf.outer.Min.X, leaf.outer.Max.X)
 		}
-		outer := leaf.outer
-		if leaf.edges&borderTop != 0 {
-			plan.borders.markHorizontal(outer.Min.Y, outer.Min.X, outer.Max.X)
-		}
-		if leaf.edges&borderBottom != 0 {
-			plan.borders.markHorizontal(outer.Max.Y-1, outer.Min.X, outer.Max.X)
-		}
-		if leaf.edges&borderLeft != 0 {
-			plan.borders.markVertical(outer.Min.X, outer.Min.Y, outer.Max.Y)
-		}
-		if leaf.edges&borderRight != 0 {
-			plan.borders.markVertical(outer.Max.X-1, outer.Min.Y, outer.Max.Y)
-		}
+	}
+	outer := leaf.outer
+	if leaf.edges&borderTop != 0 {
+		borders.markHorizontal(outer.Min.Y, outer.Min.X, outer.Max.X)
+	}
+	if leaf.edges&borderBottom != 0 {
+		borders.markHorizontal(outer.Max.Y-1, outer.Min.X, outer.Max.X)
+	}
+	if leaf.edges&borderLeft != 0 {
+		borders.markVertical(outer.Min.X, outer.Min.Y, outer.Max.Y)
+	}
+	if leaf.edges&borderRight != 0 {
+		borders.markVertical(outer.Max.X-1, outer.Min.Y, outer.Max.Y)
 	}
 }
 

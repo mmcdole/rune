@@ -152,7 +152,7 @@ func TestConfigSetPublishesRuntimeChangesAndOneFinalReloadSnapshot(t *testing.T)
 	set(`rune.config.set("keep_input", true)`)
 	uiMock.drainConfigPushes()
 
-	// Parser settings are Session's alone; the UI's settings did not change.
+	// Parser settings are Lua's alone; the UI's settings did not change.
 	set(`
 		rune.config.set("command_separator", "|")
 		rune.config.set("history_character", "^")

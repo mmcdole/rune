@@ -46,34 +46,11 @@ func subnegFrame(option byte, payload []byte) []byte {
 	return buf
 }
 
-// handshake answers the Telnet identity options TTYPE/MTTS, NAWS, CHARSET,
-// and NEW-ENVIRON/MNES. It is owned by Protocol and called only from Session's
-// event loop.
-type handshake struct {
-	secure     bool
-	width      int
-	height     int
-	ttypeIndex int
-	nawsActive bool
-}
-
-// newHandshake starts insecure; setSecure supplies the real transport
-// security before identity replies are built.
-func newHandshake(width, height int) *handshake {
-	return &handshake{width: width, height: height}
-}
-
-// setSecure records whether the transport is TLS, which sets the MTTS TLS
-// bit in TTYPE/MNES replies.
-func (h *handshake) setSecure(secure bool) {
-	h.secure = secure
-}
-
 // mtts computes the MTTS bitvector. Honesty rule: every bit here must
 // reflect a real client capability.
-func (h *handshake) mtts() int {
+func (p *Protocol) mtts() int {
 	bits := mttsANSI | mttsVT100 | mttsUTF8 | mtts256Colors | mttsTruecolor | mttsMNES
-	if h.secure {
+	if p.secure {
 		bits |= mttsTLS
 	}
 	return bits
@@ -84,48 +61,9 @@ func clientName() string {
 	return strings.ToUpper(version.Name)
 }
 
-// onNegotiation reacts to option state changes that require an
-// immediate client subnegotiation. Returns the frame to write, or nil.
-func (h *handshake) onNegotiation(cmd, opt byte) []byte {
-	if opt == optNAWS {
-		switch cmd {
-		case cmdDO:
-			h.nawsActive = true
-			return h.nawsFrame()
-		case cmdDONT:
-			h.nawsActive = false
-		}
-	}
-	return nil
-}
-
-// onSubnegotiation answers a server subnegotiation request.
-// Returns the frame to write, or nil when there is nothing to answer.
-func (h *handshake) onSubnegotiation(opt byte, data []byte) []byte {
-	switch opt {
-	case optTTYPE:
-		return h.ttypeReply(data)
-	case optCharset:
-		return charsetReply(data)
-	case optNewEnviron:
-		return h.environReply(data)
-	}
-	return nil
-}
-
-// setWindowSize records the new size and returns a NAWS frame to send
-// if the option is currently active, nil otherwise.
-func (h *handshake) setWindowSize(width, height int) []byte {
-	h.width, h.height = width, height
-	if !h.nawsActive {
-		return nil
-	}
-	return h.nawsFrame()
-}
-
 // nawsFrame builds the RFC 1073 window-size report.
-func (h *handshake) nawsFrame() []byte {
-	w, ht := h.width, h.height
+func (p *Protocol) nawsFrame() []byte {
+	w, ht := p.width, p.height
 	if w <= 0 {
 		w = 80
 	}
@@ -138,22 +76,22 @@ func (h *handshake) nawsFrame() []byte {
 
 // ttypeReply answers TTYPE SEND per the MTTS cycle:
 // client name, then terminal type, then "MTTS <bits>" (repeated).
-func (h *handshake) ttypeReply(data []byte) []byte {
+func (p *Protocol) ttypeReply(data []byte) []byte {
 	if len(data) < 1 || data[0] != cmdSEND {
 		return nil
 	}
 
 	var answer string
-	switch h.ttypeIndex {
+	switch p.ttypeIndex {
 	case 0:
 		answer = clientName()
 	case 1:
 		answer = "XTERM"
 	default:
-		answer = "MTTS " + strconv.Itoa(h.mtts())
+		answer = "MTTS " + strconv.Itoa(p.mtts())
 	}
-	if h.ttypeIndex < 2 {
-		h.ttypeIndex++
+	if p.ttypeIndex < 2 {
+		p.ttypeIndex++
 	}
 
 	payload := append([]byte{cmdIS}, []byte(answer)...)
@@ -194,7 +132,7 @@ func charsetReply(data []byte) []byte {
 
 // environValue returns the MNES value for a variable, or ok=false for
 // variables we do not define.
-func (h *handshake) environValue(name string) (string, bool) {
+func (p *Protocol) environValue(name string) (string, bool) {
 	switch strings.ToUpper(name) {
 	case "CLIENT_NAME":
 		return clientName(), true
@@ -203,7 +141,7 @@ func (h *handshake) environValue(name string) (string, bool) {
 	case "CHARSET":
 		return "UTF-8", true
 	case "MTTS":
-		return strconv.Itoa(h.mtts()), true
+		return strconv.Itoa(p.mtts()), true
 	case "TERMINAL_TYPE":
 		return "XTERM", true
 	}
@@ -218,7 +156,7 @@ var mnesVars = []string{"CLIENT_NAME", "CLIENT_VERSION", "CHARSET", "MTTS", "TER
 // requested variables get VALUE entries (echoing the VAR/USERVAR type
 // they were requested with); unknown ones are echoed without a VALUE;
 // an empty SEND gets every variable we define.
-func (h *handshake) environReply(data []byte) []byte {
+func (p *Protocol) environReply(data []byte) []byte {
 	if len(data) < 1 || data[0] != environSEND {
 		return nil
 	}
@@ -228,7 +166,7 @@ func (h *handshake) environReply(data []byte) []byte {
 	appendVar := func(kind byte, name string) {
 		payload = append(payload, kind)
 		payload = append(payload, environEscape(name)...)
-		if value, ok := h.environValue(name); ok {
+		if value, ok := p.environValue(name); ok {
 			payload = append(payload, environVALUE)
 			payload = append(payload, environEscape(value)...)
 		}

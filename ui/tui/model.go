@@ -22,19 +22,19 @@ const paneCapacity = 1000
 const wheelScrollLines = 3
 
 // searchViewState tracks output position and highlighting during a search.
-// The search widget owns query/results; the controller owns interaction mode.
+// The search widget owns query/results; inputField owns interaction mode.
 type searchViewState struct {
 	snapshot   scrollPos
 	focus      *searchMatch
 	priorFocus *searchMatch
 	// Navigation waits until Update has applied the final output window size.
 	positionPending bool
-	restore         *scrollPos
+	restore         bool
 }
 
 // model is the main Bubble Tea model for the TUI. It routes messages
-// between the session and the widgets; input-mode policy lives in the
-// inputController; layout planning and canvas rendering are separate.
+// between the session and the widgets; input-mode policy lives in
+// inputField; layout planning and canvas rendering are separate.
 type model struct {
 	// Layout
 	bars   map[string]*bar // bar namespace
@@ -44,9 +44,6 @@ type model struct {
 	output *pane
 	input  *inputField
 	panes  map[string]*pane
-
-	// Input-mode state machine (normal / modal picker / inline picker / search)
-	inputCtl *inputController
 
 	// Output geometry and focus for the active/committed search result.
 	searchView searchViewState
@@ -101,7 +98,7 @@ func newModel(events chan<- ui.UIEvent) *model {
 		styles:      styles,
 		layout:      ui.DefaultLayoutTree(),
 	}
-	m.inputCtl = &inputController{input: in, host: m}
+	in.host = m
 
 	return m
 }
@@ -120,7 +117,13 @@ func (m *model) Init() tea.Cmd {
 // user's own typing is where latency is felt, and keys arrive at human rate,
 // so the window still bounds rendering under a server flood.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	beforeInput := m.input.layoutState()
+	beforeOutput := m.output.scrollback.appended
 	render, layout := m.dispatch(msg)
+	if !layout && (m.input.layoutState() != beforeInput ||
+		(m.output.scrollback.appended != beforeOutput && m.layoutPlan.autoPanes[ui.OutputPaneName])) {
+		layout = true
+	}
 
 	previousOutput := m.layoutPlan.output
 	if layout {
@@ -156,29 +159,26 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 		m.throttled = false
 		return false, false
 	case tea.KeyPressMsg:
-		before := m.input.layoutState()
-		m.inputCtl.handleKey(msg)
-		// A rejected event or submission can append a warning to output.
-		return true, before != m.input.layoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+		m.input.handleKey(msg)
+		return true, false
 	case tea.PasteMsg:
-		before := m.input.layoutState()
-		m.inputCtl.handlePaste(msg.Content)
-		return true, before != m.input.layoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+		m.input.handlePaste(msg.Content)
+		return true, false
 	case tea.MouseWheelMsg:
 		m.handleMouseWheel(msg)
 		return true, false
 
 	// Session config updates
-	case updateBindsMsg:
-		m.input.setBindings(input.Bindings(msg))
+	case input.Bindings:
+		m.input.setBindings(msg)
 		return true, false
 	case updateBarsMsg:
 		return m.syncBars(msg)
-	case updateLayoutMsg:
-		m.layout = ui.LayoutTree(msg)
+	case ui.LayoutTree:
+		m.layout = msg
 		return true, true
-	case updateConfigMsg:
-		m.inputCtl.setKeepOnSubmit(msg.KeepInput)
+	case ui.Config:
+		m.input.setKeepOnSubmit(msg.KeepInput)
 		m.mouseEnabled = msg.Mouse
 		m.numpadMode = msg.Numpad
 		return true, false
@@ -195,7 +195,7 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 		return changed, changed && m.layoutPlan.autoPanes[ui.OutputPaneName]
 
 	// Pane buffer content. Placement and visibility are layout-tree state
-	// and arrive as updateLayoutMsg instead.
+	// and arrive as ui.LayoutTree instead.
 	case paneWriteMsg:
 		m.pane(msg.name).write(msg.text)
 		return true, m.layoutPlan.autoPanes[msg.name]
@@ -204,39 +204,31 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 		p := m.pane(msg.name)
 		p.clear()
 		p.write(msg.text)
-		// Clearing output can also close search and resize the input area.
-		return true, msg.name == ui.OutputPaneName || m.layoutPlan.autoPanes[msg.name]
+		return true, m.layoutPlan.autoPanes[msg.name]
 	case paneClearMsg:
 		m.dropOutputSearch(msg.name)
 		if p, ok := m.panes[msg.name]; ok {
 			p.clear()
 		}
-		return true, msg.name == ui.OutputPaneName || m.layoutPlan.autoPanes[msg.name]
+		return true, m.layoutPlan.autoPanes[msg.name]
 
 	// Input control
-	case showPickerMsg:
-		before := m.input.layoutState()
-		m.inputCtl.showPicker(ui.PickerOptions(msg))
-		return true, before != m.input.layoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
-	case showSearchMsg:
-		before := m.input.layoutState()
-		m.inputCtl.showSearch(ui.SearchOptions(msg))
-		return true, before != m.input.layoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+	case ui.PickerOptions:
+		m.input.showPicker(msg)
+		return true, false
+	case ui.SearchOptions:
+		m.input.showSearch(msg)
+		return true, false
 	case setInputMsg:
-		before := m.input.layoutState()
-		m.inputCtl.rev = msg.rev
-		m.inputCtl.setText(msg.text)
-		return true, before != m.input.layoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+		m.input.setText(msg.text, msg.rev)
+		return true, false
 	case setInputSubmissionMsg:
-		before := m.input.layoutState()
-		m.inputCtl.rev = msg.rev
-		m.inputCtl.setSubmission(msg.submission)
-		return true, before != m.input.layoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+		m.input.setSubmission(msg.submission, msg.rev)
+		return true, false
 
 	// Input primitives (from Lua)
-	case inputSetCursorMsg:
-		m.inputCtl.rev = msg.rev
-		m.input.setCursor(msg.pos)
+	case setInputCursorMsg:
+		m.input.setCursor(msg.pos, msg.rev)
 		return true, false
 
 	// Clipboard (from Lua). OSC 52 asks the terminal emulator to set
@@ -300,7 +292,8 @@ func (m *model) dropOutputSearch(name string) {
 		return
 	}
 	if m.input.overlay == overlaySearch {
-		m.inputCtl.closeSearch(false)
+		m.input.hideSearch()
+		m.notifySession(ui.SearchStateChangedMsg(false))
 	}
 	m.searchView = searchViewState{}
 }
@@ -357,12 +350,12 @@ func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	}
 	switch msg.Button {
 	case tea.MouseWheelUp:
-		if !m.inputCtl.selectOlderSearch() {
+		if !m.input.selectOlderSearch() {
 			m.clearCommittedSearchFocus()
 			m.output.scrollUp(wheelScrollLines)
 		}
 	case tea.MouseWheelDown:
-		if !m.inputCtl.selectNewerSearch() {
+		if !m.input.selectNewerSearch() {
 			m.clearCommittedSearchFocus()
 			m.output.scrollDown(wheelScrollLines)
 		}
@@ -484,27 +477,25 @@ func (m *model) applySearchPosition(geometryChanged bool) {
 	if !state.positionPending && !(m.input.overlay == overlaySearch && geometryChanged) {
 		return
 	}
-	if state.restore != nil {
-		m.output.restoreScroll(*state.restore)
+	if state.restore {
+		m.output.restoreScroll(state.snapshot)
 	} else if state.focus != nil {
 		m.output.centerOn(state.focus.seq, state.focus.col())
 	}
-	state.positionPending, state.restore = false, nil
+	state.positionPending, state.restore = false, false
 }
 
 // previewSearch centers and highlights the selected match; with no
 // match it returns the output window to the pre-search position.
 func (m *model) previewSearch(match searchMatch, ok bool) {
 	m.searchView.positionPending = true
-	m.searchView.restore = nil
+	m.searchView.restore = !ok
 	if ok {
 		m.searchView.focus = &match
 		m.output.setHighlight(match.seq, match.ranges)
 	} else {
 		m.searchView.focus = nil
 		m.output.clearHighlight()
-		snapshot := m.searchView.snapshot
-		m.searchView.restore = &snapshot
 	}
 }
 
@@ -525,8 +516,7 @@ func (m *model) commitSearch() {
 // existed when the navigator opened.
 func (m *model) cancelSearch() {
 	m.searchView.positionPending = true
-	snapshot := m.searchView.snapshot
-	m.searchView.restore = &snapshot
+	m.searchView.restore = true
 	if m.searchView.priorFocus != nil {
 		m.searchView.focus = m.searchView.priorFocus
 		m.output.setHighlight(m.searchView.focus.seq, m.searchView.focus.ranges)

@@ -27,11 +27,9 @@ func (i *inputField) layoutState() inputLayoutState {
 	case overlaySearch:
 		state.results = i.search.resultHeight()
 		return state
-	case overlayPickerModal:
+	case overlayPickerModal, overlayPickerInline:
 		state.results = i.picker.resultHeight()
 		return state
-	case overlayPickerInline:
-		state.results = i.picker.resultHeight()
 	}
 	state.draft = i.draft
 	if i.draft {
@@ -79,15 +77,14 @@ func (i *inputField) outerBorders(width, height int) borderEdges {
 	if width <= 0 || height <= 0 {
 		return 0
 	}
-	top, bottom := height >= 3, height >= 2
-	if i.draft {
-		top, bottom = height >= 2, height >= 3
-	}
-	if i.overlay != overlayNone {
+	var top, bottom bool
+	switch {
+	case i.overlay != overlayNone:
 		top, bottom = height >= 5, height >= 3
-		if i.overlay == overlayPickerInline && i.draft {
-			bottom = height >= 4
-		}
+	case i.draft:
+		top, bottom = height >= 2, height >= 3
+	default:
+		top, bottom = height >= 3, height >= 2
 	}
 	var edges borderEdges
 	if top {
@@ -105,6 +102,90 @@ func (i *inputField) separatorRow(width, height int) int {
 	return i.layout(width, height).separator
 }
 
+func (i *inputField) minimumSize() image.Point {
+	return image.Pt(3, 1)
+}
+
+// measureHeight does not resize the draft editor or its children.
+func (i *inputField) measureHeight(width, limit int) int {
+	switch i.overlay {
+	case overlaySearch:
+		// Matching rows, help, an internal separator, and the query field.
+		return min(limit, i.search.resultHeight()+3)
+	case overlayPickerModal, overlayPickerInline:
+		// Results, an internal separator, and the query or command line.
+		return min(limit, i.picker.resultHeight()+2)
+	}
+	if i.draft {
+		return min(i.editor.measureRows(width), limit)
+	}
+	return min(1, limit)
+}
+
+// setSize applies the allocated content size.
+func (i *inputField) setSize(width, height int) {
+	i.width = width
+	i.height = height
+	i.scrollToCursor()
+}
+
+// scrollToCursor updates the local window even when outer geometry is reused.
+func (i *inputField) scrollToCursor() {
+	if i.width <= 0 || i.height <= 0 || i.overlay == overlaySearch {
+		return
+	}
+	if i.draft {
+		layout := i.editor.layout(i.width)
+		i.editor.topRow = i.draftTopRow(layout, i.layout(i.width, i.height).body.Dy())
+		return
+	}
+	i.editor.leftCol = i.lineLeftCol(i.editor.layout(unwrapped))
+}
+
+// view draws within the allocated size; unallocated input has no content.
+func (i *inputField) view() string {
+	if i.width <= 0 || i.height <= 0 {
+		return ""
+	}
+	plan := i.layout(i.width, i.height)
+	rows := make([]string, i.height)
+	switch i.overlay {
+	case overlaySearch:
+		if !plan.results.Empty() {
+			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.search.resultLines(plan.results.Dx(), plan.results.Dy()))
+		}
+		if plan.help >= 0 {
+			rows[plan.help] = i.search.footerLine(i.width, i.keys.Hint("cancel"))
+		}
+		if !plan.body.Empty() {
+			rows[plan.body.Min.Y] = i.search.queryLine(plan.body.Dx())
+		}
+	case overlayPickerModal:
+		if !plan.results.Empty() {
+			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.picker.resultRows(plan.results.Dx(), plan.results.Dy()))
+		}
+		if !plan.body.Empty() {
+			rows[plan.body.Min.Y] = i.picker.queryLine(plan.body.Dx())
+		}
+	case overlayPickerInline:
+		if !plan.results.Empty() {
+			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.picker.resultRows(plan.results.Dx(), plan.results.Dy()))
+		}
+		if !plan.body.Empty() {
+			rows[plan.body.Min.Y] = i.lineRow()
+		}
+	default:
+		if i.draft {
+			copy(rows[plan.body.Min.Y:plan.body.Max.Y], i.draftRows(plan.body.Dy()))
+		} else if !plan.body.Empty() {
+			// The command line draws one editable row; layout supplies its borders.
+			rows[plan.body.Min.Y] = i.lineRow()
+		}
+	}
+	// Decorations are rendered once by the renderer, after all content.
+	return strings.Join(rows, "\n")
+}
+
 // label places styled text over a horizontal rule. position is relative to
 // the content rectangle. Outside-border labels use rows -1 and height;
 // the renderer places them only when the corresponding border exists.
@@ -116,29 +197,23 @@ type label struct {
 // labels supplies current styled text at the applied size. It uses the same
 // content geometry as view without changing placement or navigation state.
 func (i *inputField) labels() []label {
-	if i.width <= 0 || i.height <= 0 || !i.draft || i.overlay == overlaySearch || i.overlay == overlayPickerModal {
+	if i.width <= 0 || i.height <= 0 || !i.draft || i.overlay != overlayNone {
 		return nil
-	}
-	headerRow := -1
-	if i.overlay == overlayPickerInline {
-		headerRow = i.separatorRow(i.width, i.height)
 	}
 	header, toggle, footer := i.draftLabels(i.editor.lines(), i.width-4)
 	var labels []label
-	if i.overlay != overlayPickerInline || headerRow >= 0 {
-		modeStyle := i.styles.inputText
-		if i.submissionMode == input.ModeVerbatim {
-			modeStyle = i.styles.warning
-		}
-		if header != "" {
-			labels = append(labels, label{position: image.Pt(1, headerRow), text: modeStyle.Render(" " + header + " ")})
-		}
-		if toggle != "" {
-			labels = append(labels, label{
-				position: image.Pt(i.width-3-ansi.StringWidth(toggle), headerRow),
-				text:     i.styles.muted.Render(" " + toggle + " "),
-			})
-		}
+	modeStyle := i.styles.inputText
+	if i.submissionMode == input.ModeVerbatim {
+		modeStyle = i.styles.warning
+	}
+	if header != "" {
+		labels = append(labels, label{position: image.Pt(1, -1), text: modeStyle.Render(" " + header + " ")})
+	}
+	if toggle != "" {
+		labels = append(labels, label{
+			position: image.Pt(i.width-3-ansi.StringWidth(toggle), -1),
+			text:     i.styles.muted.Render(" " + toggle + " "),
+		})
 	}
 	if footer != "" {
 		hintStyle := i.styles.muted

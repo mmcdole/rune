@@ -341,7 +341,7 @@ func (s *Session) setInputCursor(pos int) {
 	pos = input.ClampByteCursor(s.currentInput, pos)
 	s.currentCursor = pos
 	s.inputRev++
-	s.ui.InputSetCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
+	s.ui.SetInputCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
 }
 
 // startup boots the first VM as one presentation transaction, like the event

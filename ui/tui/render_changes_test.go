@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -31,8 +32,8 @@ func TestAppearanceChangesReuseLayout(t *testing.T) {
 		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToBottom},
 		tea.MouseWheelMsg{Button: tea.MouseWheelUp},
 		tea.MouseWheelMsg{Button: tea.MouseWheelDown},
-		updateBindsMsg{},
-		updateConfigMsg{Mouse: true, Numpad: true},
+		input.Bindings{},
+		ui.Config{Mouse: true, Numpad: true},
 		renderTick{},
 	} {
 		before := m.layouts
@@ -48,7 +49,7 @@ func TestAppearanceChangesReuseLayout(t *testing.T) {
 		if view.Content != m.screen {
 			t.Fatalf("%T reused layout produced a stale or misplaced view", msg)
 		}
-		if _, ok := msg.(updateConfigMsg); ok && (view.MouseMode != tea.MouseModeCellMotion || !view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes) {
+		if _, ok := msg.(ui.Config); ok && (view.MouseMode != tea.MouseModeCellMotion || !view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes) {
 			t.Fatal("config update did not apply terminal options")
 		}
 	}
@@ -176,9 +177,9 @@ func TestInputNavigationReusesLayout(t *testing.T) {
 			case "draft":
 				m.Update(setInputMsg{text: strings.Repeat("one two three\n", 20)})
 			case "picker":
-				m.Update(showPickerMsg{Items: pickerTestItems})
+				m.Update(ui.PickerOptions{Items: pickerTestItems})
 			case "search":
-				m.Update(showSearchMsg{Query: "north"})
+				m.Update(ui.SearchOptions{Query: "north"})
 			}
 			for _, key := range []rune{tea.KeyLeft, tea.KeyRight, tea.KeyUp, tea.KeyDown, tea.KeyF12} {
 				before := m.layouts
@@ -211,11 +212,11 @@ func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 				setInputMsg{text: strings.Repeat("numbered draft line\n", 20)},
 				ctrlPress(tea.KeyHome), keyPress(tea.KeyDown), keyPress(tea.KeyDown),
 				ctrlPress(tea.KeyEnd), keyPress(tea.KeyUp), keyPress(tea.KeyUp),
-				inputSetCursorMsg{pos: 0}, keyPress(tea.KeyDown), keyPress(tea.KeyUp),
+				setInputCursorMsg{pos: 0}, keyPress(tea.KeyDown), keyPress(tea.KeyUp),
 				keyPress(tea.KeyBackspace), keyPress(tea.KeyEsc), keyPress(tea.KeyEsc),
-				showPickerMsg{Items: pickerTestItems}, textPress("disconnect"),
+				ui.PickerOptions{Items: pickerTestItems}, textPress("disconnect"),
 				keyPress(tea.KeyBackspace), keyPress(tea.KeyEsc),
-				showSearchMsg{Query: "north"}, keyPress(tea.KeyUp),
+				ui.SearchOptions{Query: "north"}, keyPress(tea.KeyUp),
 				textPress(" missing"), keyPress(tea.KeyEsc),
 			}
 			for _, msg := range messages {

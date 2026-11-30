@@ -103,8 +103,8 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 			min:  minimum(child, axis),
 			max:  nodeMaximum(child.node),
 		}
-		if track.size.Kind == ui.LayoutSizeAuto {
-			track.auto = m.preferred(child, axis, cross)
+		if axis == axisVertical && track.size.Kind == ui.LayoutSizeAuto {
+			track.auto = m.preferredHeight(child, cross)
 		}
 		tracks[i] = track
 	}
@@ -218,13 +218,12 @@ func interactionMinimum(node *resolvedNode, axis splitAxis) int {
 	return minSize
 }
 
-func (m *model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
+func (m *model) preferredHeight(node *resolvedNode, width int) int {
 	if node.widget != nil {
-		return m.leafPreferred(node, axis, cross)
+		return m.leafPreferredHeight(node, width)
 	}
 
-	direction := nodeAxis(node.node)
-	if direction == axis {
+	if nodeAxis(node.node) == axisVertical {
 		total := boundarySpace(node.boundaries)
 		for _, child := range node.children {
 			desired := 0
@@ -235,9 +234,9 @@ func (m *model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
 				// An auto container asks every non-fixed child for its
 				// intrinsic preference. Fraction and percent rules take
 				// effect later if the container is assigned a different size.
-				desired = m.preferred(child, axis, cross)
+				desired = m.preferredHeight(child, width)
 			}
-			desired = max(desired, minimum(child, axis))
+			desired = max(desired, minimum(child, axisVertical))
 			if maximum := nodeMaximum(child.node); maximum > 0 {
 				desired = min(desired, maximum)
 			}
@@ -249,31 +248,17 @@ func (m *model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
 	// A row's preferred height depends on the widths assigned to its children;
 	// wrapped input, search, and multiline widgets are then measurable side by
 	// side.
-	if axis == axisVertical && direction == axisHorizontal {
-		widths := m.allocateChildren(node, max(0, cross), axisHorizontal, 1).sizes
-		preferred := 0
-		for i, child := range node.children {
-			preferred = max(preferred, m.preferred(child, axisVertical, widths[i]))
-		}
-		return preferred
-	}
-
-	// Widgets do not expose a preferred-width contract. Layout validation rejects
-	// auto-sized children of rows, so recursive cross-axis measurement uses only
-	// intrinsic minima.
+	widths := m.allocateChildren(node, max(0, width), axisHorizontal, 1).sizes
 	preferred := 0
-	for _, child := range node.children {
-		preferred = max(preferred, intrinsicMinimum(child, axis))
+	for i, child := range node.children {
+		preferred = max(preferred, m.preferredHeight(child, widths[i]))
 	}
 	return preferred
 }
 
-func (m *model) leafPreferred(leaf *resolvedNode, axis splitAxis, cross int) int {
-	if axis != axisVertical {
-		return 1
-	}
+func (m *model) leafPreferredHeight(leaf *resolvedNode, width int) int {
 	insets := leaf.edges | leaf.shared
-	contentWidth := max(1, max(0, cross)-countEdges(insets, borderLeft|borderRight))
+	contentWidth := max(1, max(0, width)-countEdges(insets, borderLeft|borderRight))
 	borderRows := countEdges(insets, borderTop|borderBottom)
 	limit := ui.MaxLayoutCells
 	if m.height > 0 {

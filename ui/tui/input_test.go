@@ -59,14 +59,14 @@ func TestInputRenderingHonorsAllocation(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			in := newTestInput(80)
 			in.setValue("say 世界")
-			if mode != "normal" {
+			if mode == "draft" {
 				in.openDraftEditor("say 世界\nsay e\u0301", 0)
 			}
 			switch mode {
 			case "inline", "modal":
 				in.showPicker(ui.PickerOptions{Inline: mode == "inline", Items: []ui.PickerItem{{Text: "世界"}}})
 			case "search":
-				in.showSearch("世界", searchScope{})
+				in.showSearch(ui.SearchOptions{Query: "世界"})
 			}
 			for _, width := range []int{-1, 0, 1, 2, 3, 10, 80} {
 				for _, height := range []int{-1, 0, 1, 2, 3, 10} {
@@ -81,14 +81,13 @@ func TestInputRenderingHonorsAllocation(t *testing.T) {
 						} else if rows := len(strings.Split(in.view(), "\n")); rows != height {
 							t.Fatalf("rendered %d rows, want allocated height %d", rows, height)
 						}
-						if (mode == "normal" || mode == "modal" || mode == "search" || width <= 0 || height <= 0) && len(labels) != 0 {
+						if (mode != "draft" || width <= 0 || height <= 0) && len(labels) != 0 {
 							t.Fatalf("inactive or unallocated draft has labels: %+v", labels)
 						}
 						for _, lbl := range labels {
-							onRule := lbl.position.Y == -1 || lbl.position.Y == height ||
-								(geometry >= 0 && lbl.position.Y == geometry)
+							onRule := lbl.position.Y == -1 || lbl.position.Y == height
 							if !onRule || lbl.position.X < 0 || lbl.position.X+lipgloss.Width(lbl.text) > width {
-								t.Fatalf("label %+v is outside its border or separator", lbl)
+								t.Fatalf("label %+v is outside its border", lbl)
 							}
 						}
 					})
@@ -177,7 +176,7 @@ func TestInputValueAndCursorRoundTrip(t *testing.T) {
 	if in.value() != "hello world" {
 		t.Errorf("value = %q", in.value())
 	}
-	in.setCursor(5)
+	in.setCursor(5, 0)
 	if in.position() != 5 {
 		t.Errorf("position = %d, want 5", in.position())
 	}
@@ -196,7 +195,7 @@ func TestInputSetCursorReleasesWholeLineSelection(t *testing.T) {
 	in.setValue("north")
 	in.selectAll()
 
-	in.setCursor(2)
+	in.setCursor(2, 0)
 
 	if in.selected {
 		t.Fatal("moving the cursor left the whole line selected")
@@ -226,7 +225,7 @@ func TestInputSelectionReplacementUsesExactDeleteChords(t *testing.T) {
 			in.setValue("north east")
 			in.selectAll()
 
-			in.handleKey(tt.key)
+			in.handleEditKey(tt.key)
 
 			if got := in.value(); got != tt.want {
 				t.Fatalf("input value = %q, want %q", got, tt.want)
@@ -341,7 +340,7 @@ func TestConstrainedModalPickerPreservesFocus(t *testing.T) {
 
 func TestConstrainedSearchKeepsActiveQueryVisible(t *testing.T) {
 	in := newTestInput(24)
-	in.showSearch("thief", searchScope{})
+	in.showSearch(ui.SearchOptions{Query: "thief"})
 
 	for _, height := range []int{1, 2} {
 		in.setSize(24, height)
@@ -405,7 +404,7 @@ func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
 	s := newSearch(buf, styles)
 	in := newInputField(styles, s)
 	in.setValue("COMMAND-DRAFT")
-	in.showSearch("thief", searchScope{})
+	in.showSearch(ui.SearchOptions{Query: "thief"})
 	in.setSize(60, in.measureHeight(60, ui.MaxLayoutCells))
 
 	view := text.StripANSI(in.view())
@@ -441,11 +440,11 @@ func TestCommandLineScrollsHorizontallyToKeepCursorVisible(t *testing.T) {
 	if got := visible(); got != "> jklmnop" {
 		t.Fatalf("cursor at end shows %q, want the tail", got)
 	}
-	in.setCursor(12) // still inside the window: it must not move
+	in.setCursor(12, 0) // still inside the window: it must not move
 	if got := visible(); got != "> jklmnop" {
 		t.Fatalf("cursor inside window shows %q, want the same window", got)
 	}
-	in.setCursor(0)
+	in.setCursor(0, 0)
 	if got := visible(); got != "> abcdefgh" {
 		t.Fatalf("cursor at start shows %q, want the head", got)
 	}
@@ -461,7 +460,7 @@ func TestCommandLineLeavesMultilineKeysToTheController(t *testing.T) {
 	for _, key := range []tea.KeyPressMsg{
 		{Code: tea.KeyTab}, {Code: tea.KeyUp}, {Code: tea.KeyDown}, {Code: tea.KeyPgUp},
 	} {
-		if in.handleKey(key) {
+		if in.handleEditKey(key) {
 			t.Fatalf("%s was handled by the command line", key)
 		}
 	}
@@ -473,8 +472,8 @@ func TestCommandLineLeavesMultilineKeysToTheController(t *testing.T) {
 func TestDeleteWordForward(t *testing.T) {
 	in := newTestInput(40)
 	in.setValue("cast fire ball")
-	in.setCursor(5)
-	in.handleKey(tea.KeyPressMsg{Code: 'd', Mod: tea.ModAlt})
+	in.setCursor(5, 0)
+	in.handleEditKey(tea.KeyPressMsg{Code: 'd', Mod: tea.ModAlt})
 	if got := in.value(); got != "cast ball" {
 		t.Fatalf("Alt+D left %q, want %q", got, "cast ball")
 	}

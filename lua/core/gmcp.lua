@@ -69,10 +69,10 @@ rune.gmcp = registry:expose()
 -- Returns a handle with :enable/:disable/:remove.
 function rune.gmcp.on(package, handler, opts)
     if type(package) ~= "string" then
-        error("rune.gmcp.on: package must be a string", 2)
+        rune._raise("rune.gmcp.on: package must be a string")
     end
     if type(handler) ~= "function" then
-        error("rune.gmcp.on: handler must be a function", 2)
+        rune._raise("rune.gmcp.on: handler must be a function")
     end
     return registry:add({
         package = package:lower(),
@@ -93,17 +93,13 @@ function rune.gmcp.send(package, data)
 end
 
 -- Send with a pre-encoded JSON string (no validation). Debug tool.
-function rune.gmcp.send_raw(package, raw)
-    return rune._gmcp.send_raw(package, raw)
-end
+rune.gmcp.send_raw = rune._gmcp.send_raw
 
 -- True while GMCP is negotiated on the current connection. Queried
 -- live from Go rather than cached here: negotiation is connection-
 -- lifetime state, and a VM-lifetime copy would go stale across
 -- /reload (the gmcp_enabled edge fires once per connection).
-function rune.gmcp.is_enabled()
-    return rune._gmcp.is_active()
-end
+rune.gmcp.is_enabled = rune._gmcp.is_active
 
 -- Subscribe to server packages ("Char", "Room", ...). Takes effect
 -- immediately when GMCP is up, otherwise at the next handshake.

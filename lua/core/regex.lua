@@ -17,9 +17,7 @@ rune.regex = {}
 local reported = {}
 
 -- Returns Regex userdata with :match(text) method, or nil + error
-function rune.regex.compile(pattern)
-    return rune._regex.compile(pattern)
-end
+rune.regex.compile = rune._regex.compile
 
 -- Returns true, or nil + error message.
 function rune.regex.validate(pattern)

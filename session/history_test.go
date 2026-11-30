@@ -61,10 +61,4 @@ func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 			t.Fatalf("structured history[%d] = %+v, want %+v", i, got[i], want[i])
 		}
 	}
-
-	// Callers receive a copy, not Session's canonical backing slice.
-	got[0] = input.Command("mutated")
-	if host.GetHistoryEntries()[0].Text != "same" {
-		t.Fatal("GetHistoryEntries exposed mutable Session storage")
-	}
 }

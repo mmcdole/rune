@@ -41,7 +41,20 @@ local yellow, gray = rune.style.yellow, rune.style.gray
 -- active flags when it has moved.
 local changes = 0
 
-local registry = rune._registry.new{
+-- Open spans: data table ref -> {lines, pieces, matches}. Module
+-- state, so /reload drops any in-progress span with the VM.
+local open = {}
+local registry
+
+local function drop_inactive_spans()
+    for data in pairs(open) do
+        if not registry:active(data) then
+            open[data] = nil
+        end
+    end
+end
+
+registry = rune._registry.new{
     kind = "trigger",
     options = {
         priority = "number",
@@ -52,7 +65,12 @@ local registry = rune._registry.new{
         span = "table",
     },
     index_by = "on", -- one list per pass
-    on_change = function() changes = changes + 1 end,
+    on_change = function()
+        changes = changes + 1
+        if next(open) ~= nil then
+            drop_inactive_spans()
+        end
+    end,
 }
 
 local function parse_span(span_opt, on, api)
@@ -61,9 +79,6 @@ local function parse_span(span_opt, on, api)
     end
     if on ~= "output" then
         rune._raise(api .. ': span requires on = "output"')
-    end
-    if type(span_opt) ~= "table" then
-        rune._raise(api .. ": span must be a table")
     end
     local to = span_opt.to
     if to ~= nil then
@@ -102,16 +117,10 @@ local function create_trigger(pattern, action, opts, mode)
     if action_type ~= "function" and action_type ~= "string" and action ~= nil then
         rune._raise(api .. ": action must be a function, string, or nil")
     end
-    if opts ~= nil and type(opts) ~= "table" then
-        rune._raise(api .. ": opts must be a table")
-    end
-    opts = opts or {}
+    opts = registry:validate_options(opts, api)
 
-    local on = opts.on
-    if on == nil then
-        on = "output"
-    end
-    if type(on) ~= "string" or (on ~= "output" and on ~= "prompt") then
+    local on = opts.on or "output"
+    if on ~= "output" and on ~= "prompt" then
         rune._raise(api .. ': on must be "output" or "prompt"')
     end
 
@@ -221,18 +230,6 @@ local function trim(s)
     return (s:gsub("%s+$", ""))
 end
 
--- Open spans: data table ref -> {lines, pieces, matches}. Module
--- state, so /reload drops any in-progress span with the VM.
-local open = {}
-
-local function drop_inactive_spans()
-    for data in pairs(open) do
-        if not registry:active(data) then
-            open[data] = nil
-        end
-    end
-end
-
 local function trigger_context(data, matches, line)
     return {
         line = line, -- Line object with :raw() and :clean()
@@ -281,8 +278,6 @@ end
 
 -- Fire and close every open span.
 function rune.trigger._flush_spans()
-    if next(open) == nil then return end
-    drop_inactive_spans()
     if next(open) == nil then return end
     for _, data in ipairs(registry:snapshot()) do
         local span_state = open[data]
@@ -388,9 +383,6 @@ end
 -- when gagged, or the final raw line otherwise.
 local function process(on, line, confirmed)
     local is_output = on == "output"
-    if is_output then
-        drop_inactive_spans()
-    end
 
     local raw_line = line:raw()
     -- The pass is fixed for this line: a trigger action that adds or removes

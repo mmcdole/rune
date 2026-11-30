@@ -24,7 +24,7 @@ func newInlinePickerModel(t *testing.T, dismissOnSpace bool, initial string) (*m
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(*model)
 
-	next, _ = m.Update(showPickerMsg{
+	next, _ = m.Update(ui.PickerOptions{
 		Items: []ui.PickerItem{
 			{Text: "/connect", Value: "/connect"},
 			{Text: "/disconnect", Value: "/disconnect"},
@@ -38,8 +38,8 @@ func newInlinePickerModel(t *testing.T, dismissOnSpace bool, initial string) (*m
 	next, _ = m.Update(setInputMsg{text: initial})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modePickerInline {
-		t.Fatalf("expected inline picker mode after setup, got %v", m.inputCtl.mode())
+	if m.input.mode() != modePickerInline {
+		t.Fatalf("expected inline picker mode after setup, got %v", m.input.mode())
 	}
 	drainPickerCancels(events) // discard setup noise
 	return m, events
@@ -69,8 +69,8 @@ func TestInlinePickerDismissesOnSpace(t *testing.T) {
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modeNormal {
-		t.Fatalf("expected picker to dismiss on space, mode = %v", m.inputCtl.mode())
+	if m.input.mode() != modeNormal {
+		t.Fatalf("expected picker to dismiss on space, mode = %v", m.input.mode())
 	}
 	cancels := drainPickerCancels(events)
 	if len(cancels) != 1 || cancels[0].CallbackID != 1 {
@@ -89,8 +89,8 @@ func TestInlinePickerWithoutDismissOnSpaceKeepsFiltering(t *testing.T) {
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modePickerInline {
-		t.Fatalf("expected picker to stay open, mode = %v", m.inputCtl.mode())
+	if m.input.mode() != modePickerInline {
+		t.Fatalf("expected picker to stay open, mode = %v", m.input.mode())
 	}
 	if cancels := drainPickerCancels(events); len(cancels) != 0 {
 		t.Fatalf("expected no cancel, got %v", cancels)
@@ -105,8 +105,8 @@ func TestInlinePickerNormalTypingKeepsFiltering(t *testing.T) {
 	next, _ := m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modePickerInline {
-		t.Fatalf("expected picker to stay open, mode = %v", m.inputCtl.mode())
+	if m.input.mode() != modePickerInline {
+		t.Fatalf("expected picker to stay open, mode = %v", m.input.mode())
 	}
 	if cancels := drainPickerCancels(events); len(cancels) != 0 {
 		t.Fatalf("expected no cancel, got %v", cancels)
@@ -124,8 +124,8 @@ func TestInlinePickerClosesCleanlyOnEmptiedInput(t *testing.T) {
 	if m.input.value() != "" {
 		t.Fatalf("expected empty input after backspace, got %q", m.input.value())
 	}
-	if m.inputCtl.mode() != modeNormal {
-		t.Fatalf("expected mode reset after input emptied, mode = %v", m.inputCtl.mode())
+	if m.input.mode() != modeNormal {
+		t.Fatalf("expected mode reset after input emptied, mode = %v", m.input.mode())
 	}
 	cancels := drainPickerCancels(events)
 	if len(cancels) != 1 || cancels[0].CallbackID != 1 {
@@ -141,8 +141,8 @@ func TestInlinePickerDismissesOnLuaEditWithSpace(t *testing.T) {
 	next, _ := m.Update(setInputMsg{text: "/connect vikingmud.org 2001"})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modeNormal {
-		t.Fatalf("expected picker to dismiss, mode = %v", m.inputCtl.mode())
+	if m.input.mode() != modeNormal {
+		t.Fatalf("expected picker to dismiss, mode = %v", m.input.mode())
 	}
 	cancels := drainPickerCancels(events)
 	if len(cancels) != 1 || cancels[0].CallbackID != 1 {
@@ -156,7 +156,7 @@ func newTestPicker(maxVisible int, texts ...string) *picker {
 	for i, txt := range texts {
 		items[i] = ui.PickerItem{Text: txt, Value: txt}
 	}
-	p.setItems(items)
+	p.setItems(items, false)
 	return p
 }
 
@@ -276,7 +276,7 @@ func TestPickerRendersUntrustedTextAsOneSafeRow(t *testing.T) {
 	raw := "a\n\x1b]x\a\tz"
 	p := newPicker(5, defaultStyles())
 	p.setHeader("History\n")
-	p.setItems([]ui.PickerItem{{Text: raw, Description: "desc\x00\u202e", Value: raw}})
+	p.setItems([]ui.PickerItem{{Text: raw, Description: "desc\x00\u202e", Value: raw}}, false)
 	p.filter("\n\x1b")
 
 	in := pickerInput(p, 32, ui.MaxLayoutCells)
@@ -301,5 +301,31 @@ func TestPickerRendersUntrustedTextAsOneSafeRow(t *testing.T) {
 	selected, ok := p.selectedItem()
 	if !ok || selected.Value != raw {
 		t.Fatalf("selected value = %q (%v), want exact raw value", selected.Value, ok)
+	}
+}
+
+func TestPickerMatchDescAndQueryEditing(t *testing.T) {
+	items := []ui.PickerItem{
+		{Text: "north", Description: "travel toward mountains", Value: "n"},
+		{Text: "south", Description: "return to town", Value: "s"},
+	}
+
+	in := newTestInput(60)
+	in.showPicker(ui.PickerOptions{Items: items, MatchDesc: false})
+	in.picker.typeText("mount")
+	if _, ok := in.picker.selectedItem(); ok {
+		t.Fatal("picker matched description when MatchDesc was false")
+	}
+
+	in.showPicker(ui.PickerOptions{Items: items, MatchDesc: true})
+	in.picker.typeText("moun")
+	in.picker.typeText("tÉ")
+	in.picker.backspace()
+	if got := in.picker.query; got != "mount" {
+		t.Fatalf("picker query after typeText/backspace = %q, want %q", got, "mount")
+	}
+	sel, ok := in.picker.selectedItem()
+	if !ok || sel.Value != "n" {
+		t.Fatalf("picker selection with MatchDesc = %+v (%v), want north", sel, ok)
 	}
 }

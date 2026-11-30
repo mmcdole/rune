@@ -81,32 +81,35 @@ local function unindex_exact(data)
     data._exact_words = nil
 end
 
+local NONE = {}
+
 local registry = rune._registry.new{
     kind = "alias",
     options = { priority = "number", once = "boolean" },
+    index_by = "mode",
     on_add = function(data)
-        if data.is_exact then
+        if data.mode == "exact" then
             index_exact(data)
         end
     end,
     on_remove = function(data)
-        if data.is_exact then
+        if data.mode == "exact" then
             unindex_exact(data)
         end
     end,
 }
 
 -- Create an alias (internal)
-local function create_alias(pattern, action, opts, is_exact)
-    local api = is_exact and "rune.alias.exact" or "rune.alias.regex"
+local function create_alias(pattern, action, opts, mode)
+    local api = "rune.alias." .. mode
     if type(action) ~= "function" and type(action) ~= "string" then
         rune._raise(api .. ": action must be a function or string")
     end
     return registry:add({
         pattern = pattern,
         action = action,
-        is_exact = is_exact,
-        name = is_exact and pattern or nil, -- an exact alias is named for its phrase
+        mode = mode,
+        name = mode == "exact" and pattern or nil, -- an exact alias is named for its phrase
     }, opts, api)
 end
 
@@ -120,14 +123,14 @@ rune.alias = registry:expose()
 -- and rune.alias.disable("gc") address it by what you typed to make it.
 function rune.alias.exact(phrase, action, opts)
     if type(phrase) ~= "string" then
-        error("rune.alias.exact: phrase must be a string", 2)
+        rune._raise("rune.alias.exact: phrase must be a string")
     end
     local normalized = phrase:gsub("%s+", " ")
     normalized = normalized:gsub("^ ", ""):gsub(" $", "")
     if normalized == "" then
-        error("rune.alias.exact: phrase must contain at least one word", 2)
+        rune._raise("rune.alias.exact: phrase must contain at least one word")
     end
-    return create_alias(normalized, action, opts, true)
+    return create_alias(normalized, action, opts, "exact")
 end
 
 -- Go regexp match on full input line
@@ -135,13 +138,13 @@ end
 -- with the caller's file:line, instead of never matching.
 function rune.alias.regex(pattern, action, opts)
     if type(pattern) ~= "string" then
-        error("rune.alias.regex: pattern must be a string", 2)
+        rune._raise("rune.alias.regex: pattern must be a string")
     end
     local ok, err = rune.regex.validate(pattern)
     if not ok then
-        error("rune.alias.regex: invalid pattern '" .. pattern .. "': " .. tostring(err), 2)
+        rune._raise("rune.alias.regex: invalid pattern '" .. pattern .. "': " .. tostring(err))
     end
-    return create_alias(pattern, action, opts, false)
+    return create_alias(pattern, action, opts, "regex")
 end
 
 -- List all aliases - returns array of {match, mode, name, value, enabled, ...}
@@ -150,7 +153,7 @@ function rune.alias.list()
     local rows = registry:list(function(row, data)
         row.match = data.pattern
         row.value = type(data.action) == "function" and "(function)" or tostring(data.action)
-        row.mode = data.is_exact and "exact" or "regex"
+        row.mode = data.mode
         row.once = data.once
     end)
     local exact, regex = {}, {}
@@ -223,8 +226,8 @@ function rune.alias._process(input)
     end
 
     -- Then try regex aliases (priority order) - uses Go regexp
-    for _, data in ipairs(registry:snapshot()) do
-        if not data.is_exact and registry:active(data) then
+    for _, data in ipairs(registry.indexed.regex or NONE) do
+        if registry:active(data) then
             local matches = rune.regex.match(data.pattern, input)
             if matches then
                 local expansion
@@ -240,6 +243,29 @@ function rune.alias._process(input)
 end
 
 -- Defaults
+
+-- Alias Search (Ctrl+T)
+rune.bind("ctrl+t", function()
+    local aliases = rune.alias.list()
+
+    -- Format for picker
+    local items = {}
+    for _, a in ipairs(aliases) do
+        items[#items + 1] = {
+            text = a.match,
+            desc = a.value,
+            value = a.match,
+        }
+    end
+
+    rune.ui.picker.show({
+        title = "Aliases",
+        items = items,
+        on_select = function(val)
+            rune.input.set(val)
+        end
+    })
+end)
 
 -- /aliases - List all aliases
 rune.command.add("aliases", function()

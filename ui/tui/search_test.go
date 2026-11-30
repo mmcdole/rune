@@ -72,7 +72,7 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 		next, _ := m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
 		m = next.(*model)
 	}
-	next, _ := m.Update(showSearchMsg{Query: "line"})
+	next, _ := m.Update(ui.SearchOptions{Query: "line"})
 	m = next.(*model)
 	if m.input.overlay != overlaySearch || m.layoutPlan.output.Dy() != 1 {
 		t.Fatalf("search setup = active %v output height %d, want true and 1 (shared border)",
@@ -138,7 +138,7 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	// Establish the normal layout, then the shorter no-match navigator. Typing
 	// the query expands it to its five-result maximum in one update.
 	m.View()
-	next, _ = m.Update(showSearchMsg{})
+	next, _ = m.Update(ui.SearchOptions{})
 	m = next.(*model)
 	m.View()
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "thief"})
@@ -161,7 +161,7 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 
 	// A replacement search may preview another row, but cancelling it restores
 	// the previously committed focus from the grouped search lifecycle state.
-	next, _ = m.Update(showSearchMsg{})
+	next, _ = m.Update(ui.SearchOptions{})
 	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(*model)
@@ -176,7 +176,7 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	assertOutputWindowRowHighlighted(t, m.output.view(), "SELECTED thief")
 
 	// Deliberate output window navigation retires the accepted marker.
-	next, _ = m.Update(updateConfigMsg{Mouse: true})
+	next, _ = m.Update(ui.Config{Mouse: true})
 	m = next.(*model)
 	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	m = next.(*model)
@@ -192,7 +192,7 @@ func TestSearchReportsInteractionStateSeparatelyFromScrollState(t *testing.T) {
 	m.width = 80
 	m.height = 24
 
-	next, _ := m.Update(showSearchMsg{})
+	next, _ := m.Update(ui.SearchOptions{})
 	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	_ = next.(*model)
@@ -233,7 +233,7 @@ func TestManualOutputWindowEntryPointsClearCommittedSearchFocus(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newTestModel(t)
 			if tt.mouse {
-				next, _ := m.Update(updateConfigMsg{Mouse: true})
+				next, _ := m.Update(ui.Config{Mouse: true})
 				m = next.(*model)
 			}
 			focus := searchMatch{seq: m.output.scrollback.seq(50)}
@@ -251,13 +251,13 @@ func TestManualOutputWindowEntryPointsClearCommittedSearchFocus(t *testing.T) {
 
 func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	m := newBareModel(t)
-	next, _ := m.Update(updateConfigMsg{Mouse: true})
+	next, _ := m.Update(ui.Config{Mouse: true})
 	m = next.(*model)
 	for _, line := range []string{"thief oldest", "quiet", "thief middle", "quiet", "thief newest"} {
 		m.output.write(line)
 	}
 
-	m.inputCtl.showSearch(ui.SearchOptions{Query: "thief"})
+	m.input.showSearch(ui.SearchOptions{Query: "thief"})
 	newest, ok := m.input.search.selectedMatch()
 	if !ok || newest.stripped != "thief newest" {
 		t.Fatalf("initial selection = (%q, %v), want newest match", newest.stripped, ok)
@@ -459,11 +459,11 @@ func TestSearchOpenPreservesQueryAndTypingReplaces(t *testing.T) {
 	}
 
 	// First rune typed after open replaces the preserved query.
-	s.typeRunes([]rune("g"))
+	s.typeText("g")
 	if s.query != "g" {
 		t.Errorf("query = %q, want %q (pristine replace)", s.query, "g")
 	}
-	s.typeRunes([]rune("uard"))
+	s.typeText("uard")
 	if s.query != "guard" {
 		t.Errorf("query = %q, want %q", s.query, "guard")
 	}
@@ -551,7 +551,7 @@ func TestSearchFreezesCorpusUntilReopen(t *testing.T) {
 
 	// First typing replaces the preserved query and forces a rescan. The row
 	// appended after open must remain outside this search session.
-	s.typeRunes([]rune("thief"))
+	s.typeText("thief")
 	if len(s.matches) != 1 || s.matches[0].stripped != "thief before open" {
 		t.Fatalf("frozen search included later output: %+v", s.matches)
 	}
@@ -648,7 +648,7 @@ func TestSearchInputMeasuredHeight(t *testing.T) {
 		t.Errorf("input height = %d, want 5", got)
 	}
 	s.open("", searchScope{})
-	s.typeRunes([]rune("zzz"))
+	s.typeText("zzz")
 	// Placeholder + help + query field + one internal separator
 	if got := searchInput(s, 60, ui.MaxLayoutCells).measureHeight(60, 100); got != 4 {
 		t.Errorf("input height = %d, want 4", got)

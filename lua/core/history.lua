@@ -29,9 +29,7 @@ end
 
 -- Record Command-mode text without sending it or running input processing.
 -- Go validates the text and applies the normal history storage rules.
-function rune.history.add(cmd)
-    rune._history.add(cmd)
-end
+rune.history.add = rune._history.add
 
 -- Navigation
 

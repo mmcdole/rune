@@ -219,7 +219,7 @@ Bar registrations survive layout replacement but are rebuilt on reload.
 ### 3.2 Key Bindings
 
 - **Registration:** Lua registers a bind: `rune.bind("ctrl+r", fn)`.
-- **Sync:** Session pushes an `input.Bindings` snapshot to the UI (`UpdateBindsMsg`).
+- **Sync:** Session pushes an `input.Bindings` snapshot to the UI.
 - **Naming:** `keyToString` (`ui/tui/keys.go`) gives each press one name that does not depend on the keyboard protocol or numpad mode: numpad keys by physical name, text-typing presses (Shift-only, or Ctrl+Alt as AltGr) by their text, everything else by Bubble Tea's keystroke. `key_encodings_test.go` checks this against raw bytes from each encoding.
 - **Detection:** When a key is pressed, the UI checks this map.
   - **If Bound:** Within the current context, the UI executes named input actions locally or sends callbacks as an `ExecuteBindMsg` to Session. Disabled bindings are consumed.
@@ -241,7 +241,7 @@ The renderer joins Input's separators to surrounding layout dividers.
 **Flow:**
 
 1. Lua calls `rune.ui.picker.show({ items=..., mode="inline" })`.
-2. Session passes `ui.PickerOptions`, including a callback ID, to `UI.ShowPicker`. The TUI wraps those options in a private message for its model.
+2. Session passes `ui.PickerOptions`, including a callback ID, to `UI.ShowPicker`, which sends the options directly to the TUI model.
 3. UI renders the picker.
 4. User selects an item.
 5. UI sends `PickerSelectMsg` (with the ID) back to Session.
@@ -483,7 +483,7 @@ public `rune.input` APIs remain unchanged.
 The draft editor preserves draft structure independently of its submission mode.
 Structured text initially selects Verbatim; an explicit mode choice persists
 for the draft. `rune.bind` registers callbacks and named input actions in one
-registry. The controller resolves the input action once per key from the same
+registry. The input field resolves the input action once per key from the same
 binding snapshot used for callback membership and hints. Modal overlays capture
 keys; the draft editor retains its editing mechanics. Missing core bindings use Go
 recovery defaults; a successful empty snapshot means no bindings.
@@ -496,16 +496,17 @@ later handlers run; final Command replacements must be valid command text.
 
 ### JSON conversion
 
-`lua/json_codec.go` converts JSON text and Go value trees for `rune.json`,
+`lua/api_json.go` converts JSON text and Lua values for `rune.json`,
 GMCP, and durable storage. The public JSON API uses strict validation and
 bounded conversion; GMCP and storage select their existing compatibility
 policy. GMCP still owns raw-control-byte repair and its protocol-specific
 nesting check.
 
 `lua/core/json.lua` owns the public null value and private weak table-kind
-marks. Its Go boundary uses tagged container trees so the existing script
-backend interface can carry nulls and empty arrays without losing their
-identity. Lua scalars cross directly. `lua/api_json.go` adapts those trees to
-the shared codec. Both VM backends use the same implementation; generic
-`script.Tree` conversion and existing GMCP callback values stay unchanged.
+marks. Encoding streams JSON directly from Lua values across `script.TableView`
+in a single pass, consulting the weak marks table and null sentinel without
+building intermediate shadow trees. Decoding uses tagged container trees so the
+script backend interface carries nulls and empty arrays without losing their
+identity. Both VM backends use the same implementation; generic `script.Tree`
+conversion and existing GMCP callback values stay unchanged.
 HTTP carries strings and does not infer a JSON body or response.

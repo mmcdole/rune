@@ -19,7 +19,7 @@ func ttypeIS(answer string) []byte {
 // TestTTYPECycle verifies the MTTS terminal-type cycle: client name,
 // then terminal, then "MTTS <bits>" repeated on further SENDs.
 func TestTTYPECycle(t *testing.T) {
-	h := newHandshake(80, 24)
+	p := NewProtocol(80, 24)
 	send := []byte{cmdSEND}
 
 	want := [][]byte{
@@ -29,7 +29,7 @@ func TestTTYPECycle(t *testing.T) {
 		ttypeIS("MTTS " + strconv.Itoa(mttsPlain)), // stays on MTTS
 	}
 	for i, expected := range want {
-		frame := h.onSubnegotiation(optTTYPE, send)
+		frame := p.ttypeReply(send)
 		if !bytes.Equal(frame, expected) {
 			t.Fatalf("TTYPE SEND #%d: got %v, want %v", i+1, frame, expected)
 		}
@@ -39,12 +39,13 @@ func TestTTYPECycle(t *testing.T) {
 // TestTTYPEReportsTLSBit verifies the MTTS SSL bit is set only on TLS
 // connections - the bits must reflect real capabilities.
 func TestTTYPEReportsTLSBit(t *testing.T) {
-	h := (func() *handshake { h := newHandshake(80, 24); h.setSecure(true); return h })()
+	p := NewProtocol(80, 24)
+	p.secure = true
 	send := []byte{cmdSEND}
 
-	h.onSubnegotiation(optTTYPE, send) // name
-	h.onSubnegotiation(optTTYPE, send) // terminal
-	frame := h.onSubnegotiation(optTTYPE, send)
+	p.ttypeReply(send) // name
+	p.ttypeReply(send) // terminal
+	frame := p.ttypeReply(send)
 
 	want := ttypeIS("MTTS " + strconv.Itoa(mttsPlain|mttsTLS))
 	if !bytes.Equal(frame, want) {
@@ -54,11 +55,11 @@ func TestTTYPEReportsTLSBit(t *testing.T) {
 
 // TestTTYPEIgnoresNonSend verifies garbage subnegotiations produce no reply.
 func TestTTYPEIgnoresNonSend(t *testing.T) {
-	h := newHandshake(80, 24)
-	if frame := h.onSubnegotiation(optTTYPE, []byte{cmdIS, 'x'}); frame != nil {
+	p := NewProtocol(80, 24)
+	if frame := p.ttypeReply([]byte{cmdIS, 'x'}); frame != nil {
 		t.Fatalf("expected no reply to TTYPE IS, got %v", frame)
 	}
-	if frame := h.onSubnegotiation(optTTYPE, nil); frame != nil {
+	if frame := p.ttypeReply(nil); frame != nil {
 		t.Fatalf("expected no reply to empty TTYPE, got %v", frame)
 	}
 }
@@ -66,24 +67,24 @@ func TestTTYPEIgnoresNonSend(t *testing.T) {
 // TestNAWSReportsSizeOnDO verifies DO NAWS gets an immediate
 // big-endian size report and resizes re-send while active.
 func TestNAWSReportsSizeOnDO(t *testing.T) {
-	h := newHandshake(120, 40)
+	p := NewProtocol(120, 40)
 
-	frame := h.onNegotiation(cmdDO, optNAWS)
+	frame, _ := p.applyNegotiation(cmdDO, optNAWS)
 	want := subnegFrame(optNAWS, []byte{0, 120, 0, 40})
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("DO NAWS: got %v, want %v", frame, want)
 	}
 
 	// Resize while active -> immediate report, multi-byte width
-	frame = h.setWindowSize(300, 50)
+	frame = p.SetWindowSize(300, 50)
 	want = subnegFrame(optNAWS, []byte{1, 44, 0, 50}) // 300 = 0x012C
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("resize report: got %v, want %v", frame, want)
 	}
 
 	// DONT NAWS -> resizes go quiet
-	h.onNegotiation(cmdDONT, optNAWS)
-	if frame := h.setWindowSize(100, 30); frame != nil {
+	p.applyNegotiation(cmdDONT, optNAWS)
+	if frame := p.SetWindowSize(100, 30); frame != nil {
 		t.Fatalf("expected no NAWS report after DONT, got %v", frame)
 	}
 }
@@ -91,8 +92,8 @@ func TestNAWSReportsSizeOnDO(t *testing.T) {
 // TestNAWSEscapesIACWidth verifies a size byte of 255 is IAC-escaped
 // inside the subnegotiation (RFC 1073 + telnet framing).
 func TestNAWSEscapesIACWidth(t *testing.T) {
-	h := newHandshake(255, 24)
-	frame := h.onNegotiation(cmdDO, optNAWS)
+	p := NewProtocol(255, 24)
+	frame, _ := p.applyNegotiation(cmdDO, optNAWS)
 
 	// Payload [0, 255, 0, 24] -> 255 doubled on the wire
 	want := []byte{cmdIAC, cmdSB, optNAWS, 0, 255, 255, 0, 24, cmdIAC, cmdSE}
@@ -104,8 +105,8 @@ func TestNAWSEscapesIACWidth(t *testing.T) {
 // TestNAWSDefaultsWhenSizeUnknown verifies a connection that has never
 // seen a resize reports 80x24 instead of 0x0.
 func TestNAWSDefaultsWhenSizeUnknown(t *testing.T) {
-	h := newHandshake(0, 0)
-	frame := h.onNegotiation(cmdDO, optNAWS)
+	p := NewProtocol(0, 0)
+	frame, _ := p.applyNegotiation(cmdDO, optNAWS)
 	want := subnegFrame(optNAWS, []byte{0, 80, 0, 24})
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("default size: got %v, want %v", frame, want)
@@ -115,7 +116,6 @@ func TestNAWSDefaultsWhenSizeUnknown(t *testing.T) {
 // TestCharsetAcceptsUTF8 verifies REQUEST handling: UTF-8 accepted
 // (case-insensitively), otherwise rejected, TTABLE prefix skipped.
 func TestCharsetAcceptsUTF8(t *testing.T) {
-	h := newHandshake(80, 24)
 	accepted := subnegFrame(optCharset, append([]byte{charsetAccepted}, []byte("UTF-8")...))
 	rejected := subnegFrame(optCharset, []byte{charsetRejected})
 
@@ -131,14 +131,14 @@ func TestCharsetAcceptsUTF8(t *testing.T) {
 		{"empty list", []byte{charsetRequest, ';'}, rejected},
 	}
 	for _, c := range cases {
-		frame := h.onSubnegotiation(optCharset, c.request)
+		frame := charsetReply(c.request)
 		if !bytes.Equal(frame, c.want) {
 			t.Errorf("%s: got %v, want %v", c.name, frame, c.want)
 		}
 	}
 
 	// Non-REQUEST subnegotiation -> no reply
-	if frame := h.onSubnegotiation(optCharset, []byte{charsetAccepted}); frame != nil {
+	if frame := charsetReply([]byte{charsetAccepted}); frame != nil {
 		t.Errorf("expected no reply to ACCEPTED, got %v", frame)
 	}
 }
@@ -146,8 +146,8 @@ func TestCharsetAcceptsUTF8(t *testing.T) {
 // TestEnvironSendAllVariables verifies an empty SEND returns every
 // MNES variable with values.
 func TestEnvironSendAllVariables(t *testing.T) {
-	h := newHandshake(80, 24)
-	frame := h.onSubnegotiation(optNewEnviron, []byte{environSEND})
+	p := NewProtocol(80, 24)
+	frame := p.environReply([]byte{environSEND})
 	if frame == nil {
 		t.Fatalf("expected an IS reply")
 	}
@@ -176,7 +176,7 @@ func TestEnvironSendAllVariables(t *testing.T) {
 // echoed with the type they were requested as, and unknown variables
 // come back without a VALUE.
 func TestEnvironSendSpecificVariables(t *testing.T) {
-	h := newHandshake(80, 24)
+	p := NewProtocol(80, 24)
 
 	request := []byte{environSEND, environVAR}
 	request = append(request, []byte("CLIENT_NAME")...)
@@ -185,7 +185,7 @@ func TestEnvironSendSpecificVariables(t *testing.T) {
 	request = append(request, environVAR)
 	request = append(request, []byte("BOGUS")...)
 
-	frame := h.onSubnegotiation(optNewEnviron, request)
+	frame := p.environReply(request)
 	if frame == nil {
 		t.Fatalf("expected an IS reply")
 	}
@@ -258,8 +258,8 @@ func TestEnvironEscapeQuoting(t *testing.T) {
 // dissolves entirely into quoted garbage is treated as an empty SEND:
 // the reply is the full identity set, which is public by design.
 func TestEnvironGarbageRequestGetsSendAll(t *testing.T) {
-	all := newHandshake(80, 24).onSubnegotiation(optNewEnviron, []byte{environSEND})
-	got := newHandshake(80, 24).onSubnegotiation(optNewEnviron,
+	all := NewProtocol(80, 24).environReply([]byte{environSEND})
+	got := NewProtocol(80, 24).environReply(
 		[]byte{environSEND, environESC, environVAR, 'X'})
 	if all == nil || !bytes.Equal(got, all) {
 		t.Fatalf("garbage SEND reply:\n got %v\nwant the send-all reply %v", got, all)
@@ -270,10 +270,10 @@ func TestEnvironGarbageRequestGetsSendAll(t *testing.T) {
 // name carrying a quoted marker byte is echoed with the byte re-quoted,
 // so the reply stays inside the RFC 1572 grammar.
 func TestEnvironReplyRequotesEchoedNames(t *testing.T) {
-	h := newHandshake(80, 24)
+	p := NewProtocol(80, 24)
 	request := []byte{environSEND, environVAR, 'B', environESC, environVAR, 'G'}
 
-	frame := h.onSubnegotiation(optNewEnviron, request)
+	frame := p.environReply(request)
 	want := subnegFrame(optNewEnviron,
 		[]byte{environIS, environVAR, 'B', environESC, environVAR, 'G'})
 	if !bytes.Equal(frame, want) {

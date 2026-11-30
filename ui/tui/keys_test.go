@@ -189,7 +189,7 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 	if !m.output.live {
 		t.Fatal("Home scrolled the output window instead of reaching the input")
 	}
-	if pos := m.inputCtl.input.position(); pos != 0 {
+	if pos := m.input.position(); pos != 0 {
 		t.Fatalf("Home left cursor at %d, want 0", pos)
 	}
 
@@ -198,7 +198,7 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 	if !m.output.live {
 		t.Fatal("End scrolled the output window instead of reaching the input")
 	}
-	if pos := m.inputCtl.input.position(); pos != len(typed) {
+	if pos := m.input.position(); pos != len(typed) {
 		t.Fatalf("End left cursor at %d, want %d", pos, len(typed))
 	}
 
@@ -213,7 +213,7 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 	if !m.output.live {
 		t.Fatal("Ctrl+End did not return the output window to live")
 	}
-	if got := m.inputCtl.input.value(); got != typed {
+	if got := m.input.value(); got != typed {
 		t.Fatalf("input draft = %q, want %q", got, typed)
 	}
 }

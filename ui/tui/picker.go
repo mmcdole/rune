@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"unicode/utf8"
+
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
@@ -11,6 +13,7 @@ type picker struct {
 	filtered   []ui.PickerItem
 	matches    []fuzzyMatch
 	query      string
+	matchDesc  bool
 	selected   int
 	scrollOff  int
 	maxVisible int
@@ -29,8 +32,9 @@ func newPicker(maxVisible int, styles styleSet) *picker {
 	}
 }
 
-func (p *picker) setItems(items []ui.PickerItem) {
+func (p *picker) setItems(items []ui.PickerItem, matchDesc bool) {
 	p.items = items
+	p.matchDesc = matchDesc
 	p.reset()
 }
 
@@ -39,11 +43,25 @@ func (p *picker) setHeader(header string) {
 }
 
 // filterValue returns the string an item is fuzzy-matched against.
-func filterValue(item ui.PickerItem) string {
-	if item.MatchDesc && item.Description != "" {
+func (p *picker) filterValue(item ui.PickerItem) string {
+	if p.matchDesc && item.Description != "" {
 		return item.Text + " " + item.Description
 	}
 	return item.Text
+}
+
+// typeText appends text to the query and refilters.
+func (p *picker) typeText(s string) {
+	p.filter(p.query + s)
+}
+
+// backspace deletes the last rune of the query and refilters.
+func (p *picker) backspace() {
+	if p.query == "" {
+		return
+	}
+	_, sz := utf8.DecodeLastRuneInString(p.query)
+	p.filter(p.query[:len(p.query)-sz])
 }
 
 // filter updates the filtered list based on query.
@@ -61,7 +79,7 @@ func (p *picker) filter(query string) {
 
 	searchStrings := make([]string, len(p.items))
 	for i, item := range p.items {
-		searchStrings[i] = filterValue(item)
+		searchStrings[i] = p.filterValue(item)
 	}
 
 	rawMatches := fuzzyFilter(query, searchStrings)
@@ -179,7 +197,7 @@ func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matche
 		row.write(" - ", false)
 		descOffset := len(textRunes) + 1
 		for idx, r := range []rune(desc) {
-			row.write(string(r), item.MatchDesc && matchSet[descOffset+idx])
+			row.write(string(r), p.matchDesc && matchSet[descOffset+idx])
 		}
 	}
 	return row.render(width)

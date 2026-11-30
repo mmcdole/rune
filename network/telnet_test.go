@@ -473,18 +473,18 @@ func TestIncompleteIAC(t *testing.T) {
 	}
 }
 
+// Unused 2-byte Telnet IAC commands exercised by parser-ignore tests.
+const (
+	cmdNOP byte = 241 // No operation
+	cmdDM  byte = 242 // Data mark
+	cmdAYT byte = 246 // Are you there
+)
+
 func TestNOPCommand(t *testing.T) {
 	parser := newParser(compatibilityTable{})
 
-	events := parser.receive([]byte{cmdIAC, cmdNOP})
-	if len(events) != 1 {
-		t.Fatalf("Expected 1 event, got %d", len(events))
-	}
-	if events[0].kind != telnetEventIAC {
-		t.Errorf("Expected IAC event, got %v", events[0].kind)
-	}
-	if events[0].command != cmdNOP {
-		t.Errorf("Expected NOP command, got %d", events[0].command)
+	if events := parser.receive([]byte{cmdIAC, cmdNOP}); len(events) != 0 {
+		t.Fatalf("expected NOP to produce no events, got %+v", events)
 	}
 }
 
@@ -494,8 +494,11 @@ func TestStandaloneIACCommandsPreserveFollowingData(t *testing.T) {
 		command byte
 		want    []telnetEvent
 	}{
-		{"DM", cmdDM, []telnetEvent{{kind: telnetEventIAC, command: cmdDM}}},
-		{"AYT", cmdAYT, []telnetEvent{{kind: telnetEventIAC, command: cmdAYT}}},
+		{"GA", cmdGA, []telnetEvent{{kind: telnetEventIAC, command: cmdGA}}},
+		{"EOR", cmdEOR, []telnetEvent{{kind: telnetEventIAC, command: cmdEOR}}},
+		{"NOP", cmdNOP, nil},
+		{"DM", cmdDM, nil},
+		{"AYT", cmdAYT, nil},
 		{"stray SE", cmdSE, nil},
 	}
 

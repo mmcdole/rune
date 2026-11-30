@@ -100,7 +100,9 @@ func (e *Engine) Init() error {
 		e.installType(t)
 	}
 	for _, m := range e.modules {
-		e.installModule(m)
+		if err := e.installModule(m); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -132,7 +134,7 @@ func (e *Engine) closeState() {
 func (e *Engine) RegisterModule(path string, fns map[string]script.GoFunc, fields map[string]any) {
 	e.modules = append(e.modules, moduleDecl{path: path, fns: fns, fields: fields})
 	if e.l != nil {
-		e.installModule(e.modules[len(e.modules)-1])
+		_ = e.installModule(e.modules[len(e.modules)-1])
 	}
 }
 
@@ -165,20 +167,21 @@ func (e *Engine) pushModuleTable(path string, create bool) bool {
 	return true
 }
 
-func (e *Engine) installModule(m moduleDecl) {
+func (e *Engine) installModule(m moduleDecl) error {
 	base := C.lua_gettop(e.l)
 	defer C.lua_settop(e.l, base)
 	e.pushModuleTable(m.path, true)
 	for name, fn := range m.fns {
 		e.pushGoFunction(fn)
-		e.setField(-2, name)
+		e.setFieldRaw(-2, name)
 	}
 	for name, v := range m.fields {
 		if err := e.pushAny(v); err != nil {
-			panic(err)
+			return err
 		}
-		e.setField(-2, name)
+		e.setFieldRaw(-2, name)
 	}
+	return nil
 }
 
 func (e *Engine) installType(t typeDecl) {
@@ -190,9 +193,9 @@ func (e *Engine) installType(t typeDecl) {
 	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
 	for name, fn := range t.methods {
 		e.pushGoFunction(fn)
-		e.setField(-2, name)
+		e.setFieldRaw(-2, name)
 	}
-	e.setField(-2, "__index")
+	e.setFieldRaw(-2, "__index")
 	e.pop(1)
 }
 
@@ -204,9 +207,9 @@ func (e *Engine) SetModuleField(path, key string, value any) {
 	defer C.lua_settop(e.l, base)
 	if e.pushModuleTable(path, true) {
 		if err := e.pushAny(value); err != nil {
-			panic(err)
+			return
 		}
-		e.setField(-2, key)
+		e.setFieldRaw(-2, key)
 	}
 }
 
@@ -244,7 +247,7 @@ func (e *Engine) DoFile(path string) error {
 }
 
 func (e *Engine) extendPackagePath(dir string) func() {
-	e.getGlobal("package")
+	e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
 	if C.lua_type(e.l, -1) != C.LUA_TTABLE {
 		e.pop(1)
 		return func() {}
@@ -253,31 +256,19 @@ func (e *Engine) extendPackagePath(dir string) func() {
 	old := e.toGoString(-1)
 	e.pop(1)
 	e.pushString(dir + "/?.lua;" + old)
-	e.setField(-2, "path")
+	e.setFieldRaw(-2, "path")
 	e.pop(1)
 	return func() {
-		e.getGlobal("package")
+		e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
 		if C.lua_type(e.l, -1) == C.LUA_TTABLE {
 			e.pushString(old)
-			e.setField(-2, "path")
+			e.setFieldRaw(-2, "path")
 		}
 		e.pop(1)
 	}
 }
 
-func (e *Engine) CallModule(module, fn string, nret int, args ...any) ([]script.Result, bool, error) {
-	var results []script.Result
-	found, err := e.CallModuleScoped(module, fn, nret, args, func(vals []script.Value) error {
-		results = make([]script.Result, len(vals))
-		for i, v := range vals {
-			results[i] = v.Result()
-		}
-		return nil
-	})
-	return results, found, err
-}
-
-func (e *Engine) CallModuleScoped(module, fn string, nret int, args []any, consume func([]script.Value) error) (bool, error) {
+func (e *Engine) CallModule(module, fn string, nret int, args []any, consume func([]script.Value) error) (bool, error) {
 	base := int(C.lua_gettop(e.l))
 	defer C.lua_settop(e.l, C.int(base))
 	if !e.pushModuleTable(module, false) {
@@ -293,6 +284,12 @@ func (e *Engine) CallModuleScoped(module, fn string, nret int, args []any, consu
 		if err := e.pushAny(a); err != nil {
 			return true, err
 		}
+	}
+	if nret <= 0 || consume == nil {
+		if err := e.pcall(len(args), 0); err != nil {
+			return true, err
+		}
+		return true, nil
 	}
 	if err := e.pcall(len(args), nret); err != nil {
 		return true, err
@@ -314,7 +311,7 @@ func (e *Engine) CallModuleScoped(module, fn string, nret int, args []any, consu
 func (e *Engine) pcall(nargs, nret int) error {
 	fnPos := int(C.lua_gettop(e.l)) - nargs
 	msgh := 0
-	e.getGlobal("debug")
+	e.getFieldRaw(C.LUA_GLOBALSINDEX, "debug")
 	if C.lua_type(e.l, -1) == C.LUA_TTABLE {
 		e.getFieldRaw(-1, "traceback")
 		C.lua_remove(e.l, -2)
@@ -416,15 +413,9 @@ func (e *Engine) pushString(s string) {
 	C.lua_pushlstring(e.l, (*C.char)(unsafe.Pointer(unsafe.StringData(s))), C.size_t(len(s)))
 }
 
-func (e *Engine) setField(idx int, name string) {
-	cn := C.CString(name)
-	C.lua_setfield(e.l, C.int(idx), cn)
-	C.free(unsafe.Pointer(cn))
-}
-
 // getFieldRaw pushes t[name] with raw access.
 func (e *Engine) getFieldRaw(idx int, name string) {
-	if idx < 0 {
+	if idx < 0 && idx > C.LUA_REGISTRYINDEX {
 		idx = int(C.lua_gettop(e.l)) + idx + 1
 	}
 	e.pushString(name)
@@ -433,18 +424,12 @@ func (e *Engine) getFieldRaw(idx int, name string) {
 
 // setFieldRaw pops the top value and sets t[name] = value with raw access.
 func (e *Engine) setFieldRaw(idx int, name string) {
-	if idx < 0 {
+	if idx < 0 && idx > C.LUA_REGISTRYINDEX {
 		idx = int(C.lua_gettop(e.l)) + idx + 1
 	}
 	e.pushString(name)
 	C.lua_insert(e.l, -2)
 	C.lua_rawset(e.l, C.int(idx))
-}
-
-func (e *Engine) getGlobal(name string) {
-	cn := C.CString(name)
-	C.lua_getfield(e.l, C.LUA_GLOBALSINDEX, cn)
-	C.free(unsafe.Pointer(cn))
 }
 
 func (e *Engine) toGoString(idx int) string {
@@ -483,11 +468,14 @@ func (e *Engine) pushAny(v any) error {
 	case script.Tree:
 		return e.pushTree(val.V)
 	case script.Obj:
+		e.getFieldRaw(C.LUA_REGISTRYINDEX, val.Type)
+		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
+			e.pop(1)
+			return fmt.Errorf("script: unregistered object type %q", val.Type)
+		}
 		block := C.lua_newuserdata(e.l, C.size_t(unsafe.Sizeof(uintptr(0))))
 		*(*cgo.Handle)(block) = cgo.NewHandle(val.Payload)
-		cn := C.CString(val.Type)
-		C.lua_getfield(e.l, C.LUA_REGISTRYINDEX, cn)
-		C.free(unsafe.Pointer(cn))
+		C.lua_insert(e.l, -2)
 		C.lua_setmetatable(e.l, -2)
 	default:
 		return fmt.Errorf("script: unsupported argument type %T", v)

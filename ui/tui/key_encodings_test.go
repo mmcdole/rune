@@ -209,10 +209,10 @@ func TestCapturedKeyNamesMatch(t *testing.T) {
 func TestTextBindFiresInBothNumpadModes(t *testing.T) {
 	for _, raw := range []string{"§", "\x1b[124;130;167u"} {
 		h := newControllerHarness()
-		h.ctl.input.setBindings(input.Bindings{"§": {Enabled: true}})
-		h.ctl.handleKey(decodeKeyPress(t, raw))
-		if binds := h.executeBinds(); !slices.Equal(binds, []ui.ExecuteBindMsg{"§"}) || h.ctl.input.value() != "" {
-			t.Fatalf("%q: binds %v, draft %q", raw, binds, h.ctl.input.value())
+		h.in.setBindings(input.Bindings{"§": {Enabled: true}})
+		h.in.handleKey(decodeKeyPress(t, raw))
+		if binds := h.executeBinds(); !slices.Equal(binds, []ui.ExecuteBindMsg{"§"}) || h.in.value() != "" {
+			t.Fatalf("%q: binds %v, draft %q", raw, binds, h.in.value())
 		}
 	}
 }
@@ -220,11 +220,11 @@ func TestTextBindFiresInBothNumpadModes(t *testing.T) {
 func TestTextInputActionFiresInBothNumpadModes(t *testing.T) {
 	for _, raw := range []string{"!", "\x1b[49;130;33u"} {
 		h := newControllerHarness()
-		h.ctl.input.setBindings(input.Bindings{"!": {Action: "input.toggle_mode", Enabled: true}})
-		before := h.ctl.input.submissionMode
-		h.ctl.handleKey(decodeKeyPress(t, raw))
-		if h.ctl.input.submissionMode == before || h.ctl.input.value() != "" {
-			t.Fatalf("%q: mode stayed %v, draft %q", raw, before, h.ctl.input.value())
+		h.in.setBindings(input.Bindings{"!": {Action: "input.toggle_mode", Enabled: true}})
+		before := h.in.submissionMode
+		h.in.handleKey(decodeKeyPress(t, raw))
+		if h.in.submissionMode == before || h.in.value() != "" {
+			t.Fatalf("%q: mode stayed %v, draft %q", raw, before, h.in.value())
 		}
 	}
 }
@@ -233,11 +233,11 @@ func TestTextInputActionFiresInBothNumpadModes(t *testing.T) {
 // or the bind would again depend on numpad mode.
 func TestTextKeyHasNoPhysicalActionName(t *testing.T) {
 	h := newControllerHarness()
-	h.ctl.input.setBindings(input.Bindings{"shift+1": {Action: "input.toggle_mode", Enabled: true}})
-	before := h.ctl.input.submissionMode
-	h.ctl.handleKey(decodeKeyPress(t, "\x1b[49;130;33u"))
-	if h.ctl.input.submissionMode != before || h.ctl.input.value() != "!" {
-		t.Fatalf("shift+1 action ran: mode %v, draft %q", h.ctl.input.submissionMode, h.ctl.input.value())
+	h.in.setBindings(input.Bindings{"shift+1": {Action: "input.toggle_mode", Enabled: true}})
+	before := h.in.submissionMode
+	h.in.handleKey(decodeKeyPress(t, "\x1b[49;130;33u"))
+	if h.in.submissionMode != before || h.in.value() != "!" {
+		t.Fatalf("shift+1 action ran: mode %v, draft %q", h.in.submissionMode, h.in.value())
 	}
 }
 

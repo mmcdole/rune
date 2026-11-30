@@ -75,8 +75,15 @@ func TestScriptEngineRejectsUnsupportedArguments(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	invoke := func(args ...any) ([]script.Result, error) {
-		results, found, err := vm.CallModule("probe", "target", 3, args...)
+	invoke := func(args ...any) ([]string, error) {
+		var results []string
+		found, err := vm.CallModule("probe", "target", 3, args, func(vals []script.Value) error {
+			results = make([]string, len(vals))
+			for i, v := range vals {
+				results[i] = v.String()
+			}
+			return nil
+		})
 		if !found {
 			t.Fatal("target function missing")
 		}
@@ -97,8 +104,8 @@ func TestScriptEngineRejectsUnsupportedArguments(t *testing.T) {
 		t.Fatalf("call after argument errors: results %v, error %v", results, err)
 	}
 	for i, want := range []string{"first", "second", "last"} {
-		if results[i].String() != want {
-			t.Errorf("result %d = %q, want %q", i, results[i].String(), want)
+		if results[i] != want {
+			t.Errorf("result %d = %q, want %q", i, results[i], want)
 		}
 	}
 }

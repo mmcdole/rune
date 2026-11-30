@@ -10,7 +10,6 @@ type UI interface {
 	// Input/Output
 	Events() <-chan UIEvent
 	Print(text string)
-	Echo(text string)
 	SetPrompt(text string)
 	CommitPrompt(text string)
 	// Draft edits carry Session's revision for that edit. The UI echoes the
@@ -35,7 +34,7 @@ type UI interface {
 	ClearPane(name string)
 
 	// Input primitives. Cursor positions are zero-based rune offsets.
-	InputSetCursor(pos int, rev uint64)
+	SetInputCursor(pos int, rev uint64)
 	OpenEditor(initial string) (string, bool)
 
 	// ScrollPane moves a named pane's scroll position. Lines applies to

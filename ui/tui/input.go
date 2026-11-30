@@ -1,9 +1,6 @@
 package tui
 
 import (
-	"image"
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mmcdole/rune/input"
@@ -19,7 +16,32 @@ const (
 	overlaySearch
 )
 
-// inputField owns editable content and the picker/search overlays.
+// inputMode represents the current input handling mode.
+type inputMode int
+
+const (
+	modeNormal       inputMode = iota // Standard text input
+	modeDraftEditor                   // Lossless structured-text input
+	modePickerModal                   // Modal picker traps all keys
+	modePickerInline                  // Inline picker filters based on input
+	modeSearch                        // Scrollback-search overlay traps all keys
+)
+
+// inputHost is inputField's connection to the owning model. Input routing
+// stays here; Session delivery and output navigation stay with the host.
+type inputHost interface {
+	notifySession(ui.UIEvent)
+	submit(ui.InputSubmittedMsg) bool
+	handleScrollKey(tea.KeyPressMsg) bool
+	openSearch() searchScope
+	previewSearch(searchMatch, bool)
+	commitSearch()
+	cancelSearch()
+}
+
+// inputField owns editable content, picker/search overlays, input transitions,
+// and Session draft synchronization. Overlays and the multiline draft editor
+// are mutually exclusive.
 type inputField struct {
 	keys   input.Bindings
 	editor *editor
@@ -36,10 +58,22 @@ type inputField struct {
 	selected       bool // whole line selected (keep-input resend state)
 	width          int
 	height         int
+
+	// Session-facing interaction state
+	pickerCB      int  // Lua callback ID to settle on close
+	pickerDismiss bool // close inline picker once input contains a space
+	historyRecall bool // unmodified draft restored from history
+	keepOnSubmit  bool // keep_input: keep the sent command selected
+
+	// rev is the latest Session edit applied here. Draft reports carry it so
+	// Session can discard reports that edit already replaced.
+	rev uint64
+
+	host inputHost
 }
 
 // newInputField creates the input widget. search supplies scrollback matches and
-// navigation state; inputField owns rendering, measurement, and decoration.
+// navigation state; inputField owns rendering, measurement, decoration, and routing.
 func newInputField(styles styleSet, search *search) *inputField {
 	if search == nil {
 		panic("newInputField requires a search widget")
@@ -53,12 +87,34 @@ func newInputField(styles styleSet, search *search) *inputField {
 	}
 }
 
-// handleKey applies a local editing key and reports whether it had editing
-// meaning. Unhandled keys belong to the controller (notably plain Enter,
+// mode derives routing from the active widget, never a second mutable state.
+func (i *inputField) mode() inputMode {
+	switch i.overlay {
+	case overlaySearch:
+		return modeSearch
+	case overlayPickerInline:
+		return modePickerInline
+	case overlayPickerModal:
+		return modePickerModal
+	}
+	if i.draft {
+		return modeDraftEditor
+	}
+	return modeNormal
+}
+
+func (i *inputField) notify(ev ui.UIEvent) {
+	if i.host != nil {
+		i.host.notifySession(ev)
+	}
+}
+
+// handleEditKey applies a local editing key and reports whether it had editing
+// meaning. Unhandled keys belong to handleKey (notably plain Enter,
 // Escape, Ctrl+C, and Ctrl+E). Draft editor mode remains sticky until
 // submit/cancel so an edit can never silently change the draft's
 // interpretation.
-func (i *inputField) handleKey(msg tea.KeyPressMsg) bool {
+func (i *inputField) handleEditKey(msg tea.KeyPressMsg) bool {
 	if i.selected {
 		i.resolveSelection(msg)
 	}
@@ -66,19 +122,16 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) bool {
 	if !i.editor.update(msg, i.width, i.draft) {
 		return false
 	}
-	if i.editor.revision == revision {
-		i.scrollToCursor()
-	}
-	i.afterEdit()
+	i.afterEdit(i.editor.revision != revision)
 	return true
 }
 
-// afterEdit dismisses a pending discard and keeps the command line's window
-// on the cursor. Draft text edits get their final width and scroll position from
-// setSize.
-func (i *inputField) afterEdit() {
+// afterEdit dismisses a pending discard and keeps the window on the cursor.
+// Draft text edits defer scrolling to setSize because layout may resize the
+// draft editor first; cursor-only moves and command-line edits scroll now.
+func (i *inputField) afterEdit(textChanged bool) {
 	i.discardPending = false
-	if !i.draft {
+	if !i.draft || !textChanged {
 		i.scrollToCursor()
 	}
 }
@@ -108,88 +161,6 @@ func (i *inputField) deselect() {
 	i.selected = false
 }
 
-// view draws within the allocated size; unallocated input has no content.
-func (i *inputField) view() string {
-	if i.width <= 0 || i.height <= 0 {
-		return ""
-	}
-	plan := i.layout(i.width, i.height)
-	rows := make([]string, i.height)
-	if i.overlay == overlaySearch {
-		if !plan.results.Empty() {
-			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.search.resultLines(plan.results.Dx(), plan.results.Dy()))
-		}
-		if plan.help >= 0 {
-			rows[plan.help] = i.search.footerLine(i.width, i.keys.Hint("cancel"))
-		}
-		if !plan.body.Empty() {
-			rows[plan.body.Min.Y] = i.search.queryLine(plan.body.Dx())
-		}
-		return strings.Join(rows, "\n")
-	}
-	if !plan.results.Empty() {
-		copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.picker.resultRows(plan.results.Dx(), plan.results.Dy()))
-	}
-	if i.overlay == overlayPickerModal {
-		if !plan.body.Empty() {
-			rows[plan.body.Min.Y] = i.picker.queryLine(plan.body.Dx())
-		}
-		return strings.Join(rows, "\n")
-	}
-	if i.draft {
-		copy(rows[plan.body.Min.Y:plan.body.Max.Y], i.draftRows(plan.body.Dy()))
-	} else if !plan.body.Empty() {
-		// The command line draws one editable row; layout supplies its borders.
-		rows[plan.body.Min.Y] = i.lineRow()
-	}
-	// Decorations are rendered once by the renderer, after all content.
-	return strings.Join(rows, "\n")
-}
-
-// setSize applies the allocated content size.
-func (i *inputField) setSize(width, height int) {
-	i.width = width
-	i.height = height
-	i.scrollToCursor()
-}
-
-// Cursor navigation updates the local window even when outer geometry is reused.
-func (i *inputField) scrollToCursor() {
-	if i.width <= 0 || i.height <= 0 || i.overlay == overlaySearch {
-		return
-	}
-	if i.draft {
-		layout := i.editor.layout(i.width)
-		i.editor.topRow = i.draftTopRow(layout, i.layout(i.width, i.height).body.Dy())
-		return
-	}
-	i.editor.leftCol = i.lineLeftCol(i.editor.layout(unwrapped))
-}
-
-func (i *inputField) minimumSize() image.Point {
-	return image.Pt(3, 1)
-}
-
-// measureHeight does not resize the draft editor or its children.
-func (i *inputField) measureHeight(width, limit int) int {
-	if i.overlay == overlaySearch {
-		// Matching rows, help, an internal separator, and the query field.
-		return min(limit, i.search.resultHeight()+3)
-	}
-	if i.overlay == overlayPickerModal {
-		return min(limit, i.picker.resultHeight()+2)
-	}
-
-	h := 1 // the command line
-	if i.draft {
-		h = i.editor.measureRows(width)
-	}
-	if i.overlay == overlayPickerInline {
-		h += i.picker.resultHeight() + 1
-	}
-	return min(h, limit)
-}
-
 // value returns the current input text.
 func (i *inputField) value() string { return i.editor.value() }
 
@@ -205,7 +176,62 @@ func (i *inputField) setValue(s string) {
 		i.enterDraft()
 	}
 	i.editor.set(s, len(s))
-	i.afterEdit()
+	i.afterEdit(true)
+}
+
+// setText applies a Session-owned edit, which Session already mirrors. Lua editing
+// binds (ctrl+u, ctrl+w) change input while the inline picker is open;
+// keep its filter in sync, and close the picker (cancelling its
+// callback) when the input is cleared or enters draft mode.
+func (i *inputField) setText(text string, rev uint64) {
+	i.rev = rev
+	i.closeSearchIfOpen()
+	i.historyRecall = false
+	wasInline := i.overlay == overlayPickerInline
+	i.setValue(text)
+
+	if i.draft {
+		i.closePickerIfOpen()
+		return
+	}
+	if wasInline {
+		i.syncInlineFilter()
+	}
+}
+
+// setSubmission applies a Session-owned history recall.
+// Unlike setText, an explicit command entry exits sticky draft editor mode, while
+// verbatim is forced even for one safe, non-empty physical line.
+func (i *inputField) setSubmission(submission input.Submission, rev uint64) {
+	i.rev = rev
+	i.closeSearchIfOpen()
+	i.closePickerIfOpen()
+	i.historyRecall = true
+	i.reset()
+	i.setSubmissionMode(submission.Mode)
+
+	if submission.Mode == input.ModeVerbatim {
+		i.openDraftEditor(submission.Text, len(submission.Text))
+	} else {
+		i.setValue(submission.Text)
+	}
+}
+
+// setCursor applies a Session-owned cursor update.
+func (i *inputField) setCursor(pos int, rev uint64) {
+	i.rev = rev
+	i.deselect()
+	i.editor.setCursor(pos)
+	i.scrollToCursor()
+}
+
+// setKeepOnSubmit applies the pushed keep_input preference.
+// Turning it off releases the keep-input selection without clearing the draft.
+func (i *inputField) setKeepOnSubmit(on bool) {
+	i.keepOnSubmit = on
+	if !on {
+		i.deselect()
+	}
 }
 
 // cursorEnd moves the cursor to the end.
@@ -216,13 +242,6 @@ func (i *inputField) cursorEnd() {
 
 // position returns the cursor position.
 func (i *inputField) position() int { return i.editor.cursor }
-
-// setCursor sets the cursor position.
-func (i *inputField) setCursor(pos int) {
-	i.deselect()
-	i.editor.setCursor(pos)
-	i.scrollToCursor()
-}
 
 // wordLeft moves the cursor to the start of the previous word.
 func (i *inputField) wordLeft() {
@@ -243,7 +262,7 @@ func (i *inputField) wordRight() {
 func (i *inputField) deleteWordBackward() {
 	i.deselect()
 	i.editor.deleteWordBack()
-	i.afterEdit()
+	i.afterEdit(true)
 }
 
 // reset clears the input and returns to the command line.
@@ -267,6 +286,7 @@ func (i *inputField) setSubmissionMode(mode input.SubmissionMode) {
 // toggleSubmissionMode opens the draft editor when necessary so an explicit mode
 // change is always visible, preserving text, cursor, and selection.
 func (i *inputField) toggleSubmissionMode() {
+	i.closePickerIfOpen()
 	mode := input.ModeVerbatim
 	if i.submissionMode == input.ModeVerbatim {
 		mode = input.ModeCommand
@@ -278,6 +298,8 @@ func (i *inputField) toggleSubmissionMode() {
 // openDraftEditor replaces the active input with a canonical structured draft.
 // It does not submit.
 func (i *inputField) openDraftEditor(text string, cursor int) {
+	i.closeSearchIfOpen()
+	i.closePickerIfOpen()
 	i.enterDraft()
 	i.editor.set(text, cursor)
 }
@@ -306,7 +328,7 @@ func (i *inputField) insertPaste(text string) {
 		i.enterDraft()
 	}
 	i.editor.insert(text)
-	i.afterEdit()
+	i.afterEdit(true)
 }
 
 // confirmDiscard arms the first cancel action and confirms on the second.
@@ -325,7 +347,7 @@ func (i *inputField) continueEditing() {
 }
 
 // canMoveDraftEditorVertically reports whether a one-row vertical move would
-// remain inside the current visual document. Controllers use the boundary to
+// remain inside the current visual document. History recall uses the boundary to
 // hand unmodified recalled entries back to Lua history navigation.
 func (i *inputField) canMoveDraftEditorVertically(delta int) bool {
 	if !i.draft || delta == 0 {
@@ -338,11 +360,24 @@ func (i *inputField) canMoveDraftEditorVertically(delta int) bool {
 	return layout.cursorRow < len(layout.rows)-1
 }
 
-// showPicker displays the picker with items. The picker's session-side
-// state (callback ID, dismiss-on-space) is owned by the input
-// controller; the widget only renders the overlay.
+// showPicker enters the requested picker mode and records the callback
+// to settle when the picker closes.
 func (i *inputField) showPicker(opts ui.PickerOptions) {
-	i.picker.setItems(opts.Items)
+	// Completion/history pickers are single-line concepts. If a script
+	// asks for one while a structured draft is active, settle its callback
+	// immediately instead of layering conflicting input modes.
+	if i.draft {
+		i.notify(ui.PickerSelectMsg{CallbackID: opts.CallbackID, Accepted: false})
+		return
+	}
+	// Picker and search overlays are mutually exclusive; the newcomer
+	// wins, the open search settles as cancelled.
+	i.closeSearchIfOpen()
+	i.closePickerIfOpen()
+
+	i.pickerCB = opts.CallbackID
+	i.pickerDismiss = opts.DismissOnSpace
+	i.picker.setItems(opts.Items, opts.MatchDesc)
 	if opts.Inline {
 		i.overlay = overlayPickerInline
 		i.picker.setHeader("")
@@ -358,23 +393,96 @@ func (i *inputField) showPicker(opts ui.PickerOptions) {
 	i.picker.filter("")
 }
 
-// hidePicker closes the picker.
+// hidePicker closes the picker overlay without notifying Session.
 func (i *inputField) hidePicker() {
 	i.overlay = overlayNone
 	i.picker.reset()
+	i.pickerCB = 0
+	i.pickerDismiss = false
 }
 
-// showSearch opens the search overlay. An empty query keeps the
-// previous search's query (the widget persists across open/close).
-func (i *inputField) showSearch(query string, scope searchScope) {
-	i.search.open(query, scope)
-	i.overlay = overlaySearch
+func (i *inputField) closePickerIfOpen() {
+	if i.overlay == overlayPickerModal || i.overlay == overlayPickerInline {
+		i.closePicker(false, "")
+	}
+}
+
+func (i *inputField) acceptPicker() {
+	if item, ok := i.picker.selectedItem(); ok {
+		i.closePicker(true, item.Value)
+	} else {
+		i.closePicker(false, "")
+	}
+}
+
+// closePicker is the single exit path from either picker mode: resets
+// the mode, hides the overlay, and settles the Lua callback - fired
+// when accepted, cancelled otherwise. Every shown picker must end here
+// or its callback is stranded on the session side.
+func (i *inputField) closePicker(accepted bool, value string) {
+	cb := i.pickerCB
+	i.hidePicker()
+	i.notify(ui.PickerSelectMsg{CallbackID: cb, Value: value, Accepted: accepted})
+}
+
+// showSearch opens the scrollback-search overlay. Unlike the picker
+// there is no callback to settle, so refusing while a structured draft
+// is active is a plain no-op. An open picker settles first: overlays
+// are mutually exclusive and the newcomer wins.
+func (i *inputField) showSearch(opts ui.SearchOptions) {
+	if i.draft {
+		return
+	}
+	i.closePickerIfOpen()
+	if i.overlay != overlaySearch {
+		var scope searchScope
+		if i.host != nil {
+			scope = i.host.openSearch()
+		}
+		i.search.open(opts.Query, scope)
+		i.overlay = overlaySearch
+	} else {
+		i.search.reopen(opts.Query)
+	}
+	i.previewSearch()
 }
 
 // hideSearch closes the search overlay. Query and match state persist
 // in the widget for the next showSearch.
 func (i *inputField) hideSearch() {
 	i.overlay = overlayNone
+}
+
+func (i *inputField) closeSearchIfOpen() {
+	if i.overlay == overlaySearch {
+		i.closeSearch(false)
+	}
+}
+
+// previewSearch centers the output window on the current selection (live
+// preview); with no match it restores the pre-search position so a
+// query edit that empties the result set snaps back.
+func (i *inputField) previewSearch() {
+	if i.host == nil {
+		return
+	}
+	m, ok := i.search.selectedMatch()
+	i.host.previewSearch(m, ok)
+}
+
+// closeSearch is the single exit path from search mode: resets the
+// mode, hides the overlay, and settles the output window exactly once -
+// committed (stay at the match) or cancelled (restore the snapshot).
+func (i *inputField) closeSearch(accepted bool) {
+	i.hideSearch()
+	if i.host == nil {
+		return
+	}
+	if accepted {
+		i.host.commitSearch()
+	} else {
+		i.host.cancelSearch()
+	}
 }
 
 // setBindings installs a registry snapshot used for matching and hints.

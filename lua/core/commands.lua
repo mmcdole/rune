@@ -31,16 +31,16 @@ rune.command = registry:expose()
 -- Add a slash command. Returns its handle.
 function rune.command.add(name, handler, description, opts)
     if type(name) ~= "string" then
-        error("rune.command.add: name must be a string", 2)
+        rune._raise("rune.command.add: name must be a string")
     end
     if name == "" or name:find("%s") then
-        error("rune.command.add: name must be a non-empty single word", 2)
+        rune._raise("rune.command.add: name must be a non-empty single word")
     end
     if type(handler) ~= "function" then
-        error("rune.command.add: handler must be a function", 2)
+        rune._raise("rune.command.add: handler must be a function")
     end
     if description ~= nil and type(description) ~= "string" then
-        error("rune.command.add: description must be a string", 2)
+        rune._raise("rune.command.add: description must be a string")
     end
     return registry:add({
         name = name,

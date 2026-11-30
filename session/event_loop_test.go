@@ -53,7 +53,7 @@ func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 		<-done
 
 		echo := slices.IndexFunc(events, func(e string) bool {
-			return strings.HasPrefix(e, "echo:") && strings.Contains(e, "> look")
+			return strings.HasPrefix(e, "print:") && strings.Contains(e, "> look")
 		})
 		first := slices.Index(events, "print:one")
 		if echo < 0 || echo > first {

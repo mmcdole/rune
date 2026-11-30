@@ -288,35 +288,16 @@ func (e *Engine) DoFile(path string) error {
 func (e *Engine) CallModule(
 	module, fn string,
 	nret int,
-	args ...any,
-) ([]script.Result, bool, error) {
-	target, found, err := e.moduleFunction(module, fn)
-	if err != nil || !found {
-		return nil, false, err
-	}
-	values, err := e.callValues(target, nret, args)
-	if err != nil {
-		return nil, true, err
-	}
-	if len(values) == 0 {
-		return nil, true, nil
-	}
-	results := make([]script.Result, len(values))
-	for index, value := range values {
-		results[index] = e.materialize(value)
-	}
-	return results, true, nil
-}
-
-func (e *Engine) CallModuleScoped(
-	module, fn string,
-	nret int,
 	args []any,
 	consume func([]script.Value) error,
 ) (bool, error) {
 	target, found, err := e.moduleFunction(module, fn)
 	if err != nil || !found {
 		return false, err
+	}
+	if nret <= 0 || consume == nil {
+		_, err = e.callValues(target, 0, args)
+		return true, err
 	}
 	values, err := e.callValues(target, nret, args)
 	if err != nil {
@@ -528,17 +509,13 @@ func (e *Engine) wrap(v lua.Value) script.Value {
 	case lua.FunctionKind:
 		return script.OpaqueValue(script.KindFunction)
 	case lua.UserDataKind:
-		return script.OpaqueValue(script.KindObject)
+		if data, ok := v.AsUserData(); ok {
+			return script.ObjectValue(data.Data())
+		}
+		return script.OpaqueValue(script.KindForeign)
 	default:
 		return script.OpaqueValue(script.KindForeign)
 	}
-}
-
-func (e *Engine) materialize(v lua.Value) script.Result {
-	if v.Kind() == lua.TableKind {
-		return script.Result{Kind: script.KindTable}
-	}
-	return e.wrap(v).Result()
 }
 
 // ---------------------------------------------------------------------------
@@ -587,14 +564,6 @@ func (s *callScope) Arg(i int) script.Value {
 	return s.engine.wrap(value)
 }
 
-func (s *callScope) Payload(i int) (any, bool) {
-	data, ok := s.frame.UserData(i - 1)
-	if !ok {
-		return nil, false
-	}
-	return data.Data(), true
-}
-
 func (s *callScope) SetReturn(vals []any) { s.rets = vals }
 
 // Raise unwinds the callback. Lunar's Throw is the same mechanism the seam
@@ -623,6 +592,18 @@ func (t *tableView) Field(name string) script.Value {
 
 func (t *tableView) Index(i int) script.Value {
 	return t.engine.wrap(t.table.RawGetInt(i))
+}
+
+func (t *tableView) Lookup(key script.TableView) script.Value {
+	k, ok := key.(*tableView)
+	if !ok {
+		return script.NilValue()
+	}
+	v, err := t.table.RawGet(k.table.Value())
+	if err != nil {
+		return script.NilValue()
+	}
+	return t.engine.wrap(v)
 }
 
 func (t *tableView) Each(fn func(k, v script.Value) bool) {

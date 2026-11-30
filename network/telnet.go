@@ -11,9 +11,6 @@ const (
 	cmdWONT byte = 252 // Won't use option
 	cmdDO   byte = 253 // Do use option
 	cmdDONT byte = 254 // Don't use option
-	cmdNOP  byte = 241 // No operation
-	cmdDM   byte = 242 // Data mark
-	cmdAYT  byte = 246 // Are you there
 	cmdSB   byte = 250 // Subnegotiation begin
 	cmdSE   byte = 240 // Subnegotiation end
 	cmdIS   byte = 0   // Subnegotiation IS
@@ -195,11 +192,12 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 				state = stateSub
 			case cmdWILL, cmdWONT, cmdDO, cmdDONT:
 				state = stateNeg
+			case cmdGA, cmdEOR:
+				out = append(out, telnetEvent{kind: telnetEventIAC, command: val})
+				state = stateNormal
+				cmdBegin = i + 1
 			default:
-				// A stray SE outside a subnegotiation is ignored.
-				if val != cmdSE {
-					out = append(out, telnetEvent{kind: telnetEventIAC, command: val})
-				}
+				// Ignore other standalone 2-byte IAC commands (NOP, DM, AYT, stray SE, etc.).
 				state = stateNormal
 				cmdBegin = i + 1
 			}
@@ -231,13 +229,11 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 					state = stateNormal
 					cmdBegin = i + 1
 				} else if subOpt == optMCCP2 && mccp2.Remote && mccp2.RemoteState {
-					if ev, ok := p.processSub(buf[cmdBegin:i+1], buf[i+1:]); ok {
-						out = append(out, ev)
-					}
+					out = append(out, telnetEvent{kind: telnetEventCompressStart, data: buf[i+1:]})
 					cmdBegin = len(buf)
 					i = len(buf) - 1 // Will be incremented to len(buf)
 				} else {
-					if ev, ok := p.processSub(buf[cmdBegin:i+1], nil); ok {
+					if ev, ok := p.processSub(buf[cmdBegin : i+1]); ok {
 						out = append(out, ev)
 					}
 					state = stateNormal
@@ -281,13 +277,16 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 }
 
 // processSub interprets one complete IAC SB ... IAC SE slice.
-func (p *Parser) processSub(buf, remaining []byte) (telnetEvent, bool) {
+func (p *Parser) processSub(buf []byte) (telnetEvent, bool) {
 	// Accept subnegotiations for options enabled on either side.
-	// Server-offered protocols (GMCP, MCCP) are enabled remotely
+	// Server-offered protocols (GMCP) are enabled remotely
 	// (WILL from the server, DO from us); client-answered options
 	// (TTYPE, NAWS) are enabled locally (DO from the server, WILL
 	// from us). Both directions legitimately carry subnegotiations.
 	opt := buf[2]
+	if opt == optMCCP2 {
+		return telnetEvent{}, false
+	}
 	entry := p.options[opt]
 	localOn := entry.Local && entry.LocalState
 	remoteOn := entry.Remote && entry.RemoteState
@@ -295,9 +294,6 @@ func (p *Parser) processSub(buf, remaining []byte) (telnetEvent, bool) {
 		return telnetEvent{}, false
 	}
 
-	if opt == optMCCP2 {
-		return telnetEvent{kind: telnetEventCompressStart, data: remaining}, true
-	}
 	return telnetEvent{
 		kind:   telnetEventSubnegotiation,
 		option: opt,

@@ -17,8 +17,8 @@ var coreOrder = []string{
 	"base", "style", "guard", "json", "regex", "registry",
 	// Registries: commands first, so every later file can add its own /command.
 	"commands", "hooks", "binds", "timers", "aliases", "triggers",
-	// Screen: ui creates rune.ui, bars extends it, statusbar uses bars.
-	"ui", "bars", "statusbar",
+	// Screen: ui creates rune.ui, bars extends it with bar management and the default status bar.
+	"ui", "bars",
 	// Input
 	"input", "history", "completion",
 	// Features

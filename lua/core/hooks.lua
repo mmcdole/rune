@@ -59,10 +59,10 @@ rune.hooks = registry:expose()
 -- Attach a handler to an event. Returns its handle.
 function rune.hooks.on(event, handler, opts)
     if type(event) ~= "string" then
-        error("rune.hooks.on: event must be a string", 2)
+        rune._raise("rune.hooks.on: event must be a string")
     end
     if type(handler) ~= "function" then
-        error("rune.hooks.on: handler must be a function", 2)
+        rune._raise("rune.hooks.on: handler must be a function")
     end
     return registry:add({
         event = event,
@@ -112,7 +112,7 @@ end
 
 -- Give each input handler its own read-only context.
 local function reject_input_context_write()
-    error("rune.hooks: input context is read-only", 2)
+    rune._raise("rune.hooks: input context is read-only")
 end
 
 -- One shared metatable per (mode, hidden) pair.
@@ -138,7 +138,7 @@ end
 local function line_chain(event, handlers, line, confirmed)
     local is_prompt = event == "prompt"
     if is_prompt and #handlers > 0 and type(confirmed) ~= "boolean" then
-        error("rune.hooks._call: prompt requires an explicit confirmed boolean", 2)
+        rune._raise("rune.hooks._call: prompt requires an explicit confirmed boolean")
     end
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
