@@ -67,10 +67,7 @@ func (e *Engine) registerLayoutFuncs() {
 }
 
 func layoutRegionID(c *script.Call, operation string) (string, error) {
-	if c.Arg(1).Kind() != script.KindString || c.Arg(1).Str() == "" {
-		return "", c.Errorf("rune.ui.regions.%s: id must be a non-empty string", operation)
-	}
-	return c.Arg(1).Str(), nil
+	return nonEmptyArg(c, "rune.ui.regions."+operation, "id")
 }
 
 func (e *Engine) setPaneVisible(c *script.Call, operation string, visible bool) error {
@@ -123,10 +120,8 @@ func parseLayout(tbl script.TableView) (ui.LayoutTree, error) {
 	if err != nil {
 		return ui.LayoutTree{}, err
 	}
-
-	inputCount := countInputNodes(root)
-	if inputCount != 1 {
-		return ui.LayoutTree{}, fmt.Errorf("layout must contain exactly one input node; got %d", inputCount)
+	if state.inputs != 1 {
+		return ui.LayoutTree{}, fmt.Errorf("layout must contain exactly one input node; got %d", state.inputs)
 	}
 	return tree, nil
 }
@@ -134,6 +129,7 @@ func parseLayout(tbl script.TableView) (ui.LayoutTree, error) {
 type layoutNodeParser struct {
 	active map[uintptr]bool
 	nodes  int
+	inputs int
 }
 
 func (p *layoutNodeParser) parse(
@@ -173,6 +169,9 @@ func (p *layoutNodeParser) parseTable(
 		return ui.LayoutNode{}, fmt.Errorf("%s.type must be a non-empty string, got %s", path, typeValue.Kind())
 	}
 	node := ui.LayoutNode{Type: typeValue.Str()}
+	if node.Type == ui.LayoutTypeInput {
+		p.inputs++
+	}
 	allowed, ok := layoutFields(node.Type)
 	if !ok {
 		return ui.LayoutNode{}, fmt.Errorf("%s: unknown type %q", path, node.Type)
@@ -180,18 +179,12 @@ func (p *layoutNodeParser) parseTable(
 	if err := validateLayoutFields(tbl, path, allowed); err != nil {
 		return ui.LayoutNode{}, err
 	}
-	if name := tbl.Field("name"); name.Kind() != script.KindNil {
-		if name.Kind() != script.KindString || name.Str() == "" {
-			return ui.LayoutNode{}, fmt.Errorf("%s.name must be a non-empty string, got %s", path, name.Kind())
-		}
-		node.Name = name.Str()
+	var err error
+	if node.Name, err = optNonEmptyString(tbl, path, "name"); err != nil {
+		return ui.LayoutNode{}, err
 	}
-
-	if id := tbl.Field("id"); id.Kind() != script.KindNil {
-		if id.Kind() != script.KindString || id.Str() == "" {
-			return ui.LayoutNode{}, fmt.Errorf("%s.id must be a non-empty string, got %s", path, id.Kind())
-		}
-		node.ID = id.Str()
+	if node.ID, err = optNonEmptyString(tbl, path, "id"); err != nil {
+		return ui.LayoutNode{}, err
 	}
 
 	if root {
@@ -201,7 +194,6 @@ func (p *layoutNodeParser) parseTable(
 			}
 		}
 	} else {
-		var err error
 		if node.Size, err = parseNodeSize(tbl.Field("size"), path+".size"); err != nil {
 			return ui.LayoutNode{}, err
 		}
@@ -211,16 +203,13 @@ func (p *layoutNodeParser) parseTable(
 		if node.MaxSize, err = parseOptionalCells(tbl.Field("max_size"), path+".max_size", 1); err != nil {
 			return ui.LayoutNode{}, err
 		}
-		if hidden := tbl.Field("hidden"); hidden.Kind() != script.KindNil {
-			// A pane placement is addressed by name; a region needs an id so it
-			// can be shown again.
-			if node.Type != ui.LayoutTypePane && node.ID == "" {
-				return ui.LayoutNode{}, fmt.Errorf("%s.hidden requires an id so the region can be shown again", path)
-			}
-			if hidden.Kind() != script.KindBool {
-				return ui.LayoutNode{}, fmt.Errorf("%s.hidden must be a boolean, got %s", path, hidden.Kind())
-			}
-			node.Hidden = hidden.Bool()
+		// A pane placement is addressed by name; a region needs an id so it
+		// can be shown again.
+		if tbl.Field("hidden").Kind() != script.KindNil && node.Type != ui.LayoutTypePane && node.ID == "" {
+			return ui.LayoutNode{}, fmt.Errorf("%s.hidden requires an id so the region can be shown again", path)
+		}
+		if node.Hidden, err = optBool(tbl, path, "hidden"); err != nil {
+			return ui.LayoutNode{}, err
 		}
 	}
 
@@ -230,24 +219,23 @@ func (p *layoutNodeParser) parseTable(
 			return ui.LayoutNode{}, err
 		}
 		node.Gap = gap
-		if dividers := tbl.Field("dividers"); dividers.Kind() != script.KindNil {
-			if dividers.Kind() != script.KindBool {
-				return ui.LayoutNode{}, fmt.Errorf("%s.dividers must be a boolean, got %s", path, dividers.Kind())
-			}
-			node.Dividers = dividers.Bool()
+		if node.Dividers, err = optBool(tbl, path, "dividers"); err != nil {
+			return ui.LayoutNode{}, err
 		}
 
 		children := tbl.Field("children")
 		if children.Kind() != script.KindTable {
 			return ui.LayoutNode{}, fmt.Errorf("%s.children must be an array, got %s", path, children.Kind())
 		}
-		if err := validateLayoutArray(children.Table(), path+".children"); err != nil {
+		items := children.Table()
+		if err := validateLayoutArray(items, path+".children"); err != nil {
 			return ui.LayoutNode{}, err
 		}
-		node.Children = make([]ui.LayoutNode, 0, children.Table().Len())
-		for i := 1; i <= children.Table().Len(); i++ {
+		count := items.Len()
+		node.Children = make([]ui.LayoutNode, 0, count)
+		for i := 1; i <= count; i++ {
 			child, err := p.parse(
-				children.Table().Index(i),
+				items.Index(i),
 				fmt.Sprintf("%s.children[%d]", path, i),
 				depth+1,
 				false,
@@ -299,28 +287,59 @@ func layoutFields(typeName string) (map[string]bool, bool) {
 func parseLeafFields(tbl script.TableView, node *ui.LayoutNode, path string) error {
 	switch node.Type {
 	case ui.LayoutTypePane:
-		if title := tbl.Field("title"); title.Kind() != script.KindNil {
-			if title.Kind() != script.KindString {
-				return fmt.Errorf("%s.title must be a string, got %s", path, title.Kind())
+		if tbl.Field("title").Kind() != script.KindNil {
+			title, err := optString(tbl, path, "title")
+			if err != nil {
+				return err
 			}
-			value := title.Str()
-			node.Title = &value
+			node.Title = &title
 		}
-		if border := tbl.Field("border"); border.Kind() != script.KindNil {
-			if border.Kind() != script.KindString {
-				return fmt.Errorf("%s.border must be a string, got %s", path, border.Kind())
-			}
-			node.Border = ui.PaneBorder(border.Str())
-		}
+		border, err := optString(tbl, path, "border")
+		node.Border = ui.PaneBorder(border)
+		return err
 	case ui.LayoutTypeSeparator:
-		if char := tbl.Field("char"); char.Kind() != script.KindNil {
-			if char.Kind() != script.KindString {
-				return fmt.Errorf("%s.char must be a string, got %s", path, char.Kind())
-			}
-			node.SeparatorChar = char.Str()
-		}
+		var err error
+		node.SeparatorChar, err = optString(tbl, path, "char")
+		return err
 	}
 	return nil
+}
+
+// optString reads an optional string field; an absent field is "".
+func optString(tbl script.TableView, path, field string) (string, error) {
+	switch v := tbl.Field(field); v.Kind() {
+	case script.KindNil:
+		return "", nil
+	case script.KindString:
+		return v.Str(), nil
+	default:
+		return "", fmt.Errorf("%s.%s must be a string, got %s", path, field, v.Kind())
+	}
+}
+
+// optNonEmptyString reads an optional string field that, when present, must
+// not be empty; an absent field is "".
+func optNonEmptyString(tbl script.TableView, path, field string) (string, error) {
+	v := tbl.Field(field)
+	if v.Kind() == script.KindNil {
+		return "", nil
+	}
+	if v.Kind() != script.KindString || v.Str() == "" {
+		return "", fmt.Errorf("%s.%s must be a non-empty string, got %s", path, field, v.Kind())
+	}
+	return v.Str(), nil
+}
+
+// optBool reads an optional boolean field; an absent field is false.
+func optBool(tbl script.TableView, path, field string) (bool, error) {
+	switch v := tbl.Field(field); v.Kind() {
+	case script.KindNil:
+		return false, nil
+	case script.KindBool:
+		return v.Bool(), nil
+	default:
+		return false, fmt.Errorf("%s.%s must be a boolean, got %s", path, field, v.Kind())
+	}
 }
 
 func parseNodeSize(value script.Value, path string) (ui.LayoutSize, error) {
@@ -412,20 +431,6 @@ func validateLayoutArray(tbl script.TableView, path string) error {
 		return fmt.Errorf("%s must be a dense array", path)
 	}
 	return nil
-}
-
-func countInputNodes(root ui.LayoutNode) (input int) {
-	var walk func(ui.LayoutNode)
-	walk = func(node ui.LayoutNode) {
-		if node.Type == ui.LayoutTypeInput {
-			input++
-		}
-		for _, child := range node.Children {
-			walk(child)
-		}
-	}
-	walk(root)
-	return input
 }
 
 // refuseHidingInput returns nil, err to the caller when hiding the region

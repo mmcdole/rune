@@ -128,62 +128,43 @@ func (e *Engine) registerPaneFuncs() {
 			return nil
 		},
 
-		// rune._pane.scroll_up(name, lines): Scroll pane up
-		"scroll_up": func(c *script.Call) error {
-			name, err := paneName(c, "scroll_up")
-			if err != nil {
-				return err
-			}
-			lines, err := paneScrollLines(c, "scroll_up")
-			if err != nil {
-				return err
-			}
-			e.host.ScrollPane(name, ui.PaneScrollUp, lines)
-			return nil
-		},
-
-		// rune._pane.scroll_down(name, lines): Scroll pane down
-		"scroll_down": func(c *script.Call) error {
-			name, err := paneName(c, "scroll_down")
-			if err != nil {
-				return err
-			}
-			lines, err := paneScrollLines(c, "scroll_down")
-			if err != nil {
-				return err
-			}
-			e.host.ScrollPane(name, ui.PaneScrollDown, lines)
-			return nil
-		},
-
-		// rune._pane.scroll_to_top(name): Scroll pane to top
-		"scroll_to_top": func(c *script.Call) error {
-			name, err := paneName(c, "scroll_to_top")
-			if err != nil {
-				return err
-			}
-			e.host.ScrollPane(name, ui.PaneScrollToTop, 0)
-			return nil
-		},
-
-		// rune._pane.scroll_to_bottom(name): Scroll pane to bottom
-		"scroll_to_bottom": func(c *script.Call) error {
-			name, err := paneName(c, "scroll_to_bottom")
-			if err != nil {
-				return err
-			}
-			e.host.ScrollPane(name, ui.PaneScrollToBottom, 0)
-			return nil
-		},
+		// rune._pane.scroll_*(name[, lines]): move a pane's scroll position
+		"scroll_up":        e.paneScroll("scroll_up", ui.PaneScrollUp, true),
+		"scroll_down":      e.paneScroll("scroll_down", ui.PaneScrollDown, true),
+		"scroll_to_top":    e.paneScroll("scroll_to_top", ui.PaneScrollToTop, false),
+		"scroll_to_bottom": e.paneScroll("scroll_to_bottom", ui.PaneScrollToBottom, false),
 	}, nil)
 }
 
-func paneName(c *script.Call, operation string) (string, error) {
-	value := c.Arg(1)
-	if value.Kind() != script.KindString || value.Str() == "" {
-		return "", c.Errorf("rune.pane.%s: name must be a non-empty string", operation)
+// paneScroll builds rune._pane.<operation>(name[, lines]).
+func (e *Engine) paneScroll(operation string, op ui.PaneScrollOp, takesLines bool) script.GoFunc {
+	return func(c *script.Call) error {
+		name, err := paneName(c, operation)
+		if err != nil {
+			return err
+		}
+		lines := 0
+		if takesLines {
+			if lines, err = paneScrollLines(c, operation); err != nil {
+				return err
+			}
+		}
+		e.host.ScrollPane(name, op, lines)
+		return nil
 	}
-	return value.Str(), nil
+}
+
+// nonEmptyArg returns argument 1 as a non-empty string, or raises
+// "<api>: <what> must be a non-empty string".
+func nonEmptyArg(c *script.Call, api, what string) (string, error) {
+	if v := c.Arg(1); v.Kind() == script.KindString && v.Str() != "" {
+		return v.Str(), nil
+	}
+	return "", c.Errorf("%s: %s must be a non-empty string", api, what)
+}
+
+func paneName(c *script.Call, operation string) (string, error) {
+	return nonEmptyArg(c, "rune.pane."+operation, "name")
 }
 
 func paneScrollLines(c *script.Call, operation string) (int, error) {
@@ -195,9 +176,8 @@ func paneScrollLines(c *script.Call, operation string) (int, error) {
 		return 0, c.Errorf("rune.pane.%s: lines must be a positive integer", operation)
 	}
 	n := value.Num()
-	maxInt := int(^uint(0) >> 1)
 	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n ||
-		n < 1 || n > float64(maxInt) {
+		n < 1 || n > math.MaxInt {
 		return 0, c.Errorf("rune.pane.%s: lines must be a positive integer", operation)
 	}
 	return int(n), nil

@@ -22,20 +22,17 @@ func (e *Engine) registerGMCPFuncs() {
 			if !value.IsNil() {
 				gv, err := script.DecodeTree(value, maxStoreDepth)
 				if err != nil {
-					c.Return(nil, err.Error())
-					return nil
+					return fail(c, err)
 				}
 				raw, err := encodeJSON(gv, compatibleJSON)
 				if err != nil {
-					c.Return(nil, err.Error())
-					return nil
+					return fail(c, err)
 				}
 				data = raw
 			}
 
 			if err := e.host.GMCPSend(pkg, data); err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(true)
 			return nil
@@ -56,8 +53,7 @@ func (e *Engine) registerGMCPFuncs() {
 			pkg := c.Str(1)
 			data := c.OptStr(2, "")
 			if err := e.host.GMCPSend(pkg, data); err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(true)
 			return nil

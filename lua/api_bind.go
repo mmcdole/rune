@@ -23,12 +23,7 @@ func (e *Engine) registerBindFuncs() {
 // found=false (bind module unavailable, e.g. core failed to load) is
 // ignored silently.
 func (e *Engine) HandleKeyBind(key string) {
-	if err := e.guard(func() error {
-		_, _, callErr := e.vm.CallModule("rune.binds", "_dispatch", 0, key)
-		return callErr
-	}); err != nil {
-		e.reportError("keybind '"+key+"'", err)
-	}
+	e.dispatch("keybind '"+key+"'", "rune.binds", "_dispatch", key)
 }
 
 // GetBindings snapshots the registry for local action routing and callback transport.

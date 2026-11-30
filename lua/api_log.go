@@ -14,8 +14,7 @@ func (e *Engine) registerLogFuncs() {
 			path := c.Str(1)
 			resolved, err := e.host.LogStart(path)
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(resolved)
 			return nil

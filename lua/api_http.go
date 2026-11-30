@@ -1,10 +1,6 @@
 package lua
 
-import (
-	"time"
-
-	"github.com/mmcdole/rune/script"
-)
+import "github.com/mmcdole/rune/script"
 
 // registerHTTPFuncs registers rune._http.* primitives.
 //
@@ -27,7 +23,7 @@ func (e *Engine) registerHTTPFuncs() {
 				return c.Errorf("rune._http.request: method and url are required")
 			}
 			if timeout := opts.Field("timeout"); timeout.Kind() == script.KindNumber {
-				req.Timeout = time.Duration(timeout.Num() * float64(time.Second))
+				req.Timeout = toDuration(timeout.Num())
 			}
 			if headers := opts.Field("headers").Table(); headers != nil {
 				req.Headers = make(map[string]string)
@@ -67,12 +63,5 @@ func (e *Engine) OnHTTPResult(id int, resp *HTTPResponse, errMsg string) {
 		}}
 	}
 
-	if err := e.guard(func() error {
-		// found=false means the http module is unavailable (core failed
-		// to load); deliver silently becomes a no-op.
-		_, _, err := e.vm.CallModule("rune.http", "_deliver", 0, id, respArg, errArg)
-		return err
-	}); err != nil {
-		e.reportError("http callback", err)
-	}
+	e.dispatch("http callback", "rune.http", "_deliver", id, respArg, errArg)
 }

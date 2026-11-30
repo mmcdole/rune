@@ -54,14 +54,7 @@ func (e *Engine) registerPickerFuncs() {
 // OnPickerResult settles the Lua callback for a closed picker: on_select
 // runs with value when accepted, and the callback is dropped otherwise.
 func (e *Engine) OnPickerResult(id int, value string, accepted bool) {
-	if err := e.guard(func() error {
-		// found=false means the picker module is unavailable (core failed
-		// to load); the result is dropped.
-		_, _, err := e.vm.CallModule("rune.ui.picker", "_settle", 0, id, accepted, value)
-		return err
-	}); err != nil {
-		e.reportError("picker callback", err)
-	}
+	e.dispatch("picker callback", "rune.ui.picker", "_settle", id, accepted, value)
 }
 
 // parsePickerItems parses a script table into []ui.PickerItem.
@@ -70,7 +63,8 @@ func (e *Engine) OnPickerResult(id int, value string, accepted bool) {
 // visits in engine-defined order).
 func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
 	var items []ui.PickerItem
-	for i := 1; i <= tbl.Len(); i++ {
+	count := tbl.Len()
+	for i := 1; i <= count; i++ {
 		v := tbl.Index(i)
 		switch v.Kind() {
 		case script.KindString:

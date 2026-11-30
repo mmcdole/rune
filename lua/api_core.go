@@ -5,12 +5,15 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
+// fail returns nil plus err's message to the script. Primitives use it for
+// recoverable runtime failures (not connected, file not found); raising is
+// reserved for programmer errors like wrong argument types (c.Str and friends).
+func fail(c *script.Call, err error) error {
+	c.Return(nil, err.Error())
+	return nil
+}
+
 // registerCoreFuncs registers internal rune._* primitives (wrapped by Lua).
-//
-// Convention: recoverable runtime failures (not connected, file not
-// found) return nil + error message rather than raising, matching
-// rune._regex.compile. Raising is reserved for programmer errors like
-// wrong argument types (c.Str and friends).
 func (e *Engine) registerCoreFuncs() {
 	e.vm.RegisterModule("rune", map[string]script.GoFunc{
 		// rune._send_raw(text): Bypasses alias processing, writes directly to socket.
@@ -18,8 +21,7 @@ func (e *Engine) registerCoreFuncs() {
 		"_send_raw": func(c *script.Call) error {
 			cmd := c.Str(1)
 			if err := e.host.Send(cmd); err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(true)
 			return nil
@@ -85,8 +87,7 @@ func (e *Engine) registerCoreFuncs() {
 		"_load": func(c *script.Call) error {
 			path := c.Str(1)
 			if err := e.DoFile(path); err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			e.notify("loaded", path)
 			c.Return(true)
