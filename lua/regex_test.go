@@ -47,3 +47,31 @@ func TestCompiledRegexObject(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRegexMatchReturnsCapturesAndReportsInvalidPatternsOnce(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	if err := engine.DoString("match", `
+		local caps = rune.regex.match("^You hit (\\w+) for (\\d+)", "You hit troll for 12")
+		assert(#caps == 2 and caps[1] == "troll" and caps[2] == "12", "captures")
+		local none = rune.regex.match("^You hit", "You hit troll")
+		assert(type(none) == "table" and #none == 0, "a match without groups returns {}")
+		assert(rune.regex.match("^You miss", "You hit troll") == nil, "no match returns nil")
+		assert(rune.regex.validate("(") == nil, "validate rejects a bad pattern")
+		for _ = 1, 3 do
+			assert(rune.regex.match("(", "text") == nil)
+		end
+	`); err != nil {
+		t.Fatal(err)
+	}
+	reports := 0
+	for _, p := range host.DrainPrintCalls() {
+		if strings.Contains(p, "invalid pattern '('") {
+			reports++
+		}
+	}
+	if reports != 1 {
+		t.Fatalf("invalid pattern reported %d times, want once", reports)
+	}
+}

@@ -12,7 +12,7 @@ import (
 const maxCachedRegexps = 1024
 
 // compileRegexp compiles pattern once per Engine. Invalid patterns are not
-// cached; the Lua regex module remembers and reports those.
+// cached; the Lua regex module reports each once.
 func (e *Engine) compileRegexp(pattern string) (*regexp.Regexp, error) {
 	if re, ok := e.regexps[pattern]; ok {
 		return re, nil
@@ -125,6 +125,28 @@ func (e *Engine) registerRegexFuncs() {
 				return nil
 			}
 			c.Return(script.Obj{Type: "Regex", Payload: re})
+			return nil
+		},
+
+		// rune._regex.match(pattern, text): the captures (empty when the
+		// pattern has none), nil when it does not match, or nil + error for an
+		// invalid pattern.
+		"match": func(c *script.Call) error {
+			re, err := e.compileRegexp(c.Str(1))
+			if err != nil {
+				c.Return(nil, err.Error())
+				return nil
+			}
+			m := re.FindStringSubmatch(c.Str(2))
+			if m == nil {
+				c.Return(nil)
+				return nil
+			}
+			captures := make([]any, len(m)-1)
+			for i, s := range m[1:] {
+				captures[i] = s
+			}
+			c.Return(script.Tree{V: captures})
 			return nil
 		},
 
