@@ -102,36 +102,30 @@ func (f borderGrid) connects(x, y int, along, across []bool, ownAlong bool) bool
 	return f.at(along, x, y) && (ownAlong || !f.at(across, x, y))
 }
 
+// junctionGlyphs is indexed by the sides a border cell connects to:
+// up=1, down=2, left=4, right=8.
+var junctionGlyphs = [16]string{
+	"", "│", "│", "│", // nothing, up, down, up+down
+	"─", "┘", "┐", "┤", // left, left+up, left+down, left+up+down
+	"─", "└", "┌", "├", // right, right+up, right+down, right+up+down
+	"─", "┴", "┬", "┼", // left+right, …+up, …+down, all four
+}
+
 func junctionGlyph(up, down, left, right bool) string {
-	switch {
-	case up && down && left && right:
-		return "┼"
-	case up && down && left:
-		return "┤"
-	case up && down && right:
-		return "├"
-	case up && left && right:
-		return "┴"
-	case down && left && right:
-		return "┬"
-	case up && down:
-		return "│"
-	case left && right:
-		return "─"
-	case down && right:
-		return "┌"
-	case down && left:
-		return "┐"
-	case up && right:
-		return "└"
-	case up && left:
-		return "┘"
-	case up || down:
-		return "│"
-	case left || right:
-		return "─"
+	i := 0
+	if up {
+		i |= 1
 	}
-	return ""
+	if down {
+		i |= 2
+	}
+	if left {
+		i |= 4
+	}
+	if right {
+		i |= 8
+	}
+	return junctionGlyphs[i]
 }
 
 // paneBorders maps the canonical pane border mode to rendered edges.
