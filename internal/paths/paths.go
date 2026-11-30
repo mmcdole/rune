@@ -5,6 +5,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // expandHome expands ~ and paths beginning with ~/ to the current user's
@@ -27,4 +28,33 @@ func expandHome(path string) string {
 // Resolve expands a leading ~ and returns the absolute path.
 func Resolve(path string) (string, error) {
 	return filepath.Abs(expandHome(path))
+}
+
+// ConfigDir applies the precedence for Rune's configuration directory: a
+// non-empty CLI value wins, followed by RUNE_CONFIG_DIR, then the platform
+// default.
+func ConfigDir(cliDir string) string {
+	if cliDir != "" {
+		return cliDir
+	}
+	if envDir := os.Getenv("RUNE_CONFIG_DIR"); envDir != "" {
+		return envDir
+	}
+
+	var base string
+
+	if runtime.GOOS == "windows" {
+		base = os.Getenv("APPDATA")
+		if base == "" {
+			base = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Roaming")
+		}
+	} else {
+		base = os.Getenv("XDG_CONFIG_HOME")
+		if base == "" {
+			home, _ := os.UserHomeDir()
+			base = filepath.Join(home, ".config")
+		}
+	}
+
+	return filepath.Join(base, "rune")
 }
