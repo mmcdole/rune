@@ -607,22 +607,12 @@ func (e *Engine) nativeFunc(fn script.GoFunc) lua.NativeFunc {
 }
 
 // Seam argument positions are 1-based; Lunar's are 0-based.
-func (s *callScope) NArgs() int { return s.frame.ArgumentCount() }
-
 func (s *callScope) Arg(i int) script.Value {
 	value, present := s.frame.Argument(i - 1)
 	if !present {
 		return script.NilValue()
 	}
 	return s.engine.wrap(value)
-}
-
-func (s *callScope) ArgKind(i int) script.Kind {
-	value, present := s.frame.Argument(i - 1)
-	if !present {
-		return script.KindNil
-	}
-	return s.engine.wrap(value).Kind()
 }
 
 func (s *callScope) Payload(i int) (any, bool) {

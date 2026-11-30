@@ -18,8 +18,8 @@ func TestSubmissionPhysicalLines(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.submission.PhysicalLines(); !slices.Equal(got, tt.want) {
-				t.Fatalf("PhysicalLines() = %q, want %q", got, tt.want)
+			if got := tt.submission.physicalLines(); !slices.Equal(got, tt.want) {
+				t.Fatalf("physicalLines() = %q, want %q", got, tt.want)
 			}
 		})
 	}

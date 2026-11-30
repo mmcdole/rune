@@ -9,13 +9,13 @@ func TestOrderedPromptCommitThenLocalSubmissionOutput(t *testing.T) {
 	m := newBareModel(t)
 
 	next, _ := m.Update(setPromptMsg("HP>"))
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(commitPromptMsg("HP>"))
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(printLineMsg("> /help"))
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(printLineMsg("local help"))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m, "HP>", "> /help", "local help")
 	if got := m.output.Prompt(); got != "" {
@@ -27,9 +27,9 @@ func TestPromptClearClearsOverlay(t *testing.T) {
 	m := newBareModel(t)
 
 	next, _ := m.Update(setPromptMsg("User"))
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(setPromptMsg("Username:"))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m)
 	if got := m.output.Prompt(); got != "Username:" {
@@ -37,7 +37,7 @@ func TestPromptClearClearsOverlay(t *testing.T) {
 	}
 
 	next, _ = m.Update(setPromptMsg(""))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m)
 	if m.output.Prompt() != "" {
@@ -52,7 +52,7 @@ func TestMultiLinePrintSplitsIntoRows(t *testing.T) {
 	m := newBareModel(t)
 
 	next, _ := m.Update(printLineMsg("row 1\rrow 2\r\nrow 3"))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m, "row 1", "row 2", "row 3")
 }
@@ -66,7 +66,7 @@ func TestOverlongPrintWordWrapsToWidth(t *testing.T) {
 	head := strings.Repeat("x", 60)
 	tail := strings.Repeat("y", 30)
 	next, _ := m.Update(printLineMsg(head + " " + tail))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m, head+" "+tail)
 	wantOutputRows(t, m, head, tail)
@@ -78,7 +78,7 @@ func TestOverlongUnbreakableWordHardWraps(t *testing.T) {
 	m := newBareModel(t)
 
 	next, _ := m.Update(printLineMsg(strings.Repeat("z", 100)))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m, strings.Repeat("z", 100))
 	wantOutputRows(t, m, strings.Repeat("z", 80), strings.Repeat("z", 20))
@@ -91,7 +91,7 @@ func TestMultiLineEchoSplitsIntoRows(t *testing.T) {
 	m := newBareModel(t)
 
 	next, _ := m.Update(printLineMsg("> dump\na\tb"))
-	m = next.(*Model)
+	m = next.(*model)
 
 	wantScrollback(t, m, "> dump", "a       b")
 }
@@ -100,7 +100,7 @@ func TestEchoExpandsPreservedTabsBeforeScrollback(t *testing.T) {
 	m := newBareModel(t)
 
 	next, _ := m.Update(printLineMsg("> a\tb"))
-	m = next.(*Model)
+	m = next.(*model)
 
 	got := m.output.Scrollback().At(0)
 	if strings.ContainsRune(got, '\t') {
@@ -119,7 +119,7 @@ func TestEchoExpandsPreservedTabsBeforeScrollback(t *testing.T) {
 func TestPrintedTabsAreExpanded(t *testing.T) {
 	m := newTestModel(t)
 	next, _ := m.Update(printLineMsg("\tDead-file cleanup"))
-	m = next.(*Model)
+	m = next.(*model)
 	found := false
 	for i := 0; i < m.output.Scrollback().Count(); i++ {
 		row := m.output.Scrollback().At(i)
@@ -134,7 +134,7 @@ func TestPrintedTabsAreExpanded(t *testing.T) {
 		t.Errorf("expanded row not found in scrollback")
 	}
 	next, _ = m.Update(setPromptMsg("HP\t> "))
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Prompt(); got != "HP      > " {
 		t.Errorf("prompt = %q, want tab expanded", got)
 	}

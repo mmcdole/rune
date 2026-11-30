@@ -29,7 +29,7 @@ type searchViewState struct {
 
 // openSearch snapshots the output window and committed highlight for cancel, then
 // returns the temporal origin the Search widget should scan around.
-func (m *Model) openSearch() searchScope {
+func (m *model) openSearch() searchScope {
 	m.searchView.snapshot = m.output.SaveScroll()
 	m.searchView.priorFocus = m.searchView.focus
 	m.notifySession(ui.SearchStateChangedMsg(true))
@@ -48,7 +48,7 @@ func (m *Model) openSearch() searchScope {
 
 // applySearchPosition runs after layout, keeping active previews centered and
 // settling a close against the final output window rather than an intermediate one.
-func (m *Model) applySearchPosition(geometryChanged bool) {
+func (m *model) applySearchPosition(geometryChanged bool) {
 	state := &m.searchView
 	if !state.positionPending && !(m.input.SearchActive() && geometryChanged) {
 		return
@@ -63,7 +63,7 @@ func (m *Model) applySearchPosition(geometryChanged bool) {
 
 // previewSearch centers and highlights the selected match; with no
 // match it returns the output window to the pre-search position.
-func (m *Model) previewSearch(match searchMatch, ok bool) {
+func (m *model) previewSearch(match searchMatch, ok bool) {
 	m.searchView.positionPending = true
 	m.searchView.restore = nil
 	if ok {
@@ -79,7 +79,7 @@ func (m *Model) previewSearch(match searchMatch, ok bool) {
 
 // commitSearch keeps the accepted match centered and highlighted after the
 // navigator closes. Manual output window navigation clears the marker.
-func (m *Model) commitSearch() {
+func (m *model) commitSearch() {
 	m.searchView.positionPending = true
 	if m.searchView.focus != nil {
 		m.output.SetHighlight(m.searchView.focus.Seq, m.searchView.focus.Ranges)
@@ -92,7 +92,7 @@ func (m *Model) commitSearch() {
 
 // cancelSearch restores both the position and any committed highlight that
 // existed when the navigator opened.
-func (m *Model) cancelSearch() {
+func (m *model) cancelSearch() {
 	m.searchView.positionPending = true
 	snapshot := m.searchView.snapshot
 	m.searchView.restore = &snapshot
@@ -109,7 +109,7 @@ func (m *Model) cancelSearch() {
 
 // clearCommittedSearchFocus retires the accepted marker before deliberate
 // output window navigation. An active search still owns its preview marker.
-func (m *Model) clearCommittedSearchFocus() {
+func (m *model) clearCommittedSearchFocus() {
 	if m.input.SearchActive() || m.searchView.focus == nil {
 		return
 	}

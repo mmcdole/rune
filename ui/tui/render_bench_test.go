@@ -16,8 +16,8 @@ import (
 // Fixtures have fixed history, dimensions, and content; setup is never timed.
 // No benchmark waits for a wall-clock frame timer. Explicit ticks make the
 // amount of work per operation independent of the machine's speed.
-func renderFixture(width, height int, sidebar bool) *Model {
-	m := NewModel(make(chan ui.UIEvent, 4096))
+func renderFixture(width, height int, sidebar bool) *model {
+	m := newModel(make(chan ui.UIEvent, 4096))
 	m.width, m.height, m.initialized = width, height, true
 	if sidebar {
 		m.layout = normalized(ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{

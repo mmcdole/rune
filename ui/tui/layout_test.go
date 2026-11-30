@@ -13,7 +13,7 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-func addPane(t *testing.T, m *Model, name string, lines ...string) {
+func addPane(t *testing.T, m *model, name string, lines ...string) {
 	t.Helper()
 	pane := m.pane(name)
 	for _, line := range lines {
@@ -23,13 +23,13 @@ func addPane(t *testing.T, m *Model, name string, lines ...string) {
 	m.render()
 }
 
-func resizeModel(t *testing.T, m *Model, width, height int) *Model {
+func resizeModel(t *testing.T, m *model, width, height int) *model {
 	t.Helper()
 	next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
-	return next.(*Model)
+	return next.(*model)
 }
 
-func setLayout(m *Model, root ui.LayoutNode) {
+func setLayout(m *model, root ui.LayoutNode) {
 	m.layout = normalized(ui.LayoutTree{Root: root})
 	m.applyLayout()
 	m.render()
@@ -74,7 +74,7 @@ func assertExactBlock(t *testing.T, rendered string, width, height int) []string
 }
 
 func TestCoreTreeProducesOneExactTerminalBlock(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 32, 12)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 32, 12)
 	m.syncBars(map[string]ui.BarContent{"status": {Left: "ready"}})
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
@@ -98,7 +98,7 @@ func TestCoreTreeProducesOneExactTerminalBlock(t *testing.T) {
 }
 
 func TestInactiveBarSubtreesReleaseTheirFixedTracks(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 16)), 40, 12)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 16)), 40, 12)
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
 		{Type: ui.LayoutTypeColumn, Size: ui.Cells(3), Children: []ui.LayoutNode{
@@ -133,7 +133,7 @@ func TestInactiveBarSubtreesReleaseTheirFixedTracks(t *testing.T) {
 }
 
 func TestOutputPaneAndSameNamedBarRemainSeparateWidgets(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 5)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 5)
 	m.syncBars(map[string]ui.BarContent{ui.OutputPaneName: {Left: "bar output"}})
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
@@ -154,7 +154,7 @@ func TestOutputPaneAndSameNamedBarRemainSeparateWidgets(t *testing.T) {
 }
 
 func TestRecursiveRowAndColumnGeometry(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 100, 30)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 100, 30)
 	addPane(t, m, "chat", "hello")
 	addPane(t, m, "map", "@--+")
 	setLayout(m, ui.LayoutNode{
@@ -247,7 +247,7 @@ func TestLeafPreferredMatchesBorderPlacement(t *testing.T) {
 								limit = min(limit, limits.maximum)
 							}
 							wantWidth, wantLimit := max(1, content.Dx()), max(0, limit-rows)
-							m := Model{height: limits.terminal}
+							m := model{height: limits.terminal}
 							got := m.leafPreferred(leaf, axisVertical, width)
 							if measured.measuredWidth != wantWidth || measured.measuredLimit != wantLimit || got != rows+min(7, wantLimit) {
 								t.Fatalf("measurement (%d, %d) -> %d; want (%d, %d) -> %d", measured.measuredWidth, measured.measuredLimit, got, wantWidth, wantLimit, rows+min(7, wantLimit))
@@ -276,7 +276,7 @@ func TestOnlyAutoTracksRequestIntrinsicMeasurement(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			m := NewModel(make(chan ui.UIEvent, 8))
+			m := newModel(make(chan ui.UIEvent, 8))
 			measured := &measuringWidget{preferred: func(int) int { return 2 }}
 			node := ui.LayoutNode{Type: ui.LayoutTypeBar, Name: "measured", Size: test.size}
 			child := &resolvedNode{node: node, widget: measured}
@@ -293,7 +293,7 @@ func TestOnlyAutoTracksRequestIntrinsicMeasurement(t *testing.T) {
 }
 
 func TestAutoRowMeasuresChildrenAtAllocatedWidths(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 8))
+	m := newModel(make(chan ui.UIEvent, 8))
 	wrapped := &measuringWidget{
 		preferred: func(width int) int { return (24 + width - 1) / width },
 		text:      "wrapped",
@@ -325,7 +325,7 @@ func TestAutoRowMeasuresChildrenAtAllocatedWidths(t *testing.T) {
 }
 
 func TestAutoColumnSumsNestedPreferredHeights(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 8))
+	m := newModel(make(chan ui.UIEvent, 8))
 	twoRows := &measuringWidget{preferred: func(int) int { return 2 }, text: "two"}
 	twoNode := ui.LayoutNode{Type: ui.LayoutTypeBar, Name: "two", Size: ui.AutoSize()}
 	twoResolved := &resolvedNode{node: twoNode, widget: twoRows}
@@ -343,7 +343,7 @@ func TestAutoColumnSumsNestedPreferredHeights(t *testing.T) {
 }
 
 func TestOutputPaneWrapsAtItsResolvedWidth(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 8)
 	addPane(t, m, "map")
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
@@ -354,13 +354,13 @@ func TestOutputPaneWrapsAtItsResolvedWidth(t *testing.T) {
 	})
 
 	next, _ := m.Update(printLineMsg("abcdefghijklmn"))
-	m = next.(*Model)
+	m = next.(*model)
 	wantScrollback(t, m, "abcdefghijklmn")
 	wantOutputRows(t, m, "abcdefghijkl", "mn")
 }
 
 func TestResizeReflowsExistingOutputRows(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 40, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 40, 8)
 	addPane(t, m, "map")
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
@@ -371,7 +371,7 @@ func TestResizeReflowsExistingOutputRows(t *testing.T) {
 	})
 
 	next, _ := m.Update(printLineMsg(strings.Repeat("a", 35)))
-	m = next.(*Model)
+	m = next.(*model)
 	wantOutputRows(t, m, strings.Repeat("a", 30), "aaaaa")
 
 	m = resizeModel(t, m, 80, 8)
@@ -388,7 +388,7 @@ func TestResizeReflowsExistingOutputRows(t *testing.T) {
 // screen must rewrap rather than disappear behind the column, and
 // unwrap again when the column hides.
 func TestOutputReflowsWhenSidePaneToggles(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 30, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 30, 8)
 	addPane(t, m, "status")
 	tree := ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
@@ -398,28 +398,28 @@ func TestOutputReflowsWhenSidePaneToggles(t *testing.T) {
 		},
 	}}
 	next, _ := m.Update(layoutUpdate(tree))
-	m = next.(*Model)
+	m = next.(*model)
 
 	line := "the quick brown fox jumps over"
 	next, _ = m.Update(printLineMsg(line))
-	m = next.(*Model)
+	m = next.(*model)
 	wantOutputRows(t, m, line)
 
 	shown, _, _ := tree.WithPaneVisibility("status", true)
 	next, _ = m.Update(layoutUpdate(shown))
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.layoutPlan.output.Dx(); got != 20 {
 		t.Fatalf("output width with status shown = %d, want 20", got)
 	}
 	wantOutputRows(t, m, "the quick brown fox", "jumps over")
 
 	next, _ = m.Update(layoutUpdate(tree))
-	m = next.(*Model)
+	m = next.(*model)
 	wantOutputRows(t, m, line)
 }
 
 func TestConstrainedBarAndInputRenderInTheirOwnRowSlots(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 12)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 12)
 	m.syncBars(map[string]ui.BarContent{"vitals": {Left: "abcdefghijklmnop"}})
 	m.applyLayout()
 	setLayout(m, ui.LayoutNode{
@@ -451,7 +451,7 @@ func TestConstrainedBarAndInputRenderInTheirOwnRowSlots(t *testing.T) {
 }
 
 func TestHiddenPaneIsPrunedAndOutputReclaimsItsTrack(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 40, 10)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 40, 10)
 	addPane(t, m, "map")
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
@@ -469,7 +469,7 @@ func TestHiddenPaneIsPrunedAndOutputReclaimsItsTrack(t *testing.T) {
 		t.Fatalf("WithPaneVisibility(map, false) = found %v changed %v", found, changed)
 	}
 	next, _ := m.Update(layoutUpdate(hidden))
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.layoutPlan.output.Dx(); got != 40 {
 		t.Fatalf("output width without map = %d, want 40", got)
 	}
@@ -487,7 +487,7 @@ func TestSmallTerminalProtectsInputThenOutputWithoutOverflow(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 12, test.height)
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, test.height)
 			plan := m.layoutPlan
 			if got := plan.output.Dy(); got != test.outputHeight {
 				t.Fatalf("output height = %d, want %d", got, test.outputHeight)
@@ -511,7 +511,7 @@ func TestSmallTerminalProtectsInputThenOutputWithoutOverflow(t *testing.T) {
 }
 
 func TestTinyFallbackProtectsNestedInputAndOutputInTheSameTrack(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 12, 2)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 2)
 	addPane(t, m, "extra")
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
@@ -543,7 +543,7 @@ func TestTinyFallbackProtectsNestedInputAndOutputInTheSameTrack(t *testing.T) {
 }
 
 func TestFallbackDropsOversizedGapsInsideParent(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 16, 2)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 16, 2)
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
 		Gap:  100,
@@ -565,7 +565,7 @@ func TestFallbackDropsOversizedGapsInsideParent(t *testing.T) {
 }
 
 func TestHorizontalPaneBorderKeepsFullContentWidth(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 4)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 4)
 	addPane(t, m, "chat", "12345678901234567890", "second")
 	setLayout(m, ui.LayoutNode{
 		Type:   ui.LayoutTypePane,
@@ -608,7 +608,7 @@ func TestPaneBorderEdgesAreLogicalTrackMinima(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 10, 10)
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 10, 10)
 			addPane(t, m, "chat")
 			setLayout(m, ui.LayoutNode{
 				Type: test.root,
@@ -631,7 +631,7 @@ func TestPaneBorderEdgesAreLogicalTrackMinima(t *testing.T) {
 }
 
 func TestExplicitMaximumCanClipPaneBordersWithoutFallingBackParent(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 10)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 10)
 	addPane(t, m, "chat")
 	one := 1
 	setLayout(m, ui.LayoutNode{
@@ -653,7 +653,7 @@ func TestExplicitMaximumCanClipPaneBordersWithoutFallingBackParent(t *testing.T)
 }
 
 func TestTinyFallbackStillRespectsHardMaximum(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 10)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 10)
 	addPane(t, m, "chat")
 	one := 1
 	setLayout(m, ui.LayoutNode{
@@ -685,7 +685,7 @@ func TestNestedMinimumIncludesGapsAndSharedBorderSeams(t *testing.T) {
 		{name: "explicit gap", gap: 2, want: 6},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 10)
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 10)
 			addPane(t, m, "one")
 			addPane(t, m, "two")
 			setLayout(m, ui.LayoutNode{
@@ -712,7 +712,7 @@ func TestNestedMinimumIncludesGapsAndSharedBorderSeams(t *testing.T) {
 }
 
 func TestPaneBordersOwnFourEdgesAndMergeNestedJunctions(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 8)
 	for _, name := range []string{"west", "north", "south"} {
 		addPane(t, m, name)
 	}
@@ -751,7 +751,7 @@ func TestPaneBordersOwnFourEdgesAndMergeNestedJunctions(t *testing.T) {
 }
 
 func TestPaneTitleClipsWideTextAndVisualizesControlsInsideCorners(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 12, 4)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 4)
 	addPane(t, m, "map")
 	title := "界界界界界界\nignored"
 	setLayout(m, ui.LayoutNode{
@@ -771,13 +771,13 @@ func TestPaneTitleClipsWideTextAndVisualizesControlsInsideCorners(t *testing.T) 
 }
 
 func TestSearchUsesTheSameResolvedOutputRectangleAsView(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 16)), 40, 16)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 16)), 40, 16)
 	if got := m.layoutPlan.output.Dy(); got != 13 {
 		t.Fatalf("normal output height = %d, want 13", got)
 	}
 
 	next, _ := m.Update(showSearchMsg{options: ui.SearchOptions{}})
-	m = next.(*Model)
+	m = next.(*model)
 	plan := m.layoutPlan
 	if got := plan.output.Dy(); got != 10 {
 		t.Fatalf("search output height = %d, want 10", got)
@@ -808,7 +808,7 @@ func TestContainerDividersDrawBetweenActiveChildren(t *testing.T) {
 		}
 	}
 
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 21, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 21, 8)
 	addPane(t, m, "social")
 	addPane(t, m, "map")
 	setLayout(m, band(false))
@@ -845,7 +845,7 @@ func TestContainerDividersDrawBetweenActiveChildren(t *testing.T) {
 
 func TestContainerDividersReuseBorderedPaneSeams(t *testing.T) {
 	noTitle := ""
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 6)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 6)
 	addPane(t, m, "left")
 	addPane(t, m, "right")
 	setLayout(m, ui.LayoutNode{
@@ -877,7 +877,7 @@ func TestContainerDividersReuseBorderedPaneSeams(t *testing.T) {
 
 func TestColumnDividerDrawsInsideDeclaredGap(t *testing.T) {
 	noTitle := ""
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 15, 9)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 15, 9)
 	addPane(t, m, "north")
 	addPane(t, m, "south")
 	setLayout(m, ui.LayoutNode{
@@ -906,7 +906,7 @@ func TestColumnDividerDrawsInsideDeclaredGap(t *testing.T) {
 
 func TestDividerContainerPropagatesItsContinuousBorder(t *testing.T) {
 	noTitle := ""
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 20, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 8)
 	for _, name := range []string{"left", "right", "bottom"} {
 		addPane(t, m, name)
 	}
@@ -943,7 +943,7 @@ func TestDividerContainerPropagatesItsContinuousBorder(t *testing.T) {
 // gap where a row divider stopped one cell short of the pane border above it
 // and the separator below it instead of meeting them with tees.
 func TestDividerJoinsBordersAndSeparatorsAboveAndBelow(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 21, 12)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 21, 12)
 	addPane(t, m, "chat")
 	addPane(t, m, "group")
 	setLayout(m, ui.LayoutNode{
@@ -990,7 +990,7 @@ func TestDividerJoinsBordersAndSeparatorsAboveAndBelow(t *testing.T) {
 // TestSeparatorDoesNotTeeIntoPaneCornersBelow keeps a rule that merely
 // touches a pane corner from joining it: the corner belongs to the pane.
 func TestSeparatorDoesNotTeeIntoPaneCornersBelow(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 12, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 8)
 	addPane(t, m, "map")
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
@@ -1015,7 +1015,7 @@ func TestSeparatorDoesNotTeeIntoPaneCornersBelow(t *testing.T) {
 // TestSeparatorInsideRowKeepsWidgetRendering: a separator placed by a row
 // has no horizontal rule to contribute, so it stays a widget.
 func TestSeparatorInsideRowKeepsWidgetRendering(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 8)), 12, 4)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 4)
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
 		Children: []ui.LayoutNode{
@@ -1046,7 +1046,7 @@ func TestBarNameDoesNotReplaceBuiltinWidget(t *testing.T) {
 	inputWidget := m.input
 
 	next, _ := m.Update(updateBarsMsg{"input": {Left: "hijack"}})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if m.input != inputWidget {
 		t.Fatal("bar named \"input\" replaced the input widget")
@@ -1056,7 +1056,7 @@ func TestBarNameDoesNotReplaceBuiltinWidget(t *testing.T) {
 	}
 
 	next, _ = m.Update(updateBarsMsg{})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if m.input != inputWidget {
 		t.Fatal("removing the colliding bar deleted the input widget")
@@ -1064,7 +1064,7 @@ func TestBarNameDoesNotReplaceBuiltinWidget(t *testing.T) {
 }
 
 func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 16))
+	m := newModel(make(chan ui.UIEvent, 16))
 	m.styles.PaneBorder = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	m = resizeModel(t, m, 40, 12)
 
@@ -1081,7 +1081,7 @@ func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
 			{Type: ui.LayoutTypeSeparator, Size: ui.AutoSize()},
 		},
 	}}))
-	m = next.(*Model)
+	m = next.(*model)
 
 	rows := assertExactBlock(t, m.View().Content, m.width, m.height)
 	expected := styledCell(m.styles.PaneBorder.Render("─"))

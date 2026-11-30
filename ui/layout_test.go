@@ -98,7 +98,7 @@ func TestDefaultLayoutTreeIsCanonical(t *testing.T) {
 	t.Parallel()
 
 	tree := DefaultLayoutTree()
-	if err := ValidateLayoutTree(tree); err != nil {
+	if err := validateLayoutTree(tree); err != nil {
 		t.Fatalf("ValidateLayoutTree(DefaultLayoutTree()): %v", err)
 	}
 	want := LayoutTree{Root: LayoutNode{
@@ -129,7 +129,7 @@ func TestValidateLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
 			{Type: LayoutTypeInput},
 		},
 	}}
-	if err := ValidateLayoutTree(tree); err != nil {
+	if err := validateLayoutTree(tree); err != nil {
 		t.Fatalf("ValidateLayoutTree: %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestValidateLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
 			{Type: LayoutTypeInput},
 		},
 	}}
-	if err := ValidateLayoutTree(tree); err != nil {
+	if err := validateLayoutTree(tree); err != nil {
 		t.Fatalf("ValidateLayoutTree: %v", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestValidateLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
 			{Type: LayoutTypeBar, Name: "shared"},
 		},
 	}}
-	if err := ValidateLayoutTree(tree); err != nil {
+	if err := validateLayoutTree(tree); err != nil {
 		t.Fatalf("ValidateLayoutTree: %v", err)
 	}
 }
@@ -374,7 +374,7 @@ func TestValidateLayoutTreeRejectsInvalidStructure(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := ValidateLayoutTree(test.tree)
+			err := validateLayoutTree(test.tree)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("ValidateLayoutTree() error = %v, want substring %q", err, test.want)
 			}
@@ -404,7 +404,7 @@ func TestRegionVisibilityIsCopyOnWrite(t *testing.T) {
 			{Type: LayoutTypeInput},
 		},
 	}}
-	if err := ValidateLayoutTree(original); err != nil {
+	if err := validateLayoutTree(original); err != nil {
 		t.Fatalf("ValidateLayoutTree: %v", err)
 	}
 	if hidden, found := original.RegionHidden("sidebar"); !found || !hidden {
@@ -446,7 +446,7 @@ func TestPaneVisibilityIsCopyOnWrite(t *testing.T) {
 			{Type: LayoutTypeInput},
 		},
 	}}
-	if err := ValidateLayoutTree(original); err != nil {
+	if err := validateLayoutTree(original); err != nil {
 		t.Fatalf("ValidateLayoutTree: %v", err)
 	}
 	if hidden, found := original.PaneHidden("chat"); !found || !hidden {
@@ -490,7 +490,7 @@ func TestValidateLayoutTreeBoundsDepth(t *testing.T) {
 			Children: []LayoutNode{testBar("sibling-" + strconv.Itoa(i)), node},
 		}
 	}
-	err := ValidateLayoutTree(LayoutTree{Root: node})
+	err := validateLayoutTree(LayoutTree{Root: node})
 	if err == nil || !strings.Contains(err.Error(), "maximum depth") {
 		t.Fatalf("ValidateLayoutTree() error = %v, want depth error", err)
 	}
@@ -504,7 +504,7 @@ func TestDividersValidateOnContainers(t *testing.T) {
 		Dividers: true,
 		Children: []LayoutNode{testBar("a"), testBar("b")},
 	}}
-	if err := ValidateLayoutTree(tree); err != nil {
+	if err := validateLayoutTree(tree); err != nil {
 		t.Fatalf("dividers on a container should validate: %v", err)
 	}
 }

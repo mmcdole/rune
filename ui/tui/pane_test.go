@@ -27,7 +27,7 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 	}
 
 	next, _ := m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: "visible"})
-	m = next.(*Model)
+	m = next.(*model)
 	wantScrollback(t, m, "visible")
 
 	// Visibility is placement state: hiding the output pane node in the
@@ -37,17 +37,17 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 		t.Fatalf("WithPaneVisibility(output, false) = found %v changed %v", found, changed)
 	}
 	next, _ = m.Update(layoutUpdate(hidden))
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.layoutPlan.output.Empty() {
 		t.Fatalf("hidden output remains placed: rect=%v", m.layoutPlan.output)
 	}
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: "hidden"})
-	m = next.(*Model)
+	m = next.(*model)
 	wantScrollback(t, m, "visible", "hidden")
 
 	shown, _, _ := m.layout.WithPaneVisibility(ui.OutputPaneName, true)
 	next, _ = m.Update(layoutUpdate(shown))
-	m = next.(*Model)
+	m = next.(*model)
 	if m.layoutPlan.output.Empty() {
 		t.Fatal("shown output is unplaced")
 	}
@@ -57,25 +57,25 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 		rows = append(rows, fmt.Sprintf("row %02d", i))
 	}
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Join(rows, "\n")})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.output.Live() {
 		t.Fatal("output pane did not honor pane scroll-to-top")
 	}
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToBottom})
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.output.Live() {
 		t.Fatal("output pane did not honor pane scroll-to-bottom")
 	}
 }
 
 func TestOutputBeforeFirstWindowSizeUsesBoundedStartupWidth(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 16))
+	m := newModel(make(chan ui.UIEvent, 16))
 	line := strings.Repeat("x", 80+7)
 
 	next, _ := m.Update(printLineMsg(line))
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Width(); got != 80 {
 		t.Fatalf("pre-size output width = %d, want startup width 80", got)
 	}
@@ -86,7 +86,7 @@ func TestOutputBeforeFirstWindowSizeUsesBoundedStartupWidth(t *testing.T) {
 }
 
 func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 64)), 20, 8)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 64)), 20, 8)
 
 	next, _ := m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
@@ -95,7 +95,7 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 			{Type: ui.LayoutTypePane, Name: "side", Size: ui.Cells(8), Border: ui.PaneBorderNone},
 		},
 	}}))
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.layoutPlan.output.Dx(); got != 12 {
 		t.Fatalf("placed output width = %d, want 12", got)
 	}
@@ -104,12 +104,12 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 	}
 
 	next, _ = m.Update(paneClearMsg{Name: ui.OutputPaneName})
-	m = next.(*Model)
+	m = next.(*model)
 	hiddenOutput, _, _ := m.layout.WithPaneVisibility(ui.OutputPaneName, false)
 	next, _ = m.Update(layoutUpdate(hiddenOutput))
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Repeat("a", 14)})
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Width(); got != 12 {
 		t.Fatalf("hidden output changed retained width to %d", got)
 	}
@@ -121,12 +121,12 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
 		},
 	}}))
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.layoutPlan.output.Empty() {
 		t.Fatalf("layout without output placed it at %v", m.layoutPlan.output)
 	}
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Repeat("b", 14)})
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Width(); got != 12 {
 		t.Fatalf("unplaced output changed retained width to %d", got)
 	}
@@ -135,12 +135,12 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 	next, _ = m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone,
 	}}))
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Width(); got != 20 {
 		t.Fatalf("new output placement retained dirty width %d, want 20", got)
 	}
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Repeat("c", 18)})
-	m = next.(*Model)
+	m = next.(*model)
 	wantOutputRows(t, m, strings.Repeat("a", 14), strings.Repeat("b", 14), strings.Repeat("c", 18))
 }
 
@@ -149,21 +149,21 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	normalOutput := m.layoutPlan.output
 
 	next, _ := m.Update(setPromptMsg("HP> "))
-	m = next.(*Model)
+	m = next.(*model)
 	var rows []string
 	for i := 0; i < 40; i++ {
 		rows = append(rows, fmt.Sprintf("row %02d", i))
 	}
 	rows[8] = "hidden thief"
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Join(rows, "\n")})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.output.Live() {
 		t.Fatal("test setup did not scroll output")
 	}
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{Query: "thief"}})
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.input.SearchActive() || m.searchView.focus == nil {
 		t.Fatal("test setup did not establish an active output search")
 	}
@@ -172,7 +172,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	}
 
 	next, _ = m.Update(paneClearMsg{Name: ui.OutputPaneName})
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Scrollback().Count(); got != 0 {
 		t.Fatalf("clear left %d scrollback rows", got)
 	}
@@ -205,7 +205,7 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 			{Type: ui.LayoutTypePane, Name: "chat", Border: ui.PaneBorderNone},
 		},
 	}}))
-	m = next.(*Model)
+	m = next.(*model)
 
 	chat, ok := m.panes["chat"]
 	if !ok {
@@ -220,9 +220,9 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 		t.Fatal("chat placement was not found in the installed tree")
 	}
 	next, _ = m.Update(layoutUpdate(hiddenChat))
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneWriteMsg{Name: "chat", Text: "oldest\nmiddle\nnewest"})
-	m = next.(*Model)
+	m = next.(*model)
 	chat.SetSize(20, 3)
 	if got := chat.View(); got != "oldest\nmiddle\nnewest" {
 		t.Fatalf("hidden ordinary pane did not buffer writes: %q", got)
@@ -235,18 +235,18 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 
 	shownChat, _, _ := m.layout.WithPaneVisibility("chat", true)
 	next, _ = m.Update(layoutUpdate(shownChat))
-	m = next.(*Model)
+	m = next.(*model)
 	findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat")
 	// Only history taller than the pane can scroll.
 	next, _ = m.Update(paneWriteMsg{Name: "chat", Text: strings.Repeat("more\n", 40)})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneScrollMsg{name: "chat", op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	if !strings.Contains(chat.Title(), "scroll") {
 		t.Fatalf("ordinary pane title does not expose scrolled state: %q", chat.Title())
 	}
 	next, _ = m.Update(paneScrollMsg{name: "chat", op: ui.PaneScrollToBottom})
-	m = next.(*Model)
+	m = next.(*model)
 	if got := chat.Title(); got != "chat" {
 		t.Fatalf("ordinary pane did not return to live state: %q", got)
 	}
@@ -266,18 +266,18 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	normalOutput := m.layoutPlan.output
 
 	next, _ := m.Update(setPromptMsg("HP> "))
-	m = next.(*Model)
+	m = next.(*model)
 	var rows []string
 	for i := 0; i < 40; i++ {
 		rows = append(rows, fmt.Sprintf("row %02d", i))
 	}
 	rows[8] = "hidden thief"
 	next, _ = m.Update(paneWriteMsg{Name: ui.OutputPaneName, Text: strings.Join(rows, "\n")})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{Query: "thief"}})
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.input.SearchActive() || m.output.Live() {
 		t.Fatal("test setup did not scroll and search output")
 	}
@@ -285,7 +285,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 		t.Fatal("test setup did not resize output for search")
 	}
 	next, _ = m.Update(paneReplaceMsg{Name: ui.OutputPaneName, Text: "first\nsecond"})
-	m = next.(*Model)
+	m = next.(*model)
 	if got := m.output.Scrollback().Count(); got != 2 {
 		t.Fatalf("replace left %d scrollback rows, want the two new rows", got)
 	}
@@ -312,7 +312,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 func TestReplaceOrdinaryPaneCreatesAndSnapsToLive(t *testing.T) {
 	m := newBareModel(t)
 	next, _ := m.Update(paneReplaceMsg{Name: "status", Text: "HP 10"})
-	m = next.(*Model)
+	m = next.(*model)
 	status, ok := m.panes["status"]
 	if !ok {
 		t.Fatal("replace did not create the pane")
@@ -323,9 +323,9 @@ func TestReplaceOrdinaryPaneCreatesAndSnapsToLive(t *testing.T) {
 	}
 
 	next, _ = m.Update(paneWriteMsg{Name: "status", Text: "a\nb\nc"})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(paneScrollMsg{name: "status", op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	if !strings.Contains(status.Title(), "scroll") {
 		t.Fatal("test setup did not scroll the pane")
 	}

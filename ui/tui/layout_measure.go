@@ -155,7 +155,7 @@ func assignSharedEdges(node *resolvedNode, inherited borderEdges) {
 	}
 }
 
-func (m *Model) leafPreferred(leaf *resolvedNode, axis splitAxis, cross int) int {
+func (m *model) leafPreferred(leaf *resolvedNode, axis splitAxis, cross int) int {
 	if axis != axisVertical {
 		return 1
 	}
@@ -172,7 +172,7 @@ func (m *Model) leafPreferred(leaf *resolvedNode, axis splitAxis, cross int) int
 	return borderRows + leaf.widget.MeasureHeight(contentWidth, max(0, limit-borderRows))
 }
 
-func (m *Model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
+func (m *model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
 	if node.widget != nil {
 		return m.leafPreferred(node, axis, cross)
 	}
@@ -222,7 +222,7 @@ func (m *Model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
 	return preferred
 }
 
-func (m *Model) minimum(node *resolvedNode, axis splitAxis) int {
+func (m *model) minimum(node *resolvedNode, axis splitAxis) int {
 	minimum := 0
 	if node.node.MinSize != nil {
 		minimum = *node.node.MinSize
@@ -243,7 +243,7 @@ func (m *Model) minimum(node *resolvedNode, axis splitAxis) int {
 // intrinsicMinimum is independent of the node's own track constraint. A
 // node's min_size is expressed along its parent's axis and therefore must not
 // leak into cross-axis measurement.
-func (m *Model) intrinsicMinimum(node *resolvedNode, axis splitAxis) int {
+func (m *model) intrinsicMinimum(node *resolvedNode, axis splitAxis) int {
 	if node.widget != nil {
 		minimum := node.widget.MinimumSize()
 		insets := node.edges | node.shared
@@ -355,7 +355,7 @@ func interactionMinimum(node *resolvedNode, axis splitAxis) int {
 	return minimum
 }
 
-func (m *Model) allocateChildren(node *resolvedNode, extent int, axis splitAxis, cross int) childAllocation {
+func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis, cross int) childAllocation {
 	boundaries := node.boundaries
 	space := boundarySpace(boundaries)
 	effectiveExtent := max(0, extent) - space

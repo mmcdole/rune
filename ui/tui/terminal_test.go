@@ -9,7 +9,7 @@ import (
 )
 
 func TestTerminalStateIsDeclaredOnInitialView(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 1))
+	m := newModel(make(chan ui.UIEvent, 1))
 	if cmd := m.Init(); cmd != nil {
 		t.Fatal("Init returned an imperative terminal-state command")
 	}
@@ -27,10 +27,10 @@ func TestTerminalStateIsDeclaredOnInitialView(t *testing.T) {
 }
 
 func TestMouseModeFollowsRuntimeConfig(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 1))
+	m := newModel(make(chan ui.UIEvent, 1))
 
 	next, _ := m.Update(updateConfigMsg{Mouse: true})
-	m = next.(*Model)
+	m = next.(*model)
 	view := m.View()
 	if !view.AltScreen {
 		t.Fatal("mouse-enabled view does not request the alternate screen")
@@ -40,7 +40,7 @@ func TestMouseModeFollowsRuntimeConfig(t *testing.T) {
 	}
 
 	next, _ = m.Update(updateConfigMsg{Mouse: false})
-	m = next.(*Model)
+	m = next.(*model)
 	view = m.View()
 	if !view.AltScreen {
 		t.Fatal("mouse-disabled view does not request the alternate screen")
@@ -54,20 +54,20 @@ func TestMouseModeFollowsRuntimeConfig(t *testing.T) {
 // requests the kitty keyboard flags that make NumLock-on keypad digits
 // distinguishable from the number row, and releases them when turned off.
 func TestKeyboardEnhancementsFollowNumpadConfig(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 1))
+	m := newModel(make(chan ui.UIEvent, 1))
 	if ke := m.View().KeyboardEnhancements; ke.ReportAllKeysAsEscapeCodes || ke.ReportAssociatedText {
 		t.Fatal("numpad-off view enables enhanced key mode")
 	}
 
 	next, _ := m.Update(updateConfigMsg{Numpad: true})
-	m = next.(*Model)
+	m = next.(*model)
 	ke := m.View().KeyboardEnhancements
 	if !ke.ReportAllKeysAsEscapeCodes || !ke.ReportAssociatedText {
 		t.Fatalf("numpad-on view enhancements = %+v, want all keys as escape codes with associated text", ke)
 	}
 
 	next, _ = m.Update(updateConfigMsg{Numpad: false})
-	m = next.(*Model)
+	m = next.(*model)
 	if ke := m.View().KeyboardEnhancements; ke.ReportAllKeysAsEscapeCodes || ke.ReportAssociatedText {
 		t.Fatal("numpad-off view still enables enhanced key mode")
 	}
@@ -78,7 +78,7 @@ func TestKeyboardEnhancementsFollowNumpadConfig(t *testing.T) {
 func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	m := newTestModel(t)
 	next, _ := m.Update(updateConfigMsg{Mouse: true})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if !m.output.Live() {
 		t.Fatal("expected output window to start at bottom")
@@ -87,7 +87,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 
 	wheelUp := tea.MouseWheelMsg{Button: tea.MouseWheelUp}
 	next, _ = m.Update(wheelUp)
-	m = next.(*Model)
+	m = next.(*model)
 
 	if m.output.Live() {
 		t.Fatal("wheel up did not scroll the output window")
@@ -99,7 +99,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	// Wheel down returns toward the bottom
 	wheelDown := tea.MouseWheelMsg{Button: tea.MouseWheelDown}
 	next, _ = m.Update(wheelDown)
-	m = next.(*Model)
+	m = next.(*model)
 
 	if !m.output.Live() {
 		t.Fatal("wheel down did not scroll back to bottom")
@@ -111,11 +111,11 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 func TestMouseNonWheelEventsIgnored(t *testing.T) {
 	m := newTestModel(t)
 	next, _ := m.Update(updateConfigMsg{Mouse: true})
-	m = next.(*Model)
+	m = next.(*model)
 
 	click := tea.MouseClickMsg{Button: tea.MouseLeft}
 	next, _ = m.Update(click)
-	m = next.(*Model)
+	m = next.(*model)
 
 	if !m.output.Live() {
 		t.Fatal("non-wheel mouse event moved the output window")

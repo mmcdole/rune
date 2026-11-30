@@ -20,7 +20,7 @@ const paneCapacity = 1000
 
 // pane creates a named pane on first use. The output pane is installed in
 // NewModel, so looking it up always returns the same widget.
-func (m *Model) pane(name string) namedPane {
+func (m *model) pane(name string) namedPane {
 	if p, ok := m.panes[name]; ok {
 		return p
 	}

@@ -164,7 +164,7 @@ func insetBorders(rect image.Rectangle, edges borderEdges) image.Rectangle {
 // planBorders adds pane and input borders to the dividers and separators
 // marked during placement, without changing leaf geometry.
 // Shared coordinates merge in borderGrid, including T and cross junctions.
-func (m *Model) planBorders(plan *layoutPlan) {
+func (m *model) planBorders(plan *layoutPlan) {
 	for i := range plan.leaves {
 		leaf := plan.leaves[i]
 		if leaf.widget == m.input {
@@ -191,7 +191,7 @@ func (m *Model) planBorders(plan *layoutPlan) {
 
 // resolveBorderCells prepares a layout's borders on its first render. Geometry
 // updates before that render can replace the layout without preparing unused cells.
-func (m *Model) resolveBorderCells(grid *borderGrid) {
+func (m *model) resolveBorderCells(grid *borderGrid) {
 	grid.cells = []borderCell{} // non-nil also records an empty, prepared grid
 	for index := range grid.horizontal {
 		if !grid.horizontal[index] && !grid.vertical[index] {

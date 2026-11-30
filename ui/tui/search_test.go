@@ -13,7 +13,7 @@ import (
 
 func TestGrowingOutputOutputWindowPublishesLiveState(t *testing.T) {
 	events := make(chan ui.UIEvent, 128)
-	m := resizeModel(t, NewModel(events), 30, 6)
+	m := resizeModel(t, newModel(events), 30, 6)
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
 		Children: []ui.LayoutNode{
@@ -23,10 +23,10 @@ func TestGrowingOutputOutputWindowPublishesLiveState(t *testing.T) {
 	})
 	for i := 1; i <= 10; i++ {
 		next, _ := m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
-		m = next.(*Model)
+		m = next.(*model)
 	}
 	next, _ := m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.output.Live() {
 		t.Fatal("test setup did not scroll the constrained output pane")
 	}
@@ -38,7 +38,7 @@ func TestGrowingOutputOutputWindowPublishesLiveState(t *testing.T) {
 	}
 
 	next, _ = m.Update(tea.WindowSizeMsg{Width: 30, Height: 20})
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.output.Live() || m.output.NewLineCount() != 0 {
 		t.Fatalf("expanded output remained scrolled: live=%v new=%d",
 			m.output.Live(), m.output.NewLineCount())
@@ -60,7 +60,7 @@ func TestGrowingOutputOutputWindowPublishesLiveState(t *testing.T) {
 
 func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 	events := make(chan ui.UIEvent, 128)
-	m := resizeModel(t, NewModel(events), 30, 12)
+	m := resizeModel(t, newModel(events), 30, 12)
 	setLayout(m, ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
 		Children: []ui.LayoutNode{
@@ -70,16 +70,16 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 	})
 	for i := 1; i <= 5; i++ {
 		next, _ := m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
-		m = next.(*Model)
+		m = next.(*model)
 	}
 	next, _ := m.Update(showSearchMsg{options: ui.SearchOptions{Query: "line"}})
-	m = next.(*Model)
+	m = next.(*model)
 	if !m.input.SearchActive() || m.layoutPlan.output.Dy() != 1 {
 		t.Fatalf("search setup = active %v output height %d, want true and 1 (shared border)",
 			m.input.SearchActive(), m.layoutPlan.output.Dy())
 	}
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.output.Live() {
 		t.Fatal("test setup did not scroll the search-constrained output")
 	}
@@ -88,7 +88,7 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 	}
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.input.SearchActive() {
 		t.Fatal("Escape did not close search")
 	}
@@ -117,32 +117,32 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 // visible window even though it is selected in the overlay.
 func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	events := make(chan ui.UIEvent, 64)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(updateBarsMsg{"status": {Left: "status"}})
-	m = next.(*Model)
+	m = next.(*model)
 
 	for i := 0; i < 9; i++ {
 		next, _ = m.Update(printLineMsg(fmt.Sprintf("match %d thief", i)))
-		m = next.(*Model)
+		m = next.(*model)
 	}
 	next, _ = m.Update(printLineMsg("SELECTED thief"))
-	m = next.(*Model)
+	m = next.(*model)
 	for i := 0; i < 20; i++ {
 		next, _ = m.Update(printLineMsg(fmt.Sprintf("quiet %d", i)))
-		m = next.(*Model)
+		m = next.(*model)
 	}
 
 	// Establish the normal layout, then the shorter no-match navigator. Typing
 	// the query expands it to its five-result maximum in one update.
 	m.View()
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{}})
-	m = next.(*Model)
+	m = next.(*model)
 	m.View()
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "thief"})
-	m = next.(*Model)
+	m = next.(*model)
 	m.View()
 
 	assertOutputWindowRowCentered(t, m.output.View(), "SELECTED thief")
@@ -150,7 +150,7 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	// Enter removes the overlay and expands the output window. The accepted row
 	// must be centered again using that post-close height.
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(*Model)
+	m = next.(*model)
 	m.View()
 	assertOutputWindowRowCentered(t, m.output.View(), "SELECTED thief")
 	if m.searchView.focus == nil {
@@ -162,14 +162,14 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	// A replacement search may preview another row, but cancelling it restores
 	// the previously committed focus from the grouped search lifecycle state.
 	next, _ = m.Update(showSearchMsg{options: ui.SearchOptions{}})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.searchView.focus == nil || m.searchView.focus.Seq == committedSeq {
 		t.Fatal("replacement search did not preview an older result")
 	}
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.searchView.focus == nil || m.searchView.focus.Seq != committedSeq {
 		t.Fatal("cancelled replacement search did not restore committed focus")
 	}
@@ -177,9 +177,9 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 
 	// Deliberate output window navigation retires the accepted marker.
 	next, _ = m.Update(updateConfigMsg{Mouse: true})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	m = next.(*Model)
+	m = next.(*model)
 	if m.searchView.focus != nil {
 		t.Fatal("manual scrolling should clear the accepted search marker")
 	}
@@ -187,15 +187,15 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 
 func TestSearchReportsInteractionStateSeparatelyFromScrollState(t *testing.T) {
 	events := make(chan ui.UIEvent, 32)
-	m := NewModel(events)
+	m := newModel(events)
 	m.initialized = true
 	m.width = 80
 	m.height = 24
 
 	next, _ := m.Update(showSearchMsg{options: ui.SearchOptions{}})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	_ = next.(*Model)
+	_ = next.(*model)
 
 	var states []bool
 	for len(events) > 0 {
@@ -234,14 +234,14 @@ func TestManualOutputWindowEntryPointsClearCommittedSearchFocus(t *testing.T) {
 			m := newTestModel(t)
 			if tt.mouse {
 				next, _ := m.Update(updateConfigMsg{Mouse: true})
-				m = next.(*Model)
+				m = next.(*model)
 			}
 			focus := searchMatch{Seq: m.output.Scrollback().Seq(50)}
 			m.searchView.focus = &focus
 			m.output.SetHighlight(focus.Seq, focus.Ranges)
 
 			next, _ := m.Update(tt.msg)
-			m = next.(*Model)
+			m = next.(*model)
 			if m.searchView.focus != nil {
 				t.Fatal("manual output window navigation retained committed search focus")
 			}
@@ -252,7 +252,7 @@ func TestManualOutputWindowEntryPointsClearCommittedSearchFocus(t *testing.T) {
 func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	m := newBareModel(t)
 	next, _ := m.Update(updateConfigMsg{Mouse: true})
-	m = next.(*Model)
+	m = next.(*model)
 	for _, line := range []string{"thief oldest", "quiet", "thief middle", "quiet", "thief newest"} {
 		m.output.Write(line)
 	}
@@ -264,7 +264,7 @@ func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	}
 
 	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	m = next.(*Model)
+	m = next.(*model)
 	middle, ok := m.input.Search().Selected()
 	if !ok || middle.Stripped != "thief middle" {
 		t.Fatalf("wheel up selection = (%q, %v), want older middle match", middle.Stripped, ok)
@@ -274,7 +274,7 @@ func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	}
 
 	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
-	m = next.(*Model)
+	m = next.(*model)
 	selected, ok := m.input.Search().Selected()
 	if !ok || selected.Seq != newest.Seq {
 		t.Fatalf("wheel down selection = (%q, %v), want newer match", selected.Stripped, ok)

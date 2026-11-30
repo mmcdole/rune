@@ -11,7 +11,7 @@ import (
 )
 
 func TestAppearanceChangesReuseLayout(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 	probe := &countedPane{namedPane: m.pane("chat")}
 	m.panes["chat"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
@@ -59,7 +59,7 @@ func TestAppearanceChangesReuseLayout(t *testing.T) {
 func TestContentSizedPaneGrowsAndShrinks(t *testing.T) {
 	for _, nested := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pane", true: "container"}[nested], func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 			auto := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize()}
 			if nested {
 				auto.Size = ui.Fraction(1)
@@ -142,7 +142,7 @@ func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
 			{"clear_hidden", paneClearMsg{Name: "hidden"}, false},
 		} {
 			t.Run(fmt.Sprintf("%s/nested=%t", tc.name, nested), func(t *testing.T) {
-				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 				// A fixed neighbour remains measurable when clearing the
 				// auto pane leaves it with an empty content rectangle.
 				probe := &countedPane{namedPane: m.pane("fixed")}
@@ -169,7 +169,7 @@ func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
 func TestInputNavigationReusesLayout(t *testing.T) {
 	for _, mode := range []string{"normal", "draft", "picker", "search"} {
 		t.Run(mode, func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 16)
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 16)
 			probe := &countedPane{namedPane: m.pane("probe")}
 			m.panes["probe"] = probe
 			setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
@@ -208,8 +208,8 @@ func TestInputNavigationReusesLayout(t *testing.T) {
 func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 	for _, size := range [][2]int{{40, 16}, {20, 3}, {1, 1}} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), size[0], size[1])
-			fresh := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), size[0], size[1])
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), size[0], size[1])
+			fresh := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), size[0], size[1])
 			// The second model reapplies layout after every message, including
 			// cursor movement, to preserve the old navigation and scroll behavior.
 			messages := []tea.Msg{
@@ -241,7 +241,7 @@ func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 }
 
 func TestBarTextReusesLayoutAndVisibilityResizes(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 16)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 16)
 	probe := &countedPane{namedPane: m.pane("probe")}
 	m.panes["probe"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{

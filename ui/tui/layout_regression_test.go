@@ -28,7 +28,7 @@ func TestContainedInputSharesBordersAndUsesAssignedHeight(t *testing.T) {
 	for _, border := range []ui.PaneBorder{ui.PaneBorderNone, ui.PaneBorderHorizontal, ui.PaneBorderFull} {
 		for _, height := range []int{3, 5} {
 			t.Run(fmt.Sprintf("%s/%d", border, height), func(t *testing.T) {
-				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 32, 10)
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 32, 10)
 				setLayout(m, containedInputLayout(border, ui.Cells(height), 0))
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				output := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, ui.OutputPaneName)
@@ -56,7 +56,7 @@ func TestContainedInputSharesBordersAndUsesAssignedHeight(t *testing.T) {
 
 func TestExplicitGapsRemainBetweenOutputAndInput(t *testing.T) {
 	for _, gap := range []int{1, 3} {
-		m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 60, 20)
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 60, 20)
 		setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), gap))
 		input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 		output := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, ui.OutputPaneName)
@@ -70,7 +70,7 @@ func TestContainedPickerBordersUseColumnBoundary(t *testing.T) {
 	for _, inline := range []bool{false, true} {
 		for _, gap := range []int{0, 2} {
 			t.Run(fmt.Sprintf("inline=%t/gap=%d", inline, gap), func(t *testing.T) {
-				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 				setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), gap))
 				m.Update(showPickerMsg{options: ui.PickerOptions{Title: "Aliases", Inline: inline, Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}}})
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
@@ -109,7 +109,7 @@ func TestContainedPickerBordersUseColumnBoundary(t *testing.T) {
 
 func TestInputResultsWithoutLeftNeighborHaveNoLeftWall(t *testing.T) {
 	for _, mode := range []string{"modal", "inline", "search"} {
-		m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 90, 24)
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 90, 24)
 		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypeColumn, Size: ui.Fraction(2), Children: []ui.LayoutNode{
 				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
@@ -147,7 +147,7 @@ func TestContainedInputModesPreserveLabelsAndCursor(t *testing.T) {
 	for _, mode := range []string{"normal", "draft_editor", "picker", "search"} {
 		for _, size := range []image.Point{image.Pt(100, 30), image.Pt(20, 8), image.Pt(3, 3), image.Pt(1, 1)} {
 			t.Run(fmt.Sprintf("%s/%dx%d", mode, size.X, size.Y), func(t *testing.T) {
-				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), size.X, size.Y)
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), size.X, size.Y)
 				setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), 0))
 				switch mode {
 				case "normal":
@@ -201,7 +201,7 @@ func (p *countedPane) SetSize(width, height int) {
 }
 
 func TestUpdateAppliesGeometryOnce(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 30)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
 	probe := &countedPane{namedPane: m.pane("probe")}
 	m.panes["probe"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
@@ -227,7 +227,7 @@ func TestUpdateAppliesGeometryOnce(t *testing.T) {
 
 func TestNestedConstrainedInputDoesNotShareItsEditableRow(t *testing.T) {
 	for _, height := range []int{1, 2, 3} {
-		m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 30, 10)
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 30, 10)
 		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
@@ -264,7 +264,7 @@ func staggeredLayout() ui.LayoutNode {
 }
 
 func TestStaggeredBandsAndInputJoinDividers(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 	setLayout(m, staggeredLayout())
 	input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 	points := map[image.Point]string{
@@ -282,7 +282,7 @@ func TestStaggeredBandsAndInputJoinDividers(t *testing.T) {
 }
 
 func TestResolveAndViewDoNotResizeWidgets(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 24)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 	m.Update(setInputMsg{text: strings.Repeat("a\nb\n", 12)})
 	before := m.layoutPlan
 	live, count := m.output.Live(), m.output.NewLineCount()
@@ -302,7 +302,7 @@ func TestAutoPaneMeasuresWrappedContentAndBounds(t *testing.T) {
 		{7, 20, 6},
 		{7, 4, 4},
 	} {
-		m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), test.width, 24)
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), test.width, 24)
 		addPane(t, m, "chat", strings.Repeat("a", 20))
 		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize(), MaxSize: &test.limit},
@@ -316,7 +316,7 @@ func TestAutoPaneMeasuresWrappedContentAndBounds(t *testing.T) {
 }
 
 func TestTitleCannotCoverStaggeredJunction(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 30, 14)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 30, 14)
 	title, none := strings.Repeat("title", 20), ""
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypeRow, Size: ui.Cells(5), Children: []ui.LayoutNode{
@@ -347,7 +347,7 @@ func TestOutputTitleDefaultsToEmpty(t *testing.T) {
 			{"empty", &empty, ""},
 		} {
 			t.Run(string(border)+"/"+tc.name, func(t *testing.T) {
-				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 10)
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 10)
 				setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: border, Title: tc.title},
 					{Type: ui.LayoutTypeInput},
@@ -371,7 +371,7 @@ func TestOutputTitleDefaultsToEmpty(t *testing.T) {
 
 func TestShortPaneTitlesPreserveRemainingTopBorder(t *testing.T) {
 	for _, border := range []ui.PaneBorder{ui.PaneBorderFull, ui.PaneBorderHorizontal} {
-		m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 10)
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 10)
 		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: "social", Border: border},
 			{Type: ui.LayoutTypePane, Name: "map", Border: border},
@@ -387,7 +387,7 @@ func TestShortPaneTitlesPreserveRemainingTopBorder(t *testing.T) {
 }
 
 func BenchmarkLayoutFrame(b *testing.B) {
-	m := NewModel(make(chan ui.UIEvent, 100))
+	m := newModel(make(chan ui.UIEvent, 100))
 	m.width, m.height, m.initialized = 160, 50, true
 	m.layout = normalized(ui.LayoutTree{Root: staggeredLayout()})
 	m.applyLayout()
@@ -404,7 +404,7 @@ func BenchmarkLayoutFrame(b *testing.B) {
 }
 
 func TestSearchToDraftEditorUsesFinalGeometry(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 80, 30)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
 	m.Update(showSearchMsg{options: ui.SearchOptions{Query: "missing"}})
 	m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
 	leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
@@ -414,7 +414,7 @@ func TestSearchToDraftEditorUsesFinalGeometry(t *testing.T) {
 }
 
 func TestFixedNestedBordersShareBoundary(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 30, 11)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 30, 11)
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypeRow, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
@@ -435,7 +435,7 @@ func TestFixedNestedBordersShareBoundary(t *testing.T) {
 
 func TestHorizontalPressureKeepsInputReachable(t *testing.T) {
 	for _, width := range []int{100, 40, 3, 1} {
-		m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), width, 20)
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, 20)
 		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeRow, Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
@@ -452,7 +452,7 @@ func TestHorizontalPressureKeepsInputReachable(t *testing.T) {
 }
 
 func TestOversizedAutoPreferenceUsesAvailableSpace(t *testing.T) {
-	m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), 40, 24)
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 24)
 	layout := ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypeColumn, Size: ui.AutoSize(), Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Cells(ui.MaxLayoutCells), Border: ui.PaneBorderNone},
@@ -474,7 +474,7 @@ func TestNestedInputSurvivesConstrainedGeometryInEveryMode(t *testing.T) {
 	for _, width := range []int{1, 2, 3, 40, 100} {
 		for _, height := range []int{1, 2, 3, 8, 30} {
 			for _, mode := range []string{"normal", "draft_editor", "search"} {
-				m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), width, height)
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, height)
 				setLayout(m, staggeredLayout())
 				switch mode {
 				case "normal":

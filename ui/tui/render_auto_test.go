@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func autoLayoutFixture(kind string, draft int) *Model {
+func autoLayoutFixture(kind string, draft int) *model {
 	m := renderFixture(270, 66, false)
 	output := ui.LayoutNode{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone}
 	input := ui.LayoutNode{Type: ui.LayoutTypeInput, Size: ui.AutoSize()}

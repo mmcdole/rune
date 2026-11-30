@@ -14,10 +14,10 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// Model is the main Bubble Tea model for the TUI. It routes messages
+// model is the main Bubble Tea model for the TUI. It routes messages
 // between the session and the widgets; input-mode policy lives in the
 // inputController; layout planning and canvas rendering are separate.
-type Model struct {
+type model struct {
 	// Layout
 	bars   map[string]*bar // bar namespace
 	styles styleSet
@@ -65,14 +65,14 @@ type Model struct {
 	initialized  bool
 }
 
-// NewModel creates a new TUI model.
-func NewModel(events chan<- ui.UIEvent) *Model {
+// newModel creates a new TUI model.
+func newModel(events chan<- ui.UIEvent) *model {
 	styles := defaultStyles()
 	output := newPane(ui.OutputPaneName, 100000, styles)
 	search := newSearch(output.Scrollback(), styles)
 	input := newInputField(styles, search)
 
-	m := &Model{
+	m := &model{
 		output:      output,
 		input:       input,
 		panes:       map[string]namedPane{ui.OutputPaneName: output},
@@ -89,7 +89,7 @@ func NewModel(events chan<- ui.UIEvent) *Model {
 
 // Init implements tea.Model. No standing tick: renderTicks are scheduled on
 // demand when something changes.
-func (m *Model) Init() tea.Cmd {
+func (m *model) Init() tea.Cmd {
 	return nil
 }
 
@@ -100,7 +100,7 @@ func (m *Model) Init() tea.Cmd {
 // A key press renders at once even inside a throttle window: echo of the
 // user's own typing is where latency is felt, and keys arrive at human rate,
 // so the window still bounds rendering under a server flood.
-func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	render, layout := m.dispatch(msg)
 
 	previousOutput := m.layoutPlan.output
@@ -123,7 +123,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // scroll state, or schedules work: Update does that once, afterwards.
 // The return values describe changed pixels and changed geometry. Text arriving
 // in ordinary panes needs rendering, but does not resize unrelated widgets.
-func (m *Model) dispatch(msg tea.Msg) (render, layout bool) {
+func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 	switch msg := msg.(type) {
 	// System
 	case tea.WindowSizeMsg:
@@ -241,7 +241,7 @@ func (m *Model) dispatch(msg tea.Msg) (render, layout bool) {
 
 // syncBars reconciles the bar registry with the latest successful Lua snapshot.
 // Panes and built-in widgets have separate owners and namespaces.
-func (m *Model) syncBars(content map[string]ui.BarContent) (changed, layout bool) {
+func (m *model) syncBars(content map[string]ui.BarContent) (changed, layout bool) {
 	for name, bar := range m.bars {
 		if _, exists := content[name]; !exists {
 			delete(m.bars, name)
@@ -266,7 +266,7 @@ func (m *Model) syncBars(content map[string]ui.BarContent) (changed, layout bool
 
 // dropOutputSearch abandons an active scrollback search before the output
 // buffer it anchors to is emptied.
-func (m *Model) dropOutputSearch(name string) {
+func (m *model) dropOutputSearch(name string) {
 	if name != ui.OutputPaneName {
 		return
 	}
@@ -277,7 +277,7 @@ func (m *Model) dropOutputSearch(name string) {
 }
 
 // scrollPane applies one navigation operation to an existing pane.
-func (m *Model) scrollPane(name string, scroll func(namedPane)) {
+func (m *model) scrollPane(name string, scroll func(namedPane)) {
 	pane, ok := m.panes[name]
 	if !ok {
 		return
@@ -294,7 +294,7 @@ const wheelScrollLines = 3
 
 // wheelPane returns the name of the pane under the pointer, or "" when the
 // pointer is over the output window or a leaf that is not a pane.
-func (m *Model) wheelPane(x, y int) string {
+func (m *model) wheelPane(x, y int) string {
 	pt := image.Pt(x, y)
 	for _, leaf := range m.layoutPlan.leaves {
 		if !pt.In(leaf.outer) {
@@ -311,7 +311,7 @@ func (m *Model) wheelPane(x, y int) string {
 // handleMouseWheel scrolls the pane under the pointer when it is not the
 // output window. Elsewhere it moves the search selection while search is open
 // and scrolls the output window otherwise.
-func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
+func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	if name := m.wheelPane(msg.X, msg.Y); name != "" {
 		switch msg.Button {
 		case tea.MouseWheelUp:
@@ -339,7 +339,7 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
 // transition. It rejects invalid command text or a busy engine with a
 // visible warning rather than blocking the render loop; false tells the
 // controller to retain the current local draft.
-func (m *Model) submit(msg ui.InputSubmittedMsg) bool {
+func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
 		warning := "[WARNING] Command not run - invalid text or terminal controls."
 		if key := m.input.Bindings().Hint("toggle_mode"); key != "" {
@@ -355,7 +355,7 @@ func (m *Model) submit(msg ui.InputSubmittedMsg) bool {
 	return false
 }
 
-func (m *Model) tryPost(event ui.UIEvent) bool {
+func (m *model) tryPost(event ui.UIEvent) bool {
 	select {
 	case m.events <- event:
 		return true
@@ -364,7 +364,7 @@ func (m *Model) tryPost(event ui.UIEvent) bool {
 	}
 }
 
-func (m *Model) notifySession(event ui.UIEvent) {
+func (m *model) notifySession(event ui.UIEvent) {
 	if m.tryPost(event) {
 		return
 	}
@@ -373,7 +373,7 @@ func (m *Model) notifySession(event ui.UIEvent) {
 	m.showWarning("UI event dropped - engine lagging")
 }
 
-func (m *Model) showWarning(message string) {
+func (m *model) showWarning(message string) {
 	m.output.Write(text.Red("[WARNING] " + message))
 }
 
@@ -381,7 +381,7 @@ func (m *Model) showWarning(message string) {
 // from the last value Session accepted. It is derived state with one reporter:
 // nothing else posts it. A full queue is not a dropped event - the value is
 // simply still unreported - so it reports false and the caller retries.
-func (m *Model) reportScrollState() bool {
+func (m *model) reportScrollState() bool {
 	state := ui.ScrollStateChangedMsg{
 		Scrolled: !m.output.Live(),
 		NewLines: m.output.NewLineCount(),
@@ -398,7 +398,7 @@ func (m *Model) reportScrollState() bool {
 
 // handleScrollKey handles output window scrolling keys.
 // Returns true if the key was handled.
-func (m *Model) handleScrollKey(msg tea.KeyPressMsg) bool {
+func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
 	var move func()
 	switch {
 	case matchesKey(msg, tea.KeyPgUp, 0):

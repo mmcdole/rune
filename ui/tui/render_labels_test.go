@@ -14,7 +14,7 @@ import (
 func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
 	for _, width := range []int{120, 40, 20, 3} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			m := resizeModel(t, NewModel(make(chan ui.UIEvent, 100)), width, 12)
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, 12)
 			m.input.OpenDraftEditor("first\nsecond", 0)
 			// Place input away from the origin and between shared borders.
 			// Its fixed height keeps geometry unchanged throughout the edits.

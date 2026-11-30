@@ -295,7 +295,7 @@ func layoutFields(typeName string) (map[string]bool, bool) {
 
 // parseLeafFields reads leaf presentation fields. It checks Lua types
 // only; closed-set values and cell widths are validated once by
-// ui.ValidateLayoutTree.
+// ui.NormalizeLayoutTree.
 func parseLeafFields(tbl script.TableView, node *ui.LayoutNode, path string) error {
 	switch node.Type {
 	case ui.LayoutTypePane:

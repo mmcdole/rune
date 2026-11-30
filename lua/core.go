@@ -7,7 +7,7 @@ import "fmt"
 // clear() restores. Each chunk is named by its path (core/<name>.lua) so
 // errors and source attribution never read like a user script.
 func (e *Engine) LoadCore() error {
-	for _, name := range CoreOrder {
+	for _, name := range coreOrder {
 		path := "core/" + name + ".lua"
 		src, err := coreFS.ReadFile(path)
 		if err != nil {

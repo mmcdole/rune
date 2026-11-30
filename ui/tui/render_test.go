@@ -12,9 +12,9 @@ import (
 
 // newThrottledModel builds a sized model with the production render interval,
 // then ends the throttle window its setup started so each test starts idle.
-func newThrottledModel(t testing.TB) *Model {
+func newThrottledModel(t testing.TB) *model {
 	t.Helper()
-	m := NewModel(make(chan ui.UIEvent, 4096))
+	m := newModel(make(chan ui.UIEvent, 4096))
 	m.renderInterval = defaultRenderInterval
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.Update(renderTick{})
@@ -170,7 +170,7 @@ func drainScrollReports(events chan ui.UIEvent) (reports []ui.ScrollStateChanged
 // nothing and a value changing on every line posts once per interval.
 func TestScrollStateReportsOnlyChangesOncePerInterval(t *testing.T) {
 	events := make(chan ui.UIEvent, 4096)
-	m := NewModel(events)
+	m := newModel(events)
 	m.renderInterval = defaultRenderInterval
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	for range 100 {
@@ -202,7 +202,7 @@ func TestScrollStateReportsOnlyChangesOncePerInterval(t *testing.T) {
 // rejected is not lost: the tick chain stays alive until it is accepted.
 func TestScrollStateRetriesAfterFullQueue(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
-	m := NewModel(events)
+	m := newModel(events)
 	m.renderInterval = defaultRenderInterval
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) // fills the queue
 	for range 100 {
@@ -274,7 +274,7 @@ func TestViewOnlyReturnsPreparedScreen(t *testing.T) {
 	for _, throttled := range []bool{false, true} {
 		t.Run(fmt.Sprint(throttled), func(t *testing.T) {
 			events := make(chan ui.UIEvent, 16)
-			m := NewModel(events)
+			m := newModel(events)
 			if throttled {
 				m.renderInterval = defaultRenderInterval
 			}
@@ -295,7 +295,7 @@ func TestViewOnlyReturnsPreparedScreen(t *testing.T) {
 
 func TestZeroIntervalRetriesScrollReportOnNextUpdate(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
-	m := NewModel(events)
+	m := newModel(events)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) // fills the queue
 	m.Update(printLineMsg(strings.Repeat("history\n", 100)))
 	if _, cmd := m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5}); cmd != nil || m.throttled || m.dirty {
@@ -355,7 +355,7 @@ func BenchmarkIdleMessage(b *testing.B) {
 // BenchmarkScreen is one full-screen render at a large terminal size: colored
 // scrollback, a bordered side pane with a title, dividers, and a prompt.
 func BenchmarkScreen(b *testing.B) {
-	m := NewModel(make(chan ui.UIEvent, 4096))
+	m := newModel(make(chan ui.UIEvent, 4096))
 	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
 	m.Update(updateLayoutMsg{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{

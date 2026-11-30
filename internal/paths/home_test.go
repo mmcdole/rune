@@ -31,8 +31,8 @@ func TestExpandHome(t *testing.T) {
 	tests = append(tests, struct{ path, want string }{backslash, wantBackslash})
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			if got := ExpandHome(tc.path); got != tc.want {
-				t.Errorf("ExpandHome(%q) = %q, want %q", tc.path, got, tc.want)
+			if got := expandHome(tc.path); got != tc.want {
+				t.Errorf("expandHome(%q) = %q, want %q", tc.path, got, tc.want)
 			}
 		})
 	}
@@ -46,8 +46,8 @@ func TestExpandHomeWithoutHome(t *testing.T) {
 	t.Setenv("USERPROFILE", "")
 	t.Setenv("home", "")
 	for _, path := range []string{"~", "~/x", "~user/x"} {
-		if got := ExpandHome(path); got != path {
-			t.Errorf("ExpandHome(%q) = %q without a home", path, got)
+		if got := expandHome(path); got != path {
+			t.Errorf("expandHome(%q) = %q without a home", path, got)
 		}
 	}
 }

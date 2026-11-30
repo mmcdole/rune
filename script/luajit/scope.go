@@ -106,40 +106,11 @@ func (s *callScope) payloadAt(idx int) any {
 
 type raiseSentinel struct{ msg string }
 
-func (s *callScope) NArgs() int { return s.n }
-
 func (s *callScope) Arg(i int) script.Value {
 	if i > s.n {
 		return script.NilValue()
 	}
 	return s.wrap(i)
-}
-
-func (s *callScope) ArgKind(i int) script.Kind {
-	if i > s.n {
-		return script.KindNil
-	}
-	switch C.lua_type(s.e.l, C.int(i)) {
-	case C.LUA_TNIL, C.LUA_TNONE:
-		return script.KindNil
-	case C.LUA_TBOOLEAN:
-		return script.KindBool
-	case C.LUA_TNUMBER:
-		return script.KindNumber
-	case C.LUA_TSTRING:
-		return script.KindString
-	case C.LUA_TTABLE:
-		return script.KindTable
-	case C.LUA_TFUNCTION:
-		return script.KindFunction
-	case C.LUA_TUSERDATA:
-		if s.payloadAt(i) != nil {
-			return script.KindObject
-		}
-		return script.KindForeign
-	default:
-		return script.KindForeign
-	}
 }
 
 func (s *callScope) Payload(i int) (any, bool) {

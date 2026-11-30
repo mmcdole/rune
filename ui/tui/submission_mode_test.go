@@ -130,7 +130,7 @@ func TestModeShortcutsRespectOverlayCaptureAndAltGr(t *testing.T) {
 
 func TestRejectedCommandPreservesDraftAndCanBeSentVerbatim(t *testing.T) {
 	events := make(chan ui.UIEvent, 20)
-	m := NewModel(events)
+	m := newModel(events)
 	m.inputCtl.HandlePaste("north\x1blook")
 	m.inputCtl.HandleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
 	m.inputCtl.HandleKey(keyPress(tea.KeyEnter))
@@ -209,7 +209,7 @@ func TestDraftEditorWrapDoesNotSplitSlashCommand(t *testing.T) {
 
 func TestPasteToggleSubmitsCommandLines(t *testing.T) {
 	events := make(chan ui.UIEvent, 20)
-	m := NewModel(events)
+	m := newModel(events)
 	draft := "north\nlook\n/echo done"
 	m.inputCtl.HandlePaste(draft)
 	m.inputCtl.HandleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
