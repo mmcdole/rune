@@ -88,7 +88,7 @@ func (c *editor) wordLeft()       { c.setCursor(wordLeft(c.text, c.cursor)) }
 func (c *editor) wordRight()      { c.setCursor(wordRight(c.text, c.cursor)) }
 func (c *editor) deleteWordBack() { c.deleteRange(wordLeft(c.text, c.cursor), c.cursor) }
 
-// update applies keys that have local editing meaning. The controller handles
+// update applies keys that have local editing meaning. inputField handles
 // configured input actions first. Escape, Ctrl+C, and Ctrl+E remain available
 // for cancellation and Lua bindings. The command line leaves Tab and vertical
 // movement unhandled so completion and history keep them.

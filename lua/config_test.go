@@ -70,9 +70,8 @@ func TestConfigHistoryCharacterAcceptsCharacterOrEmpty(t *testing.T) {
 }
 
 func TestConfigRejectsInvalidHistoryCharacterWithoutMutation(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
+	engine, _, cleanup := setupTest(t)
 	defer cleanup()
-	host.DrainConfigChanges()
 
 	if err := engine.DoString("reject invalid history character", `
 		rune.config.set("history_character", "?")
@@ -96,26 +95,11 @@ func TestConfigRejectsInvalidHistoryCharacterWithoutMutation(t *testing.T) {
 		t.Fatalf("validate history character before mutation: %v", err)
 	}
 
-	if got := host.DrainConfigChanges(); got != 0 {
-		t.Fatalf("history character change notifications = %d, want 0", got)
-	}
 	if got := engine.config.historyCharacter; got != "?" {
 		t.Fatalf("history character = %q, want %q", got, "?")
 	}
-}
-
-func TestConfigUnchangedHistoryCharacterDoesNotPublish(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	host.DrainConfigChanges()
-
-	if err := engine.DoString("keep history character", `
-		rune.config.set("history_character", "!")
-	`); err != nil {
-		t.Fatalf("keep history character: %v", err)
-	}
-	if got := host.DrainConfigChanges(); got != 0 {
-		t.Fatalf("unchanged history character notified %d changes", got)
+	if got := engine.Config(); got != (ui.Config{}) {
+		t.Fatalf("config = %+v, want zero value", got)
 	}
 }
 
@@ -146,10 +130,9 @@ func TestConfigRejectsNonStringCommandSeparatorWithoutCoercion(t *testing.T) {
 	}
 }
 
-func TestConfigChangeNotifiesOnlyWhenValueChanges(t *testing.T) {
+func TestConfigUpdatesEngineConfigWithoutMarkingSnapshotsStale(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.DrainConfigChanges()
 	host.DrainSnapshotChanges()
 
 	if err := engine.DoString("runtime config", `
@@ -159,9 +142,6 @@ func TestConfigChangeNotifiesOnlyWhenValueChanges(t *testing.T) {
 		t.Fatalf("change runtime config: %v", err)
 	}
 
-	if got := host.DrainConfigChanges(); got != 1 {
-		t.Fatalf("config change notifications = %d, want 1", got)
-	}
 	if want := (ui.Config{KeepInput: true}); engine.Config() != want {
 		t.Fatalf("config = %+v, want %+v", engine.Config(), want)
 	}
@@ -170,10 +150,9 @@ func TestConfigChangeNotifiesOnlyWhenValueChanges(t *testing.T) {
 	}
 }
 
-func TestConfigNumpadChangeNotifies(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
+func TestConfigNumpadUpdatesEngineConfig(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
 	defer cleanup()
-	host.DrainConfigChanges()
 
 	if err := engine.DoString("enable numpad", `
 		rune.config.set("numpad", true)
@@ -181,15 +160,14 @@ func TestConfigNumpadChangeNotifies(t *testing.T) {
 		t.Fatalf("change numpad config: %v", err)
 	}
 
-	if got := host.DrainConfigChanges(); got != 1 || !engine.Config().Numpad {
-		t.Fatalf("numpad change: notifications = %d, config = %+v", got, engine.Config())
+	if want := (ui.Config{Numpad: true}); engine.Config() != want {
+		t.Fatalf("numpad change: config = %+v, want %+v", engine.Config(), want)
 	}
 }
 
-func TestConfigMouseChangeNotifies(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
+func TestConfigMouseUpdatesEngineConfig(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
 	defer cleanup()
-	host.DrainConfigChanges()
 
 	if err := engine.DoString("enable mouse", `
 		rune.config.set("mouse", true)
@@ -197,41 +175,20 @@ func TestConfigMouseChangeNotifies(t *testing.T) {
 		t.Fatalf("change mouse config: %v", err)
 	}
 
-	if got := host.DrainConfigChanges(); got != 1 || !engine.Config().Mouse {
-		t.Fatalf("mouse change: notifications = %d, config = %+v", got, engine.Config())
-	}
-}
-
-func TestSnapshotChangesDoNotRepublishConfig(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	host.DrainConfigChanges()
-
-	if err := engine.DoString("snapshot changes", `
-		rune.bind("f2", function() end)
-		rune.ui.layout({ type = "column", children = {
-			{ type = "pane", name = "output", border = "none" },
-			{ type = "input" },
-		} })
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if got := host.DrainConfigChanges(); got != 0 {
-		t.Fatalf("snapshot change notified %d config changes", got)
+	if want := (ui.Config{Mouse: true}); engine.Config() != want {
+		t.Fatalf("mouse change: config = %+v, want %+v", engine.Config(), want)
 	}
 }
 
 func TestConfigRejectsWrongTypeWithoutMutation(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
+	engine, _, cleanup := setupTest(t)
 	defer cleanup()
-	host.DrainConfigChanges()
 
 	if err := engine.DoString("reject wrong config type", `
 		rune.config.set("keep_input", true)
 	`); err != nil {
 		t.Fatal(err)
 	}
-	host.DrainConfigChanges()
 
 	if err := engine.DoString("reject wrong config type", `
 		local ok = pcall(rune.config.set, "keep_input", "yes")
@@ -246,8 +203,8 @@ func TestConfigRejectsWrongTypeWithoutMutation(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("validate config type before mutation: %v", err)
 	}
-	if got := host.DrainConfigChanges(); got != 0 {
-		t.Fatalf("invalid config value notified %d changes", got)
+	if want := (ui.Config{KeepInput: true}); engine.Config() != want {
+		t.Fatalf("config after invalid updates = %+v, want %+v", engine.Config(), want)
 	}
 }
 

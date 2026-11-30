@@ -18,8 +18,8 @@ func TestPasteMessageRoutesAtomicallyToDraftEditor(t *testing.T) {
 	next, _ := m.Update(tea.PasteMsg{Content: "say hello\nsay goodbye"})
 	m = next.(*model)
 
-	if m.input.mode() != modeDraftEditor {
-		t.Fatalf("paste mode = %v, want draft editor", m.input.mode())
+	if m.input.mode != modeDraftEditor {
+		t.Fatalf("paste mode = %v, want draft editor", m.input.mode)
 	}
 	if got := m.input.value(); got != "say hello\nsay goodbye" {
 		t.Fatalf("pasted input = %q", got)
@@ -141,7 +141,7 @@ func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
 	next, _ := m.Update(setInputSubmissionMsg{submission: input.Verbatim("one line;still data")})
 	m = next.(*model)
 
-	if m.input.mode() != modeDraftEditor || !m.input.draft {
+	if m.input.mode != modeDraftEditor {
 		t.Fatal("explicit verbatim message did not enter draft editor")
 	}
 	if got := m.input.value(); got != "one line;still data" {

@@ -373,24 +373,8 @@ func (p *pane) onNewLines(count int) {
 // lineRows returns the rendered rows of line index i at the current width,
 // wrapping at most once on first draw and reusing single for one-row lines.
 func (p *pane) lineRows(i int, single *[1]string) []string {
-	raw := p.scrollback.at(i)
-	seq := p.scrollback.seq(i)
-	if p.width < 1 || len(raw) <= p.width {
-		return p.singleRow(raw, seq, single)
-	}
-	if w, ok := p.wrapCache[seq]; ok {
-		return w.rows
-	}
-	memo := &p.rowMemo[seq%uint64(len(p.rowMemo))]
-	if memo.rows > 0 && memo.seq == seq && int(memo.width) == p.width {
-		if memo.rows == 1 {
-			return p.singleRow(raw, seq, single)
-		}
-		return p.wrapped(i).rows
-	}
-	if fits(raw, p.width) {
-		p.memoizeRows(seq, 1)
-		return p.singleRow(raw, seq, single)
+	if p.rows(i) == 1 {
+		return p.singleRow(p.scrollback.at(i), p.scrollback.seq(i), single)
 	}
 	return p.wrapped(i).rows
 }

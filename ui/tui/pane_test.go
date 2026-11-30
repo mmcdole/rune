@@ -164,7 +164,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	}
 	next, _ = m.Update(ui.SearchOptions{Query: "thief"})
 	m = next.(*model)
-	if m.input.overlay != overlaySearch || m.searchView.focus == nil {
+	if m.input.mode != modeSearch || m.searchView.focus == nil {
 		t.Fatal("test setup did not establish an active output search")
 	}
 	if m.layoutPlan.output == normalOutput {
@@ -176,8 +176,8 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	if got := m.output.scrollback.len(); got != 0 {
 		t.Fatalf("clear left %d scrollback rows", got)
 	}
-	if m.input.overlay == overlaySearch || m.searchView.focus != nil || m.searchView.priorFocus != nil {
-		t.Fatalf("clear retained search state: active=%v state=%+v", m.input.overlay == overlaySearch, m.searchView)
+	if m.input.mode == modeSearch || m.searchView.focus != nil || m.searchView.priorFocus != nil {
+		t.Fatalf("clear retained search state: active=%v state=%+v", m.input.mode == modeSearch, m.searchView)
 	}
 	if m.layoutPlan.output != normalOutput {
 		t.Fatal("clear did not restore output geometry after closing search")
@@ -278,7 +278,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	m = next.(*model)
 	next, _ = m.Update(ui.SearchOptions{Query: "thief"})
 	m = next.(*model)
-	if m.input.overlay != overlaySearch || m.output.live {
+	if m.input.mode != modeSearch || m.output.live {
 		t.Fatal("test setup did not scroll and search output")
 	}
 	if m.layoutPlan.output == normalOutput {
@@ -292,7 +292,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	if got := m.output.scrollback.at(0) + "|" + m.output.scrollback.at(1); got != "first|second" {
 		t.Fatalf("replace rows = %q", got)
 	}
-	if m.input.overlay == overlaySearch || m.searchView.focus != nil {
+	if m.input.mode == modeSearch || m.searchView.focus != nil {
 		t.Fatal("replace retained search state")
 	}
 	if m.layoutPlan.output != normalOutput {

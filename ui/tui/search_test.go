@@ -74,9 +74,9 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 	}
 	next, _ := m.Update(ui.SearchOptions{Query: "line"})
 	m = next.(*model)
-	if m.input.overlay != overlaySearch || m.layoutPlan.output.Dy() != 1 {
+	if m.input.mode != modeSearch || m.layoutPlan.output.Dy() != 1 {
 		t.Fatalf("search setup = active %v output height %d, want true and 1 (shared border)",
-			m.input.overlay == overlaySearch, m.layoutPlan.output.Dy())
+			m.input.mode == modeSearch, m.layoutPlan.output.Dy())
 	}
 	next, _ = m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
 	m = next.(*model)
@@ -89,7 +89,7 @@ func TestClosingTallSearchPublishesGeometryInducedLiveState(t *testing.T) {
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(*model)
-	if m.input.overlay == overlaySearch {
+	if m.input.mode == modeSearch {
 		t.Fatal("Escape did not close search")
 	}
 	if !m.output.live || m.output.newLines != 0 {
@@ -269,7 +269,7 @@ func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	if !ok || middle.stripped != "thief middle" {
 		t.Fatalf("wheel up selection = (%q, %v), want older middle match", middle.stripped, ok)
 	}
-	if m.input.overlay != overlaySearch || m.searchView.focus == nil || m.searchView.focus.seq != middle.seq {
+	if m.input.mode != modeSearch || m.searchView.focus == nil || m.searchView.focus.seq != middle.seq {
 		t.Fatal("wheel navigation must keep search active and preview the selected match")
 	}
 
@@ -439,7 +439,7 @@ func newTestSearch(lines ...string) *search {
 // Preserve search state and allocate its inputField renderer within the limit.
 func searchInput(s *search, width, limit int) *inputField {
 	in := newInputField(s.styles, s)
-	in.overlay = overlaySearch
+	in.mode = modeSearch
 	in.setSize(width, in.measureHeight(width, limit))
 	return in
 }

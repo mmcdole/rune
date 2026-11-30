@@ -25,7 +25,7 @@ func TestPaneVisibilityIsPlacementStateOnTheLayoutTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.DrainLayoutChanges()
-	before := engine.GetLayout()
+	before := engine.Layout()
 
 	assertLua(t, engine, `
 		assert(rune.pane.is_hidden("chat") == true)
@@ -43,7 +43,7 @@ func TestPaneVisibilityIsPlacementStateOnTheLayoutTree(t *testing.T) {
 	if !before.Root.Children[1].Hidden {
 		t.Fatal("pane show mutated the previously returned layout snapshot")
 	}
-	if engine.GetLayout().Root.Children[1].Hidden {
+	if engine.Layout().Root.Children[1].Hidden {
 		t.Fatal("pane remained hidden after show")
 	}
 
@@ -64,7 +64,7 @@ func TestPaneVisibilityIsPlacementStateOnTheLayoutTree(t *testing.T) {
 	if got := host.DrainLayoutChanges(); got != 1 {
 		t.Fatalf("toggle published %d presentation changes, want 1", got)
 	}
-	if !engine.GetLayout().Root.Children[1].Hidden {
+	if !engine.Layout().Root.Children[1].Hidden {
 		t.Fatal("toggle did not hide the pane")
 	}
 

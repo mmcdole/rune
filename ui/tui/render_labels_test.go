@@ -28,8 +28,8 @@ func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
 				absent string
 			}{
 				{"mode", func() { m.input.setSubmissionMode(input.ModeCommand) }, "COMMAND", "VERBATIM"},
-				{"discard", func() { m.input.confirmDiscard() }, "Esc again to discard", "Esc×2 discard"},
-				{"continue", m.input.continueEditing, "Esc×2 discard", "Esc again to discard"},
+				{"discard", func() { m.input.discardPending = true }, "Esc again to discard", "Esc×2 discard"},
+				{"continue", func() { m.input.discardPending = false }, "Esc×2 discard", "Esc again to discard"},
 				{"line_count", func() { m.input.setValue("first\nsecond\nthird") }, "3 lines", "2 lines"},
 				{"remove_hints", func() { m.input.setBindings(nil) }, "COMMAND", "Enter run"},
 				{"remove_labels", m.input.reset, "", "COMMAND"},

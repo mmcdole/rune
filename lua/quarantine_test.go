@@ -238,7 +238,7 @@ func TestQuarantineNotifiesRegistryListeners(t *testing.T) {
 	if binds, _, _ := host.DrainSnapshotChanges(); binds != 1 {
 		t.Fatalf("quarantine sent %d bind change notifications, want 1", binds)
 	}
-	if engine.GetBindings()["f5"].Enabled {
+	if engine.Bindings()["f5"].Enabled {
 		t.Fatal("quarantined bind still enabled in the bind snapshot")
 	}
 }

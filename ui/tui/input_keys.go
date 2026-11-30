@@ -18,24 +18,29 @@ import (
 // Unbound scroll keys retain a Go fallback for degraded-core operation.
 func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	msg = normalizeNumpadText(msg)
-	mode := i.mode()
 	action := i.inputAction(msg)
 	cancel := action == "input.cancel"
-	if mode == modeDraftEditor && !cancel {
-		i.continueEditing()
+	if i.mode == modeDraftEditor && !cancel {
+		i.discardPending = false
 	}
 	// Ctrl+C remains an overlay interrupt; the configured cancel action works
 	// in every context, including modal pickers and scrollback search.
-	if cancel || (i.overlay != overlayNone && matchesKey(msg, 'c', tea.ModCtrl)) {
-		switch mode {
+	if cancel || (i.isOverlay() && matchesKey(msg, 'c', tea.ModCtrl)) {
+		switch i.mode {
 		case modePickerModal, modePickerInline:
 			i.closePicker(false, "")
 		case modeSearch:
 			i.closeSearch(false)
 		case modeDraftEditor:
-			if i.confirmDiscard() {
-				i.cancelDraft()
+			// Arm on the first cancel and confirm on the second so large drafts
+			// never disappear from one accidental keypress.
+			if !i.discardPending {
+				i.discardPending = true
+				return
 			}
+			i.historyRecall = false
+			i.reset()
+			i.reportChanged()
 		default:
 			oldText, oldCursor := i.value(), i.position()
 			i.historyRecall = false
@@ -46,7 +51,7 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	}
 
 	// Other input actions never act on a modal picker or search query.
-	if mode != modePickerModal && mode != modeSearch {
+	if i.mode != modePickerModal && i.mode != modeSearch {
 		switch action {
 		case "input.newline":
 			// A newline is inserted like a pasted one: it opens the draft
@@ -55,7 +60,7 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 			i.pasteIntoDraft("\n")
 			return
 		case "input.submit":
-			if mode == modePickerInline {
+			if i.mode == modePickerInline {
 				// Enter accepts the highlighted completion before submitting.
 				i.acceptPicker()
 			}
@@ -75,7 +80,7 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 		}
 	}
 
-	switch mode {
+	switch i.mode {
 	case modeDraftEditor:
 		i.handleDraftEditorKey(msg)
 	case modePickerModal:
@@ -93,20 +98,23 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 // stay in the UI instead of round-tripping through Lua, so a held key always
 // edits the text on screen.
 func (i *inputField) applyEditAction(action string) bool {
-	var edit func()
-	switch action {
-	case "input.delete_word":
-		edit = i.deleteWordBackward
-	case "input.word_left":
-		edit = i.wordLeft
-	case "input.word_right":
-		edit = i.wordRight
-	default:
+	if action != "input.delete_word" && action != "input.word_left" && action != "input.word_right" {
 		return false
 	}
-	wasInline := i.overlay == overlayPickerInline
+	wasInline := i.mode == modePickerInline
 	oldValue, oldCursor := i.value(), i.position()
-	edit()
+	i.selected = false
+	switch action {
+	case "input.delete_word":
+		i.editor.deleteWordBack()
+		i.afterEdit(true)
+	case "input.word_left":
+		i.editor.wordLeft()
+		i.scrollToCursor()
+	case "input.word_right":
+		i.editor.wordRight()
+		i.scrollToCursor()
+	}
 	if i.reportInputUpdate(oldValue, oldCursor) {
 		i.historyRecall = false
 		if wasInline {
@@ -168,16 +176,17 @@ func (i *inputField) handleDraftEditorKey(msg tea.KeyPressMsg) {
 		msg = info.navigationFallback(msg)
 	}
 	if i.historyRecall {
-		key := ""
-		delta := 0
+		// At the top or bottom visual row of an unmodified recalled entry,
+		// hand Up/Down back to Lua history navigation.
 		switch {
 		case matchesKey(msg, tea.KeyUp, 0):
-			key, delta = "up", -1
+			if i.editor.layout(i.width).cursorRow <= 0 && i.dispatchBind("up") {
+				return
+			}
 		case matchesKey(msg, tea.KeyDown, 0):
-			key, delta = "down", 1
-		}
-		if key != "" && !i.canMoveDraftEditorVertically(delta) && i.dispatchBind(key) {
-			return
+			if layout := i.editor.layout(i.width); layout.cursorRow >= len(layout.rows)-1 && i.dispatchBind("down") {
+				return
+			}
 		}
 	}
 
@@ -202,11 +211,11 @@ func (i *inputField) handleDraftEditorKey(msg tea.KeyPressMsg) {
 // handlePaste routes one atomic bracketed-paste payload. It bypasses bind
 // dispatch even when the payload is a single printable character.
 func (i *inputField) handlePaste(text string) {
-	switch i.overlay {
-	case overlayPickerModal:
+	switch i.mode {
+	case modePickerModal:
 		i.picker.typeText(text)
 		return
-	case overlaySearch:
+	case modeSearch:
 		i.search.typeText(text)
 		i.previewSearch()
 		return
@@ -218,26 +227,22 @@ func (i *inputField) pasteIntoDraft(text string) {
 	i.historyRecall = false
 	oldValue := i.value()
 	oldCursor := i.position()
-	wasInline := i.overlay == overlayPickerInline
+	wasInline := i.mode == modePickerInline
 
 	i.insertPaste(text)
 	i.reportInputUpdate(oldValue, oldCursor)
 
-	if i.draft {
+	if i.mode == modeDraftEditor {
 		// InputChangedMsg is deliberately emitted before the callback so
 		// Lua observes the newly pasted draft when cancellation runs.
-		i.closePickerIfOpen()
+		if wasInline {
+			i.closePicker(false, "")
+		}
 		return
 	}
 	if wasInline {
 		i.syncInlineFilter()
 	}
-}
-
-func (i *inputField) cancelDraft() {
-	i.historyRecall = false
-	i.reset()
-	i.reportChanged()
 }
 
 // Exact bindings win. An unbound numpad key falls back to Bubble Tea's
@@ -246,9 +251,8 @@ func (i *inputField) cancelDraft() {
 // protection as callbacks.
 func (i *inputField) inputAction(msg tea.KeyPressMsg) string {
 	msg.Mod &= keyModifiers
-	mode := i.mode()
-	if msg.Text != "" && (mode == modeDraftEditor ||
-		(mode == modeNormal && i.value() != "" && !i.selected)) {
+	if msg.Text != "" && (i.mode == modeDraftEditor ||
+		(i.mode == modeNormal && i.value() != "" && !i.selected)) {
 		return ""
 	}
 	binding, found := i.keys[keyToString(msg)]
@@ -450,7 +454,7 @@ func (i *inputField) handleSearchKey(msg tea.KeyPressMsg) {
 // shared by keyboard and mouse input. Device handlers do not need to forge a
 // different device's event or re-enter the full key dispatcher.
 func (i *inputField) selectOlderSearch() bool {
-	if i.overlay != overlaySearch {
+	if i.mode != modeSearch {
 		return false
 	}
 	i.search.selectOlder()
@@ -459,7 +463,7 @@ func (i *inputField) selectOlderSearch() bool {
 }
 
 func (i *inputField) selectNewerSearch() bool {
-	if i.overlay != overlaySearch {
+	if i.mode != modeSearch {
 		return false
 	}
 	i.search.selectNewer()

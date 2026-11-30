@@ -291,7 +291,7 @@ func (m *model) dropOutputSearch(name string) {
 	if name != ui.OutputPaneName {
 		return
 	}
-	if m.input.overlay == overlaySearch {
+	if m.input.mode == modeSearch {
 		m.input.hideSearch()
 		m.notifySession(ui.SearchStateChangedMsg(false))
 	}
@@ -367,7 +367,7 @@ func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
 // submit offers a submission and its following draft to the session as one
 // transition. It rejects invalid command text or a busy engine with a
 // visible warning rather than blocking the render loop; false tells the
-// controller to retain the current local draft.
+// input field to retain the current local draft.
 func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
 		warning := "Command not run - invalid text or terminal controls."
@@ -447,7 +447,7 @@ func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
 }
 
 // Search-host effects: the output window half of scrollback search.
-// The controller drives the mode; these methods move the output window. They
+// inputField drives the mode; these methods move the output window. They
 // never report scroll state themselves: renderIfDue reports whatever position
 // the update settles on.
 
@@ -474,7 +474,7 @@ func (m *model) openSearch() searchScope {
 // settling a close against the final output window rather than an intermediate one.
 func (m *model) applySearchPosition(geometryChanged bool) {
 	state := &m.searchView
-	if !state.positionPending && !(m.input.overlay == overlaySearch && geometryChanged) {
+	if !state.positionPending && !(m.input.mode == modeSearch && geometryChanged) {
 		return
 	}
 	if state.restore {
@@ -485,17 +485,25 @@ func (m *model) applySearchPosition(geometryChanged bool) {
 	state.positionPending, state.restore = false, false
 }
 
+// setSearchFocus updates the highlighted search match in the output pane.
+func (m *model) setSearchFocus(focus *searchMatch) {
+	m.searchView.focus = focus
+	if focus != nil {
+		m.output.setHighlight(focus.seq, focus.ranges)
+	} else {
+		m.output.clearHighlight()
+	}
+}
+
 // previewSearch centers and highlights the selected match; with no
 // match it returns the output window to the pre-search position.
 func (m *model) previewSearch(match searchMatch, ok bool) {
 	m.searchView.positionPending = true
 	m.searchView.restore = !ok
 	if ok {
-		m.searchView.focus = &match
-		m.output.setHighlight(match.seq, match.ranges)
+		m.setSearchFocus(&match)
 	} else {
-		m.searchView.focus = nil
-		m.output.clearHighlight()
+		m.setSearchFocus(nil)
 	}
 }
 
@@ -503,11 +511,7 @@ func (m *model) previewSearch(match searchMatch, ok bool) {
 // navigator closes. Manual output window navigation clears the marker.
 func (m *model) commitSearch() {
 	m.searchView.positionPending = true
-	if m.searchView.focus != nil {
-		m.output.setHighlight(m.searchView.focus.seq, m.searchView.focus.ranges)
-	} else {
-		m.output.clearHighlight()
-	}
+	m.setSearchFocus(m.searchView.focus)
 	m.searchView.priorFocus = nil
 	m.notifySession(ui.SearchStateChangedMsg(false))
 }
@@ -517,13 +521,7 @@ func (m *model) commitSearch() {
 func (m *model) cancelSearch() {
 	m.searchView.positionPending = true
 	m.searchView.restore = true
-	if m.searchView.priorFocus != nil {
-		m.searchView.focus = m.searchView.priorFocus
-		m.output.setHighlight(m.searchView.focus.seq, m.searchView.focus.ranges)
-	} else {
-		m.searchView.focus = nil
-		m.output.clearHighlight()
-	}
+	m.setSearchFocus(m.searchView.priorFocus)
 	m.searchView.priorFocus = nil
 	m.notifySession(ui.SearchStateChangedMsg(false))
 }
@@ -531,9 +529,8 @@ func (m *model) cancelSearch() {
 // clearCommittedSearchFocus retires the accepted marker before deliberate
 // output window navigation. An active search still owns its preview marker.
 func (m *model) clearCommittedSearchFocus() {
-	if m.input.overlay == overlaySearch || m.searchView.focus == nil {
+	if m.input.mode == modeSearch || m.searchView.focus == nil {
 		return
 	}
-	m.searchView.focus = nil
-	m.output.clearHighlight()
+	m.setSearchFocus(nil)
 }

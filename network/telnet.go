@@ -47,10 +47,6 @@ const (
 	telnetEventIAC
 	telnetEventNegotiation
 	telnetEventSubnegotiation
-	// telnetEventCompressStart marks the start of a negotiated MCCP2 stream.
-	// data holds the bytes that followed it in the same read, possibly none;
-	// they and every later byte are compressed.
-	telnetEventCompressStart
 )
 
 // telnetEvent carries parser output.
@@ -58,7 +54,7 @@ type telnetEvent struct {
 	kind    telnetEventKind
 	command byte   // For IAC, Negotiation
 	option  byte   // For Negotiation, Subnegotiation
-	data    []byte // For Data, SendFrame, Subnegotiation, CompressStart
+	data    []byte // For Data, SendFrame, Subnegotiation
 }
 
 // compatibilityEntry represents the negotiation state for a single telnet option.
@@ -134,7 +130,8 @@ func newParser(table compatibilityTable) *Parser {
 
 // Receive parses wire bytes into an EventBatch for Protocol.Process.
 func (p *Parser) Receive(data []byte) EventBatch {
-	return EventBatch{events: p.receive(data)}
+	events, _, _ := p.receive(data)
+	return EventBatch{events: events}
 }
 
 // escapeIAC doubles IAC bytes for outbound data: [255 1] -> [255 255 1].
@@ -148,19 +145,18 @@ func unescapeIAC(data []byte) []byte {
 	return bytes.ReplaceAll(data, []byte{cmdIAC, cmdIAC}, []byte{cmdIAC})
 }
 
-func (p *Parser) receive(data []byte) []telnetEvent {
+func (p *Parser) receive(data []byte) (events []telnetEvent, mccpRest []byte, startMCCP bool) {
 	p.buffer = append(p.buffer, data...)
 
-	var out []telnetEvent
 	appendData := func(chunk []byte) {
 		if len(chunk) == 0 {
 			return
 		}
-		if n := len(out); n > 0 && out[n-1].kind == telnetEventData {
-			out[n-1].data = append(out[n-1].data, chunk...)
+		if n := len(events); n > 0 && events[n-1].kind == telnetEventData {
+			events[n-1].data = append(events[n-1].data, chunk...)
 			return
 		}
-		out = append(out, telnetEvent{kind: telnetEventData, data: chunk})
+		events = append(events, telnetEvent{kind: telnetEventData, data: chunk})
 	}
 
 	state, subOpt, discarding := p.state, p.subOpt, p.discarding
@@ -169,6 +165,7 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 	start := p.scanned
 	p.buffer, p.scanned, p.state, p.discarding = nil, 0, stateNormal, false // Take ownership of buffer
 
+scan:
 	for i := start; i < len(buf); i++ {
 		val := buf[i]
 		switch state {
@@ -193,7 +190,7 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 			case cmdWILL, cmdWONT, cmdDO, cmdDONT:
 				state = stateNeg
 			case cmdGA, cmdEOR:
-				out = append(out, telnetEvent{kind: telnetEventIAC, command: val})
+				events = append(events, telnetEvent{kind: telnetEventIAC, command: val})
 				state = stateNormal
 				cmdBegin = i + 1
 			default:
@@ -203,7 +200,7 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 			}
 
 		case stateNeg:
-			out = p.processNegotiation(out, buf[cmdBegin+1], val)
+			events = p.processNegotiation(events, buf[cmdBegin+1], val)
 			state = stateNormal
 			cmdBegin = i + 1
 
@@ -229,12 +226,13 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 					state = stateNormal
 					cmdBegin = i + 1
 				} else if subOpt == optMCCP2 && mccp2.Remote && mccp2.RemoteState {
-					out = append(out, telnetEvent{kind: telnetEventCompressStart, data: buf[i+1:]})
+					startMCCP = true
+					mccpRest = buf[i+1:]
 					cmdBegin = len(buf)
-					i = len(buf) - 1 // Will be incremented to len(buf)
+					break scan
 				} else {
 					if ev, ok := p.processSub(buf[cmdBegin : i+1]); ok {
-						out = append(out, ev)
+						events = append(events, ev)
 					}
 					state = stateNormal
 					cmdBegin = i + 1
@@ -273,7 +271,7 @@ func (p *Parser) receive(data []byte) []telnetEvent {
 		p.state, p.subOpt, p.discarding = state, subOpt, true
 	}
 
-	return out
+	return events, mccpRest, startMCCP
 }
 
 // processSub interprets one complete IAC SB ... IAC SE slice.

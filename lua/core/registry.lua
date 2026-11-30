@@ -192,10 +192,11 @@ end
 local EMPTY = {}
 
 -- Validate opts against this registry's allowed keys before anything mutates.
--- Returns a table containing only allowed keys, warning once per unknown key.
+-- Returns a table containing only allowed keys and the resolved caller source,
+-- warning once per unknown key.
 function Registry:validate_options(opts, api, source)
     if opts == nil then
-        return {}
+        return {}, source or rune._caller_source()
     end
     if type(opts) ~= "table" then
         rune._raise(api .. ": opts must be a table")
@@ -217,7 +218,7 @@ function Registry:validate_options(opts, api, source)
                 tostring(key) .. "' ignored" .. (source and (" @" .. source) or ""))
         end
     end
-    return valid
+    return valid, source
 end
 
 -- Put an entry (new, or a core default being restored) into the indexes.
@@ -253,11 +254,15 @@ end
 
 -- Register an entry. opts: name, group, plus spec.options.
 -- `api` names the public function for messages (default "rune.<kind>").
+-- When `source` is supplied (from validate_options), opts is already validated.
 -- The caller sets module fields, including `action`.
-function Registry:add(data, opts, api)
-    local source = rune._caller_source()
+function Registry:add(data, opts, api, source)
     api = api or ("rune." .. self.kind)
-    opts = self:validate_options(opts, api, source)
+    if source == nil then
+        opts, source = self:validate_options(opts, api)
+    else
+        opts = opts or EMPTY
+    end
     data.id = self.next_id
     self.next_id = self.next_id + 1
     data.enabled = true

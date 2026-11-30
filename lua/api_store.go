@@ -24,7 +24,7 @@ func (e *Engine) registerStoreFuncs() {
 				return nil
 			}
 
-			raw, err := encodeScriptJSON(value)
+			raw, err := encodeJSONValue(value, nil, boundedJSON)
 			if err != nil {
 				return fail(c, err)
 			}

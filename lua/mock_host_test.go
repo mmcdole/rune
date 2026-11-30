@@ -31,7 +31,6 @@ type MockHost struct {
 	PickerCalls     []ui.PickerOptions
 	SearchCalls     []ui.SearchOptions
 	ClipboardCalls  []string
-	ConfigChanges   int
 	BindsChanges    int
 	LayoutChanges   int
 	BarsChanges     int
@@ -192,21 +191,6 @@ func (m *MockHost) OnBarsChange() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.BarsChanges++
-}
-
-func (m *MockHost) OnConfigChange() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ConfigChanges++
-}
-
-// DrainConfigChanges returns and resets the config-change notification count.
-func (m *MockHost) DrainConfigChanges() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	changes := m.ConfigChanges
-	m.ConfigChanges = 0
-	return changes
 }
 
 // DrainSnapshotChanges returns and resets the binds, layout, and bars

@@ -236,8 +236,8 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 				t.Fatalf("got %+v, want {CallbackID: 1, Accepted: %v, Value: %q}",
 					sel, tc.accepted, tc.value)
 			}
-			if h.in.mode() != modeNormal {
-				t.Fatalf("expected modeNormal after exit, got %v", h.in.mode())
+			if h.in.mode != modeNormal {
+				t.Fatalf("expected modeNormal after exit, got %v", h.in.mode)
 			}
 		})
 	}
@@ -658,7 +658,7 @@ func TestBracketedPasteBypassesPrintableBind(t *testing.T) {
 	if got := h.in.value(); got != "j" {
 		t.Fatalf("pasted input = %q, want %q", got, "j")
 	}
-	if h.in.draft {
+	if h.in.mode == modeDraftEditor {
 		t.Fatal("single-line paste should retain the ordinary input UI")
 	}
 	if binds := h.executeBinds(); len(binds) != 0 {
@@ -676,8 +676,8 @@ func TestOneLineControlPasteEntersDraftEditorWithoutLosingData(t *testing.T) {
 
 	h.in.handlePaste(raw)
 
-	if got := h.in.value(); got != raw || !h.in.draft {
-		t.Fatalf("control paste = %q, draft editor active=%v; want exact verbatim draft", got, h.in.draft)
+	if got := h.in.value(); got != raw || h.in.mode != modeDraftEditor {
+		t.Fatalf("control paste = %q, mode=%v; want exact verbatim draft", got, h.in.mode)
 	}
 	h.in.handleKey(keyPress(tea.KeyEnter))
 	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim(raw) {
@@ -698,7 +698,7 @@ func TestMultilinePasteEntersDraftEditorLosslessly(t *testing.T) {
 	if got := h.in.value(); got != want {
 		t.Fatalf("pasted input:\n%q\nwant:\n%q", got, want)
 	}
-	if !h.in.draft {
+	if h.in.mode != modeDraftEditor {
 		t.Fatal("multiline paste did not enter draft editor")
 	}
 	if len(h.submitted) != 0 {
@@ -725,8 +725,8 @@ func TestPasteMsgFiltersModalPickerWithoutChangingDraft(t *testing.T) {
 	if got := h.in.value(); got != "" {
 		t.Fatalf("modal paste changed hidden draft to %q", got)
 	}
-	if h.in.mode() != modePickerModal {
-		t.Fatalf("modal paste changed mode to %v", h.in.mode())
+	if h.in.mode != modePickerModal {
+		t.Fatalf("modal paste changed mode to %v", h.in.mode)
 	}
 }
 
@@ -749,8 +749,8 @@ func TestPasteMsgEditsSearchQueryWithoutChangingDraft(t *testing.T) {
 	if got := h.in.value(); got != "" {
 		t.Fatalf("search paste changed hidden draft to %q", got)
 	}
-	if h.in.mode() != modeSearch {
-		t.Fatalf("search paste changed mode to %v", h.in.mode())
+	if h.in.mode != modeSearch {
+		t.Fatalf("search paste changed mode to %v", h.in.mode)
 	}
 }
 
@@ -835,7 +835,7 @@ func TestCtrlJInsertsDraftEditorNewline(t *testing.T) {
 	if got := h.in.value(); got != "hello\n" {
 		t.Fatalf("input after Ctrl+J = %q, want %q", got, "hello\n")
 	}
-	if !h.in.draft {
+	if h.in.mode != modeDraftEditor {
 		t.Fatal("Ctrl+J newline did not enter draft editor")
 	}
 	if len(h.submitted) != 0 {
@@ -898,8 +898,8 @@ func TestCtrlJLeavesInlinePickerForDraftEditor(t *testing.T) {
 	if got := h.in.value(); got != "/con\n" {
 		t.Fatalf("input after Ctrl+J = %q, want %q", got, "/con\n")
 	}
-	if h.in.mode() != modeDraftEditor || !h.in.draft {
-		t.Fatalf("Ctrl+J left mode %v, draft editor active %v", h.in.mode(), h.in.draft)
+	if h.in.mode != modeDraftEditor {
+		t.Fatalf("Ctrl+J left mode %v, want modeDraftEditor", h.in.mode)
 	}
 	selects := h.pickerSelects()
 	if len(selects) != 1 || selects[0].CallbackID != 1 || selects[0].Accepted {
@@ -931,7 +931,7 @@ func TestDraftEditorEnterSubmitsVerbatimExactAndClears(t *testing.T) {
 	if got := h.in.value(); got != "" {
 		t.Fatalf("accepted draft was not cleared: %q", got)
 	}
-	if h.in.draft {
+	if h.in.mode == modeDraftEditor {
 		t.Fatal("accepted draft left draft editor active")
 	}
 	if changes := h.inputChanges(); len(changes) != 0 {
@@ -946,8 +946,8 @@ func TestDraftEditorModeStaysVerbatimAfterJoiningLines(t *testing.T) {
 	h.events = nil
 
 	h.in.handleKey(keyPress(tea.KeyBackspace))
-	if got := h.in.value(); got != "one;two" || !h.in.draft {
-		t.Fatalf("joined draft = %q, draft editor active=%v; want sticky verbatim", got, h.in.draft)
+	if got := h.in.value(); got != "one;two" || h.in.mode != modeDraftEditor {
+		t.Fatalf("joined draft = %q, mode=%v; want sticky verbatim", got, h.in.mode)
 	}
 
 	h.in.handleKey(keyPress(tea.KeyEnter))
@@ -975,7 +975,7 @@ func TestFailedDraftEditorSubmissionRetainsDraft(t *testing.T) {
 	if got := h.in.value(); got != draft {
 		t.Fatalf("failed submission changed draft to %q, want %q", got, draft)
 	}
-	if !h.in.draft {
+	if h.in.mode != modeDraftEditor {
 		t.Fatal("failed submission exited draft editor")
 	}
 	if changes := h.inputChanges(); len(changes) != 0 {
@@ -991,8 +991,8 @@ func TestDraftEditorEscapeRequiresConfirmation(t *testing.T) {
 	h.events = nil
 
 	h.in.handleKey(keyPress(tea.KeyEsc))
-	if got := h.in.value(); got != draft || !h.in.draft {
-		t.Fatalf("first Escape discarded draft: value=%q draft editor active=%v", got, h.in.draft)
+	if got := h.in.value(); got != draft || h.in.mode != modeDraftEditor {
+		t.Fatalf("first Escape discarded draft: value=%q mode=%v", got, h.in.mode)
 	}
 	var labels string
 	h.in.setSize(80, h.in.measureHeight(80, 100))
@@ -1007,8 +1007,8 @@ func TestDraftEditorEscapeRequiresConfirmation(t *testing.T) {
 	}
 
 	h.in.handleKey(keyPress(tea.KeyEsc))
-	if got := h.in.value(); got != "" || h.in.draft {
-		t.Fatalf("confirmed discard left value=%q draft editor active=%v", got, h.in.draft)
+	if got := h.in.value(); got != "" || h.in.mode == modeDraftEditor {
+		t.Fatalf("confirmed discard left value=%q mode=%v", got, h.in.mode)
 	}
 	changes := h.inputChanges()
 	if len(changes) != 1 || changes[0].Text != "" {
@@ -1061,8 +1061,8 @@ func TestModifiedEscapeDoesNotCancelInternalModes(t *testing.T) {
 
 			h.in.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc, Mod: tea.ModShift})
 
-			if h.in.mode() != tt.mode {
-				t.Fatalf("modified Escape changed mode to %v, want %v", h.in.mode(), tt.mode)
+			if h.in.mode != tt.mode {
+				t.Fatalf("modified Escape changed mode to %v, want %v", h.in.mode, tt.mode)
 			}
 			if selects := h.pickerSelects(); len(selects) != 0 {
 				t.Fatalf("modified Escape settled picker: %v", selects)
@@ -1099,7 +1099,7 @@ func TestSetSubmissionForcesOneLineVerbatimDraftEditor(t *testing.T) {
 	h := newControllerHarness()
 	h.in.setSubmission(input.Verbatim("say hello;look"), 0)
 
-	if h.in.mode() != modeDraftEditor || !h.in.draft {
+	if h.in.mode != modeDraftEditor {
 		t.Fatal("one-line verbatim history entry did not force render mode")
 	}
 	if got := h.in.value(); got != "say hello;look" {
@@ -1108,7 +1108,7 @@ func TestSetSubmissionForcesOneLineVerbatimDraftEditor(t *testing.T) {
 
 	// Ordinary script replacement while draft editor active keeps interpretation sticky.
 	h.in.setText("edited;still verbatim", 0)
-	if h.in.mode() != modeDraftEditor || !h.in.draft {
+	if h.in.mode != modeDraftEditor {
 		t.Fatal("ordinary SetText discarded restored verbatim mode")
 	}
 	h.submitted = nil
@@ -1175,7 +1175,7 @@ func TestSetSubmissionCommandOverridesStickyDraftEditor(t *testing.T) {
 	h.in.setSubmission(input.Verbatim("same"), 0)
 	h.in.setSubmission(input.Command("same"), 0)
 
-	if h.in.mode() != modeNormal || h.in.draft {
+	if h.in.mode != modeNormal {
 		t.Fatal("explicit command recall did not leave sticky draft editor")
 	}
 	h.submitted = nil
@@ -1297,8 +1297,8 @@ func TestSearchSettledOnEveryExit(t *testing.T) {
 			h := newControllerHarness()
 			h.buf.append("a thief passes")
 			h.in.showSearch(ui.SearchOptions{Query: "thief"})
-			if h.in.mode() != modeSearch {
-				t.Fatalf("expected modeSearch after ShowSearch, got %v", h.in.mode())
+			if h.in.mode != modeSearch {
+				t.Fatalf("expected modeSearch after ShowSearch, got %v", h.in.mode)
 			}
 			if h.opens != 1 {
 				t.Fatalf("expected one openSearch, got %d", h.opens)
@@ -1311,11 +1311,11 @@ func TestSearchSettledOnEveryExit(t *testing.T) {
 					h.commits, h.cancels, tc.commits, tc.cancels)
 			}
 			if tc.name == "opening a picker cancels the search" {
-				if h.in.mode() != modePickerModal {
-					t.Fatalf("expected modePickerModal after picker-over-search, got %v", h.in.mode())
+				if h.in.mode != modePickerModal {
+					t.Fatalf("expected modePickerModal after picker-over-search, got %v", h.in.mode)
 				}
-			} else if h.in.mode() != modeNormal {
-				t.Fatalf("expected modeNormal after exit, got %v", h.in.mode())
+			} else if h.in.mode != modeNormal {
+				t.Fatalf("expected modeNormal after exit, got %v", h.in.mode)
 			}
 		})
 	}
@@ -1364,8 +1364,8 @@ func TestSearchTrapsBoundKeys(t *testing.T) {
 	if binds := h.executeBinds(); len(binds) != 0 {
 		t.Fatalf("search mode must not dispatch binds, got %v", binds)
 	}
-	if h.in.mode() != modeSearch {
-		t.Fatalf("unhandled chords must not exit search mode, got %v", h.in.mode())
+	if h.in.mode != modeSearch {
+		t.Fatalf("unhandled chords must not exit search mode, got %v", h.in.mode)
 	}
 }
 
@@ -1374,14 +1374,14 @@ func TestSearchTrapsBoundKeys(t *testing.T) {
 func TestSearchIgnoredWhileDraftEditorActive(t *testing.T) {
 	h := newControllerHarness()
 	h.in.setText("line one\nline two", 0)
-	if h.in.mode() != modeDraftEditor {
-		t.Fatalf("expected modeDraftEditor, got %v", h.in.mode())
+	if h.in.mode != modeDraftEditor {
+		t.Fatalf("expected modeDraftEditor, got %v", h.in.mode)
 	}
 
 	h.in.showSearch(ui.SearchOptions{Query: "thief"})
 
-	if h.in.mode() != modeDraftEditor {
-		t.Fatalf("search must not open over a draft editor, got %v", h.in.mode())
+	if h.in.mode != modeDraftEditor {
+		t.Fatalf("search must not open over a draft editor, got %v", h.in.mode)
 	}
 	if h.opens != 0 || len(h.previews) != 0 {
 		t.Fatal("refused ShowSearch must produce zero effects")
@@ -1401,8 +1401,8 @@ func TestSearchOverPickerSettlesPickerFirst(t *testing.T) {
 	if len(selects) != 1 || selects[0].Accepted {
 		t.Fatalf("picker must settle cancelled exactly once, got %v", selects)
 	}
-	if h.in.mode() != modeSearch {
-		t.Fatalf("expected modeSearch, got %v", h.in.mode())
+	if h.in.mode != modeSearch {
+		t.Fatalf("expected modeSearch, got %v", h.in.mode)
 	}
 }
 

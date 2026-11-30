@@ -20,7 +20,7 @@ func TestDraftEditorNormalizesNewlinesAndPreservesWhitespace(t *testing.T) {
 	if got := in.value(); got != want {
 		t.Fatalf("value = %q, want %q", got, want)
 	}
-	if !in.draft {
+	if in.mode != modeDraftEditor {
 		t.Fatal("structured whitespace must activate the draft editor")
 	}
 	if got, wantCursor := in.position(), len([]rune(want)); got != wantCursor {
@@ -50,7 +50,7 @@ func TestPlainPasteKeepsNormalInputAndLabels(t *testing.T) {
 	beforeHeight := in.measureHeight(in.width, 1<<14)
 	in.insertPaste("y hello")
 
-	if in.draft {
+	if in.mode == modeDraftEditor {
 		t.Fatal("plain one-line paste should stay on the command line")
 	}
 	if got := in.value(); got != "say hello" {
@@ -70,7 +70,7 @@ func TestSingleLineTabPasteUsesDraftEditorAndRetainsTab(t *testing.T) {
 	in.insertPaste("left\tright")
 	in.setSize(40, in.measureHeight(40, 100))
 
-	if !in.draft {
+	if in.mode != modeDraftEditor {
 		t.Fatal("a tab needs the draft editor to stay visible")
 	}
 	if got := in.value(); got != "left\tright" {
@@ -124,7 +124,7 @@ func TestDraftEditorStaysVerbatimAfterLastStructureDeleted(t *testing.T) {
 	if !in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Fatal("Backspace should be handled locally")
 	}
-	if !in.draft {
+	if in.mode != modeDraftEditor {
 		t.Fatal("deleting the only newline silently exited verbatim mode")
 	}
 	if got := in.value(); got != "northeast" {
@@ -141,27 +141,27 @@ func TestSetValueAdmitsAndKeepsVerbatimSticky(t *testing.T) {
 	// A command-mode input becomes verbatim when a replacement contains
 	// physical structure.
 	in.setValue("one\ntwo")
-	if !in.draft {
+	if in.mode != modeDraftEditor {
 		t.Fatal("multiline setValue did not enter verbatim mode")
 	}
 
 	// Once admitted, a non-empty plain replacement cannot silently change
 	// submission semantics.
 	in.setValue("one;two")
-	if !in.draft || in.value() != "one;two" {
-		t.Fatalf("plain draft editor result changed mode/value: draft editor active=%v value=%q", in.draft, in.value())
+	if in.mode != modeDraftEditor || in.value() != "one;two" {
+		t.Fatalf("plain draft editor result changed mode/value: mode=%v value=%q", in.mode, in.value())
 	}
 
 	// Empty is the explicit reset back to ordinary command input.
 	in.setValue("")
-	if in.draft || in.value() != "" {
-		t.Fatalf("clearing input did not cancel draft editor: draft editor active=%v value=%q", in.draft, in.value())
+	if in.mode == modeDraftEditor || in.value() != "" {
+		t.Fatalf("clearing input did not cancel draft editor: mode=%v value=%q", in.mode, in.value())
 	}
 
 	// Terminal controls also require verbatim admission even without LF/TAB.
 	in.setValue("safe\x1b[31m")
-	if !in.draft || in.value() != "safe\x1b[31m" {
-		t.Fatalf("control setValue was not admitted verbatim: draft editor active=%v value=%q", in.draft, in.value())
+	if in.mode != modeDraftEditor || in.value() != "safe\x1b[31m" {
+		t.Fatalf("control setValue was not admitted verbatim: mode=%v value=%q", in.mode, in.value())
 	}
 }
 
@@ -190,8 +190,8 @@ func TestDraftEditorRenderEscapesControlSequences(t *testing.T) {
 	in := newTestInput(50)
 	raw := "safe\x1b[31mred\x00"
 	in.insertPaste(raw)
-	if !in.draft || in.value() != raw {
-		t.Fatalf("one-line control paste was not preserved in draft editor: draft editor active=%v value=%q", in.draft, in.value())
+	if in.mode != modeDraftEditor || in.value() != raw {
+		t.Fatalf("one-line control paste was not preserved in draft editor: mode=%v value=%q", in.mode, in.value())
 	}
 
 	view := in.view()

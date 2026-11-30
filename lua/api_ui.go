@@ -181,10 +181,10 @@ func (e *Engine) HandleKeyBind(key string) {
 	e.dispatch("keybind '"+key+"'", "rune.binds", "_dispatch", key)
 }
 
-// GetBindings snapshots the bind registry for local action routing and
+// Bindings snapshots the bind registry for local action routing and
 // callback transport. Nil means unavailable; an empty non-nil map means all
 // keys were unbound.
-func (e *Engine) GetBindings() input.Bindings {
+func (e *Engine) Bindings() input.Bindings {
 	var bindings input.Bindings
 	_, err := e.callModule("rune.binds", "_bindings", 1, nil, func(vals []script.Value) error {
 		tbl := vals[0].Table()

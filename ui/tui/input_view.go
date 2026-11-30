@@ -15,24 +15,19 @@ import (
 // Cursor, selection, labels, and command-line text do not change geometry.
 // Draft edits invalidate all measured widths, not just the current allocation.
 type inputLayoutState struct {
-	overlay  inputOverlay
-	draft    bool
+	mode     inputMode
 	revision uint64
 	results  int
 }
 
 func (i *inputField) layoutState() inputLayoutState {
-	state := inputLayoutState{overlay: i.overlay}
-	switch i.overlay {
-	case overlaySearch:
+	state := inputLayoutState{mode: i.mode}
+	switch i.mode {
+	case modeSearch:
 		state.results = i.search.resultHeight()
-		return state
-	case overlayPickerModal, overlayPickerInline:
+	case modePickerModal, modePickerInline:
 		state.results = i.picker.resultHeight()
-		return state
-	}
-	state.draft = i.draft
-	if i.draft {
+	case modeDraftEditor:
 		state.revision = i.editor.revision
 	}
 	return state
@@ -53,7 +48,7 @@ func (i *inputField) layout(width, height int) inputLayout {
 		return p
 	}
 	top := 0
-	if i.overlay != overlayNone {
+	if i.isOverlay() {
 		top = height - 1 // preserve one editable row below the results
 		end := top
 		if height >= 3 {
@@ -61,7 +56,7 @@ func (i *inputField) layout(width, height int) inputLayout {
 			p.separator = end
 		}
 		p.results = image.Rect(0, 0, width, end)
-		if i.overlay == overlaySearch && p.results.Dy() > 1 {
+		if i.mode == modeSearch && p.results.Dy() > 1 {
 			p.results.Max.Y--
 			p.help = p.results.Max.Y
 		}
@@ -78,10 +73,10 @@ func (i *inputField) outerBorders(width, height int) borderEdges {
 		return 0
 	}
 	var top, bottom bool
-	switch {
-	case i.overlay != overlayNone:
+	switch i.mode {
+	case modeSearch, modePickerModal, modePickerInline:
 		top, bottom = height >= 5, height >= 3
-	case i.draft:
+	case modeDraftEditor:
 		top, bottom = height >= 2, height >= 3
 	default:
 		top, bottom = height >= 3, height >= 2
@@ -108,18 +103,18 @@ func (i *inputField) minimumSize() image.Point {
 
 // measureHeight does not resize the draft editor or its children.
 func (i *inputField) measureHeight(width, limit int) int {
-	switch i.overlay {
-	case overlaySearch:
+	switch i.mode {
+	case modeSearch:
 		// Matching rows, help, an internal separator, and the query field.
 		return min(limit, i.search.resultHeight()+3)
-	case overlayPickerModal, overlayPickerInline:
+	case modePickerModal, modePickerInline:
 		// Results, an internal separator, and the query or command line.
 		return min(limit, i.picker.resultHeight()+2)
-	}
-	if i.draft {
+	case modeDraftEditor:
 		return min(i.editor.measureRows(width), limit)
+	default:
+		return min(1, limit)
 	}
-	return min(1, limit)
 }
 
 // setSize applies the allocated content size.
@@ -131,10 +126,10 @@ func (i *inputField) setSize(width, height int) {
 
 // scrollToCursor updates the local window even when outer geometry is reused.
 func (i *inputField) scrollToCursor() {
-	if i.width <= 0 || i.height <= 0 || i.overlay == overlaySearch {
+	if i.width <= 0 || i.height <= 0 || i.mode == modeSearch {
 		return
 	}
-	if i.draft {
+	if i.mode == modeDraftEditor {
 		layout := i.editor.layout(i.width)
 		i.editor.topRow = i.draftTopRow(layout, i.layout(i.width, i.height).body.Dy())
 		return
@@ -149,8 +144,8 @@ func (i *inputField) view() string {
 	}
 	plan := i.layout(i.width, i.height)
 	rows := make([]string, i.height)
-	switch i.overlay {
-	case overlaySearch:
+	switch i.mode {
+	case modeSearch:
 		if !plan.results.Empty() {
 			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.search.resultLines(plan.results.Dx(), plan.results.Dy()))
 		}
@@ -160,24 +155,24 @@ func (i *inputField) view() string {
 		if !plan.body.Empty() {
 			rows[plan.body.Min.Y] = i.search.queryLine(plan.body.Dx())
 		}
-	case overlayPickerModal:
+	case modePickerModal:
 		if !plan.results.Empty() {
 			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.picker.resultRows(plan.results.Dx(), plan.results.Dy()))
 		}
 		if !plan.body.Empty() {
 			rows[plan.body.Min.Y] = i.picker.queryLine(plan.body.Dx())
 		}
-	case overlayPickerInline:
+	case modePickerInline:
 		if !plan.results.Empty() {
 			copy(rows[plan.results.Min.Y:plan.results.Max.Y], i.picker.resultRows(plan.results.Dx(), plan.results.Dy()))
 		}
 		if !plan.body.Empty() {
 			rows[plan.body.Min.Y] = i.lineRow()
 		}
+	case modeDraftEditor:
+		copy(rows[plan.body.Min.Y:plan.body.Max.Y], i.draftRows(plan.body.Dy()))
 	default:
-		if i.draft {
-			copy(rows[plan.body.Min.Y:plan.body.Max.Y], i.draftRows(plan.body.Dy()))
-		} else if !plan.body.Empty() {
+		if !plan.body.Empty() {
 			// The command line draws one editable row; layout supplies its borders.
 			rows[plan.body.Min.Y] = i.lineRow()
 		}
@@ -197,7 +192,7 @@ type label struct {
 // labels supplies current styled text at the applied size. It uses the same
 // content geometry as view without changing placement or navigation state.
 func (i *inputField) labels() []label {
-	if i.width <= 0 || i.height <= 0 || !i.draft || i.overlay != overlayNone {
+	if i.width <= 0 || i.height <= 0 || i.mode != modeDraftEditor {
 		return nil
 	}
 	header, toggle, footer := i.draftLabels(i.editor.lines(), i.width-4)

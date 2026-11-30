@@ -139,7 +139,7 @@ func TestSearchKeepsCursorVisibleAtNarrowWidths(t *testing.T) {
 	for _, width := range []int{1, 3, 4, 5, 10, 40} {
 		in := newTestInput(width)
 		in.search.open(strings.Repeat("query", 20), searchScope{})
-		in.overlay = overlaySearch
+		in.mode = modeSearch
 		in.setSize(width, in.measureHeight(in.width, 1<<14))
 		view := text.StripANSI(in.view())
 		if !strings.Contains(view, "█") {
@@ -464,7 +464,7 @@ func TestCommandLineLeavesMultilineKeysToTheController(t *testing.T) {
 			t.Fatalf("%s was handled by the command line", key)
 		}
 	}
-	if in.value() != "north" || in.draft {
+	if in.value() != "north" || in.mode == modeDraftEditor {
 		t.Fatalf("multiline keys edited the command line: %q", in.value())
 	}
 }

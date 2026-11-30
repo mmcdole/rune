@@ -9,13 +9,15 @@ func (s *Session) publishClientState() {
 	s.barsDirty = true
 }
 
-// flushPresentation publishes each stale snapshot once. Each flag is cleared
-// before its push: a bar renderer that marks a snapshot stale again leaves
-// that change for the next event instead of looping here.
+// flushPresentation publishes each changed snapshot once. Config is compared
+// directly against the last pushed value; Lua-only settings, such as
+// command_separator, are not part of ui.Config and never reach the UI. Each
+// dirty flag is cleared before its push: a bar renderer that marks a snapshot
+// stale again leaves that change for the next event instead of looping here.
 func (s *Session) flushPresentation() {
-	if s.configDirty {
-		s.configDirty = false
-		s.pushConfig()
+	if next := s.engine.Config(); next != s.uiConfig {
+		s.uiConfig = next
+		s.ui.UpdateConfig(next)
 	}
 	if s.bindsDirty {
 		s.bindsDirty = false
@@ -23,7 +25,7 @@ func (s *Session) flushPresentation() {
 	}
 	if s.layoutDirty {
 		s.layoutDirty = false
-		s.ui.UpdateLayout(s.engine.GetLayout())
+		s.ui.UpdateLayout(s.engine.Layout())
 	}
 	if s.barsDirty {
 		s.barsDirty = false
@@ -31,22 +33,10 @@ func (s *Session) flushPresentation() {
 	}
 }
 
-// pushConfig publishes the UI-facing settings when they differ from what the
-// UI has. Lua-only settings, such as command_separator, are not part of
-// ui.Config and never reach the UI.
-func (s *Session) pushConfig() {
-	next := s.engine.Config()
-	if next == s.uiConfig {
-		return
-	}
-	s.uiConfig = next
-	s.ui.UpdateConfig(next)
-}
-
 // pushBinds publishes the bind snapshot, falling back to Go's recovery
 // defaults when the Lua bind module is unavailable.
 func (s *Session) pushBinds() {
-	bindings := s.engine.GetBindings()
+	bindings := s.engine.Bindings()
 	if bindings == nil {
 		bindings = input.DefaultBindings()
 	}

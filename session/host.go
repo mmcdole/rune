@@ -109,7 +109,6 @@ func (h luaHost) HTTPRequest(id int, req lua.HTTPRequest) { h.s.httpRequest(id, 
 
 // State notifications
 
-func (h luaHost) OnConfigChange() { h.s.configDirty = true }
 func (h luaHost) OnBindsChange()  { h.s.bindsDirty = true }
 func (h luaHost) OnLayoutChange() { h.s.layoutDirty = true }
 func (h luaHost) OnBarsChange()   { h.s.barsDirty = true }

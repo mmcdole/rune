@@ -21,7 +21,7 @@ func TestDraftModeTogglePreservesEditingState(t *testing.T) {
 			eventCount := len(h.events)
 			for range 2 {
 				h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
-				if !h.in.draft {
+				if h.in.mode != modeDraftEditor {
 					t.Fatal("explicit mode switch must open and retain the draft editor")
 				}
 				if h.in.value() != draft || h.in.position() != 3 || !h.in.selected {
@@ -123,7 +123,7 @@ func TestModeShortcutsRespectOverlayCaptureAndAltGr(t *testing.T) {
 	h.in.handleKey(keyPress(tea.KeyEsc))
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2, Inline: true})
 	h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
-	if h.in.overlay != overlayNone || h.in.submissionMode != input.ModeVerbatim {
+	if h.in.mode != modeDraftEditor || h.in.submissionMode != input.ModeVerbatim {
 		t.Fatal("inline toggle did not settle picker and change mode")
 	}
 }
@@ -178,7 +178,7 @@ func TestEscapeConfirmationDoesNotConsumeSubmit(t *testing.T) {
 	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim("first\nsecond") {
 		t.Fatalf("Enter after Escape = %+v", h.submitted)
 	}
-	if h.in.draft || h.in.value() != "" {
+	if h.in.mode == modeDraftEditor || h.in.value() != "" {
 		t.Fatal("accepted submission retained draft editor")
 	}
 }

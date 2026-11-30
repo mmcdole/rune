@@ -89,12 +89,12 @@ func TestInlinePickerEnterSelectsWithoutReboundSubmit(t *testing.T) {
 	h.in.setBindings(input.Bindings{"ctrl+s": {Action: "input.submit", Enabled: true}})
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2, Inline: true})
 	h.in.handleKey(keyPress(tea.KeyEnter))
-	if h.in.overlay != overlayNone || len(h.submitted) != 0 {
+	if h.in.mode != modeNormal || len(h.submitted) != 0 {
 		t.Fatal("Enter must only settle the inline picker when submit is rebound")
 	}
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 3, Inline: true})
 	h.in.handleKey(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if h.in.overlay != overlayNone || len(h.submitted) != 1 {
+	if h.in.mode != modeNormal || len(h.submitted) != 1 {
 		t.Fatal("configured submit must select and submit")
 	}
 }
@@ -159,9 +159,9 @@ func TestReboundCancelAcrossInputContexts(t *testing.T) {
 			case "search":
 				h.in.showSearch(ui.SearchOptions{})
 			}
-			mode, draft := h.in.mode(), h.in.value()
+			mode, draft := h.in.mode, h.in.value()
 			h.in.handleKey(keyPress(tea.KeyEsc))
-			if h.in.mode() != mode || h.in.value() != draft {
+			if h.in.mode != mode || h.in.value() != draft {
 				t.Fatal("unbound Escape still cancels")
 			}
 			h.in.handleKey(ctrlPress('g'))
@@ -171,7 +171,7 @@ func TestReboundCancelAcrossInputContexts(t *testing.T) {
 				}
 				h.in.handleKey(ctrlPress('g'))
 			}
-			if h.in.mode() != modeNormal {
+			if h.in.mode != modeNormal {
 				t.Fatal("cancel did not close context")
 			}
 			if context == "normal" || context == "draft_editor" {
@@ -340,7 +340,7 @@ func TestWordActionsInDraftEditorAndInlinePicker(t *testing.T) {
 	h.in.setBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
 	h.in.handlePaste("say\nhello world")
 	h.in.handleKey(keyPress(tea.KeyF2))
-	if got := h.in.value(); got != "say\nhello " || !h.in.draft {
+	if got := h.in.value(); got != "say\nhello " || h.in.mode != modeDraftEditor {
 		t.Fatalf("draft editor delete_word = %q", got)
 	}
 
@@ -349,11 +349,11 @@ func TestWordActionsInDraftEditorAndInlinePicker(t *testing.T) {
 	h.in.setText("cast mis", 0)
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 4, Inline: true})
 	h.in.handleKey(keyPress(tea.KeyF2))
-	if got := h.in.value(); got != "cast " || h.in.overlay != overlayPickerInline || h.in.picker.query != "cast " {
+	if got := h.in.value(); got != "cast " || h.in.mode != modePickerInline || h.in.picker.query != "cast " {
 		t.Fatalf("inline delete_word = %q, query %q", got, h.in.picker.query)
 	}
 	h.in.handleKey(keyPress(tea.KeyF2))
-	if h.in.overlay != overlayNone {
+	if h.in.mode != modeNormal {
 		t.Fatal("clearing the input must close the inline picker")
 	}
 	if got := h.pickerSelects(); len(got) != 1 || got[0].CallbackID != 4 || got[0].Accepted {

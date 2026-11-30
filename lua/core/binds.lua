@@ -58,13 +58,14 @@ function rune.bind(key, action, opts)
     if count == 0 or highest ~= count then
         rune._raise("rune.bind: expected a key or non-empty array of keys")
     end
-    opts = registry:validate_options(opts, "rune.bind")
+    local source
+    opts, source = registry:validate_options(opts, "rune.bind")
     local handles = {}
     for _, name in ipairs(keys) do
         handles[#handles + 1] = registry:add({
             name = name,
             action = action,
-        }, opts, "rune.bind")
+        }, opts, "rune.bind", source)
     end
     return type(key) == "table" and handles or handles[1]
 end

@@ -23,7 +23,7 @@ func (e *Engine) registerGMCPFuncs() {
 
 			data := ""
 			if !value.IsNil() {
-				raw, err := encodeScriptJSON(value)
+				raw, err := encodeJSONValue(value, nil, boundedJSON)
 				if err != nil {
 					return fail(c, err)
 				}
@@ -68,7 +68,7 @@ func (e *Engine) registerGMCPFuncs() {
 func (e *Engine) OnGMCP(pkg, raw string) {
 	var value any
 	if raw != "" {
-		decoded, err := decodeJSON(escapeRawJSONControlsInStrings(raw), gmcpJSON)
+		decoded, err := decodeJSON(escapeRawJSONControlsInStrings(raw), boundedJSON)
 		if err != nil {
 			e.reportError("gmcp "+pkg, fmt.Errorf("malformed JSON: %w", err))
 			return

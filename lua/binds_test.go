@@ -7,7 +7,7 @@ import (
 )
 
 // TestKeyBindRoundTrip verifies the bind path: Lua registers through
-// rune.bind, Go sees the key via GetBindings, and HandleKeyBind
+// rune.bind, Go sees the key via Bindings, and HandleKeyBind
 // dispatches back into the Lua callback. Unbinding removes the key.
 func TestKeyBindRoundTrip(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
@@ -18,13 +18,13 @@ func TestKeyBindRoundTrip(t *testing.T) {
 	}
 
 	found := false
-	for k := range engine.GetBindings() {
+	for k := range engine.Bindings() {
 		if k == "ctrl+g" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("ctrl+g missing from GetBindings")
+		t.Fatal("ctrl+g missing from Bindings")
 	}
 
 	engine.HandleKeyBind("ctrl+g")
@@ -41,7 +41,7 @@ func TestKeyBindRoundTrip(t *testing.T) {
 	if err := engine.DoString("unbind", `assert(rune.unbind("ctrl+g"))`); err != nil {
 		t.Fatalf("unbind failed: %v", err)
 	}
-	for k := range engine.GetBindings() {
+	for k := range engine.Bindings() {
 		if k == "ctrl+g" {
 			t.Error("ctrl+g still bound after unbind")
 		}
@@ -61,7 +61,7 @@ func TestEditorBindingsShareRegistry(t *testing.T) {
         assert(rune.binds.get("f2"):action() == "input.newline")
         rune.bind("enter", function() rune.send_raw("callback") end)
     `)
-	if b := engine.GetBindings()["enter"]; b.Action != "" || !b.Enabled {
+	if b := engine.Bindings()["enter"]; b.Action != "" || !b.Enabled {
 		t.Fatalf("replacement = %+v", b)
 	}
 	engine.HandleKeyBind("enter")
@@ -69,17 +69,17 @@ func TestEditorBindingsShareRegistry(t *testing.T) {
 		t.Fatalf("replacement callback: %v", sent)
 	}
 	assertLua(t, engine, `rune.group.disable("editing")`)
-	if engine.GetBindings()["f2"].Enabled {
+	if engine.Bindings()["f2"].Enabled {
 		t.Fatal("disabled group remained active")
 	}
 	assertLua(t, engine, `rune.group.enable("editing"); rune.binds.get("f2"):disable()`)
-	if engine.GetBindings()["f2"].Enabled {
+	if engine.Bindings()["f2"].Enabled {
 		t.Fatal("disabled handle remained active")
 	}
 	// clear() removes user binds and restores Rune's own: the replaced
 	// Enter comes back as input.submit, and f2 (a user bind) is gone.
 	assertLua(t, engine, `rune.binds.clear()`)
-	bindings := engine.GetBindings()
+	bindings := engine.Bindings()
 	if _, ok := bindings["f2"]; ok {
 		t.Fatal("clear kept a user bind")
 	}
@@ -90,7 +90,7 @@ func TestEditorBindingsShareRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	loadTestCoreScripts(t, engine)
-	if !submitsOnEnter(engine.GetBindings()) {
+	if !submitsOnEnter(engine.Bindings()) {
 		t.Fatal("reload did not restore defaults")
 	}
 }
@@ -109,7 +109,7 @@ func TestBindingArraysValidateBeforeMutation(t *testing.T) {
 		if err := engine.DoString("invalid bind", code); err == nil {
 			t.Fatalf("accepted %s", code)
 		}
-		if !submitsOnEnter(engine.GetBindings()) {
+		if !submitsOnEnter(engine.Bindings()) {
 			t.Fatalf("partial mutation: %s", code)
 		}
 	}

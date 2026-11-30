@@ -117,7 +117,8 @@ local function create_trigger(pattern, action, opts, mode)
     if action_type ~= "function" and action_type ~= "string" and action ~= nil then
         rune._raise(api .. ": action must be a function, string, or nil")
     end
-    opts = registry:validate_options(opts, api)
+    local source
+    opts, source = registry:validate_options(opts, api)
 
     local on = opts.on or "output"
     if on ~= "output" and on ~= "prompt" then
@@ -134,7 +135,7 @@ local function create_trigger(pattern, action, opts, mode)
         raw = opts.raw or false,
         on = on,
         span = span,
-    }, opts, api)
+    }, opts, api, source)
 end
 
 -- Public API

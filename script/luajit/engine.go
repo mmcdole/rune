@@ -50,8 +50,8 @@ type Engine struct {
 	modules []moduleDecl
 	types   []typeDecl
 
-	funcs   []script.GoFunc    // trampoline targets, addressed by upvalue
-	ownMeta map[uintptr]string // lua_topointer of our type metatables -> type name
+	funcs   []script.GoFunc      // trampoline targets, addressed by upvalue
+	ownMeta map[uintptr]struct{} // lua_topointer of our type metatables
 
 	// The watchdog: no goroutine until a deadline is armed. SetDeadline
 	// records the deadline and moves one timer; a disarm leaves it running,
@@ -94,7 +94,7 @@ func (e *Engine) Init() error {
 	e.watchHooked = false
 	e.watchMu.Unlock()
 	e.funcs = nil
-	e.ownMeta = map[uintptr]string{}
+	e.ownMeta = map[uintptr]struct{}{}
 	engines[l] = e
 	for _, t := range e.types {
 		e.installType(t)
@@ -188,7 +188,7 @@ func (e *Engine) installType(t typeDecl) {
 	cn := C.CString(t.name)
 	C.luaL_newmetatable(e.l, cn)
 	C.free(unsafe.Pointer(cn))
-	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = t.name
+	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = struct{}{}
 	C.rune_install_gc(e.l)
 	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
 	for name, fn := range t.methods {
@@ -253,6 +253,10 @@ func (e *Engine) extendPackagePath(dir string) func() {
 		return func() {}
 	}
 	e.getFieldRaw(-1, "path")
+	if C.lua_type(e.l, -1) != C.LUA_TSTRING {
+		e.pop(2)
+		return func() {}
+	}
 	old := e.toGoString(-1)
 	e.pop(1)
 	e.pushString(dir + "/?.lua;" + old)

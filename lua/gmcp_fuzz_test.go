@@ -18,10 +18,10 @@ func FuzzGMCPDecode(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		repaired := escapeRawJSONControlsInStrings(raw)
-		if _, err := decodeJSON(repaired, gmcpJSON); err != nil {
+		if _, err := decodeJSON(repaired, boundedJSON); err != nil {
 			return
 		}
-		if _, err := decodeJSON(escapeRawJSONControlsInStrings(repaired), gmcpJSON); err != nil {
+		if _, err := decodeJSON(escapeRawJSONControlsInStrings(repaired), boundedJSON); err != nil {
 			t.Fatalf("repair is not stable: %q -> %q: %v", raw, repaired, err)
 		}
 	})

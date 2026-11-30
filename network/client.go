@@ -317,33 +317,21 @@ func (c *TCPClient) readLoop(cx *connection) {
 	}
 }
 
-// processIncoming consumes transport-local MCCP activation (which changes how
-// the next socket bytes must be read), then publishes any remaining events
-// from this parser call as one owned batch.
+// processIncoming publishes any Session-facing events from one parser call as
+// one owned batch, then activates transport-local MCCP decompression if the
+// parser stopped at an MCCP2 subnegotiation boundary.
 func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
-	events := cx.parser.receive(data)
-	if len(events) == 0 {
-		return true
-	}
-
-	forwarded := make([]telnetEvent, 0, len(events))
-	startMCCP := false
-	var mccpRest []byte
-	for _, event := range events {
-		if event.kind == telnetEventCompressStart {
-			startMCCP = true
-			mccpRest = event.data
-		} else {
-			event.data = bytes.Clone(event.data)
-			forwarded = append(forwarded, event)
+	events, mccpRest, startMCCP := cx.parser.receive(data)
+	if len(events) > 0 {
+		for i := range events {
+			events[i].data = bytes.Clone(events[i].data)
 		}
-	}
-
-	if len(forwarded) > 0 && !c.publish(cx, InboundBatch, EventBatch{
-		secure: cx.secure,
-		events: forwarded,
-	}) {
-		return false
+		if !c.publish(cx, InboundBatch, EventBatch{
+			secure: cx.secure,
+			events: events,
+		}) {
+			return false
+		}
 	}
 
 	if startMCCP {

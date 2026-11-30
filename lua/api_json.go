@@ -28,21 +28,31 @@ type jsonPolicy struct {
 	maxDepth, maxBytes, maxNodes int
 }
 
-// The rune.json API rejects invalid Unicode, duplicate object keys, and
-// integers Lua cannot represent safely. It also limits input size and depth.
-// Storage and GMCP keep their compatible behavior so existing scripts continue
-// to work. GMCP separately repairs raw control characters sent by some servers.
-// Its nesting is server-controlled, so it is bounded during decoding rather
-// than after the recursive decoder has already walked it.
-var scriptJSON = jsonPolicy{strict: true, maxDepth: jsonMaxDepth, maxBytes: jsonMaxBytes, maxNodes: jsonMaxNodes}
+// The rune.json API uses strictJSON, which rejects invalid Unicode, duplicate
+// object keys, and integers Lua cannot represent safely, and limits input size,
+// depth, and node count. Storage reads use compatibleJSON so existing saved
+// values continue to decode. Storage writes and GMCP use boundedJSON so
+// server-controlled nesting is bounded during decoding and encoding without
+// enforcing rune.json's strict rules.
+var strictJSON = jsonPolicy{strict: true, maxDepth: jsonMaxDepth, maxBytes: jsonMaxBytes, maxNodes: jsonMaxNodes}
 var compatibleJSON = jsonPolicy{}
-var gmcpJSON = jsonPolicy{maxDepth: jsonMaxDepth}
+var boundedJSON = jsonPolicy{maxDepth: jsonMaxDepth}
+
+func validJSONNumber(n float64) error {
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return fmt.Errorf("non-finite number")
+	}
+	if math.Trunc(n) == n && math.Abs(n) > jsonMaxInteger {
+		return fmt.Errorf("integer outside the safe range -(2^53-1)..(2^53-1); use a string for large IDs")
+	}
+	return nil
+}
 
 func (e *Engine) registerJSONFuncs() {
 	e.vm.RegisterType("JSONNull", nil)
 	e.vm.RegisterModule("rune._json", map[string]script.GoFunc{
 		"encode": func(c *script.Call) error {
-			text, err := encodeJSONValue(c.Arg(1), c.Arg(2).Table(), scriptJSON)
+			text, err := encodeJSONValue(c.Arg(1), c.Arg(2).Table(), strictJSON)
 			if err != nil {
 				return fail(c, err)
 			}
@@ -50,7 +60,7 @@ func (e *Engine) registerJSONFuncs() {
 			return nil
 		},
 		"decode": func(c *script.Call) error {
-			value, err := decodeJSON(c.Str(1), scriptJSON)
+			value, err := decodeJSON(c.Str(1), strictJSON)
 			if err != nil {
 				return fail(c, err)
 			}
@@ -60,12 +70,6 @@ func (e *Engine) registerJSONFuncs() {
 	}, map[string]any{
 		"null": script.Obj{Type: "JSONNull", Payload: jsonNull{}},
 	})
-}
-
-// encodeScriptJSON encodes a script value directly into JSON under the
-// compatible policy used by rune.store and rune.gmcp.
-func encodeScriptJSON(v script.Value) (string, error) {
-	return encodeJSONValue(v, nil, gmcpJSON)
 }
 
 func encodeJSONValue(v script.Value, kinds script.TableView, policy jsonPolicy) (string, error) {
@@ -120,16 +124,6 @@ func (w *jsonWriter) quoted(s string) error {
 	return w.append(string(b))
 }
 
-func validJSONNumber(n float64) error {
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return fmt.Errorf("non-finite number")
-	}
-	if math.Trunc(n) == n && math.Abs(n) > jsonMaxInteger {
-		return fmt.Errorf("integer outside the safe range -(2^53-1)..(2^53-1); use a string for large IDs")
-	}
-	return nil
-}
-
 func (w *jsonWriter) writeValue(v script.Value, depth int, path string) error {
 	w.nodes++
 	if w.policy.maxNodes > 0 && w.nodes > w.policy.maxNodes {
@@ -168,111 +162,114 @@ func (w *jsonWriter) writeValue(v script.Value, depth int, path string) error {
 		}
 		return w.appendAt(path, string(b))
 	case script.KindTable:
-		if w.policy.maxDepth > 0 && depth >= w.policy.maxDepth {
-			return fmt.Errorf("%s: JSON exceeds %d container levels", path, w.policy.maxDepth)
-		}
-		t := v.Table()
-		id := t.Id()
-		if w.seen[id] {
-			return fmt.Errorf("%s: reference cycle", path)
-		}
-		w.seen[id] = true
-		defer delete(w.seen, id)
+		return w.writeTable(v.Table(), depth, path)
+	default:
+		return fmt.Errorf("%s: cannot encode %s", path, v.Kind())
+	}
+}
 
-		type field struct {
-			key string
-			val script.Value
+func (w *jsonWriter) writeTable(t script.TableView, depth int, path string) error {
+	if w.policy.maxDepth > 0 && depth >= w.policy.maxDepth {
+		return fmt.Errorf("%s: JSON exceeds %d container levels", path, w.policy.maxDepth)
+	}
+	id := t.Id()
+	if w.seen[id] {
+		return fmt.Errorf("%s: reference cycle", path)
+	}
+	w.seen[id] = true
+	defer delete(w.seen, id)
+
+	type field struct {
+		key string
+		val script.Value
+	}
+	count, numeric, highest := 0, 0, 0
+	var fields []field
+	var walkErr error
+	t.Each(func(k, child script.Value) bool {
+		count++
+		if w.policy.maxNodes > 0 && count > w.policy.maxNodes {
+			walkErr = fmt.Errorf("%s: JSON exceeds %d values", path, w.policy.maxNodes)
+			return false
 		}
-		count, numeric, highest := 0, 0, 0
-		var fields []field
-		var walkErr error
-		t.Each(func(k, child script.Value) bool {
-			count++
-			if w.policy.maxNodes > 0 && count > w.policy.maxNodes {
-				walkErr = fmt.Errorf("%s: JSON exceeds %d values", path, w.policy.maxNodes)
-				return false
-			}
-			switch k.Kind() {
-			case script.KindNumber:
-				f := k.Num()
-				if f >= 1 && !math.IsInf(f, 0) && math.Trunc(f) == f && f <= float64(jsonMaxInteger) {
-					numeric++
-					if int(f) > highest {
-						highest = int(f)
-					}
-				} else {
-					walkErr = fmt.Errorf("%s: keys must be strings or positive integers", path)
-					return false
+		switch k.Kind() {
+		case script.KindNumber:
+			f := k.Num()
+			if f >= 1 && !math.IsInf(f, 0) && math.Trunc(f) == f && f <= float64(jsonMaxInteger) {
+				numeric++
+				if int(f) > highest {
+					highest = int(f)
 				}
-			case script.KindString:
-				fields = append(fields, field{key: k.Str(), val: child})
-			default:
+			} else {
 				walkErr = fmt.Errorf("%s: keys must be strings or positive integers", path)
 				return false
 			}
-			return true
-		})
-		if walkErr != nil {
-			return walkErr
+		case script.KindString:
+			fields = append(fields, field{key: k.Str(), val: child})
+		default:
+			walkErr = fmt.Errorf("%s: keys must be strings or positive integers", path)
+			return false
 		}
+		return true
+	})
+	if walkErr != nil {
+		return walkErr
+	}
 
-		shape := ""
-		if w.kinds != nil {
-			shape = w.kinds.Lookup(t).Str()
+	shape := ""
+	if w.kinds != nil {
+		shape = w.kinds.Lookup(t).Str()
+	}
+	if shape == "" {
+		if numeric > 0 {
+			shape = "array"
+		} else {
+			shape = "object"
 		}
-		if shape == "" {
-			if numeric > 0 {
-				shape = "array"
-			} else {
-				shape = "object"
-			}
-		}
-		if (shape == "array" && (numeric != count || highest != count)) ||
-			(shape == "object" && numeric != 0) {
-			return fmt.Errorf("%s: mixed keys, sparse array, or keys incompatible with %s", path, shape)
-		}
+	}
+	if (shape == "array" && (numeric != count || highest != count)) ||
+		(shape == "object" && numeric != 0) {
+		return fmt.Errorf("%s: mixed keys, sparse array, or keys incompatible with %s", path, shape)
+	}
 
-		if shape == "array" {
-			if err := w.appendAt(path, "["); err != nil {
-				return err
-			}
-			for i := 1; i <= count; i++ {
-				if i > 1 {
-					if err := w.appendAt(path, ","); err != nil {
-						return err
-					}
-				}
-				if err := w.writeValue(t.Index(i), depth+1, fmt.Sprintf("%s[%d]", path, i)); err != nil {
-					return err
-				}
-			}
-			return w.appendAt(path, "]")
-		}
-
-		if err := w.appendAt(path, "{"); err != nil {
+	if shape == "array" {
+		if err := w.appendAt(path, "["); err != nil {
 			return err
 		}
-		sort.Slice(fields, func(i, j int) bool { return fields[i].key < fields[j].key })
-		for i, f := range fields {
-			if i > 0 {
+		for i := 1; i <= count; i++ {
+			if i > 1 {
 				if err := w.appendAt(path, ","); err != nil {
 					return err
 				}
 			}
-			if err := w.quoted(f.key); err != nil {
-				return fmt.Errorf("%s: object key: %w", path, err)
-			}
-			if err := w.appendAt(path, ":"); err != nil {
-				return err
-			}
-			if err := w.writeValue(f.val, depth+1, fmt.Sprintf("%s[%q]", path, f.key)); err != nil {
+			if err := w.writeValue(t.Index(i), depth+1, fmt.Sprintf("%s[%d]", path, i)); err != nil {
 				return err
 			}
 		}
-		return w.appendAt(path, "}")
-	default:
-		return fmt.Errorf("%s: cannot encode %s", path, v.Kind())
+		return w.appendAt(path, "]")
 	}
+
+	if err := w.appendAt(path, "{"); err != nil {
+		return err
+	}
+	sort.Slice(fields, func(i, j int) bool { return fields[i].key < fields[j].key })
+	for i, f := range fields {
+		if i > 0 {
+			if err := w.appendAt(path, ","); err != nil {
+				return err
+			}
+		}
+		if err := w.quoted(f.key); err != nil {
+			return fmt.Errorf("%s: object key: %w", path, err)
+		}
+		if err := w.appendAt(path, ":"); err != nil {
+			return err
+		}
+		if err := w.writeValue(f.val, depth+1, fmt.Sprintf("%s[%q]", path, f.key)); err != nil {
+			return err
+		}
+	}
+	return w.appendAt(path, "}")
 }
 
 // packJSON prepares decoded JSON for Lua. The usual Go-to-Lua conversion

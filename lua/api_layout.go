@@ -1,63 +1,19 @@
 package lua
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/ui"
 )
 
-// nonEmptyStringArg reads argument 1 as a non-empty string or returns a
-// caller-attributed error naming api and argName.
-func nonEmptyStringArg(c *script.Call, api, argName string) (string, error) {
-	if v := c.Arg(1); v.Kind() == script.KindString && v.Str() != "" {
-		return v.Str(), nil
-	}
-	return "", c.Errorf("%s: %s must be a non-empty string", api, argName)
-}
-
-// finiteInt returns v's integer value when v is a finite whole number in [min, max].
-func finiteInt(v script.Value, min, max int) (int, bool) {
-	if v.Kind() != script.KindNumber {
-		return 0, false
-	}
-	n := v.Num()
-	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n ||
-		n < float64(min) || n > float64(max) {
-		return 0, false
-	}
-	return int(n), true
-}
-
-// visibilityTarget parameterizes layout visibility primitives across panes
-// (addressed by name) and structural regions (addressed by id).
-type visibilityTarget struct {
-	api         string
-	argName     string
-	hidden      func(ui.LayoutTree, string) (bool, bool)
-	withVisible func(ui.LayoutTree, string, bool) (ui.LayoutTree, bool, bool)
-	checkHide   bool // refuse hiding a region that contains the input widget
-}
-
-var (
-	paneVisibility = visibilityTarget{
-		api:         "rune.pane.",
-		argName:     "name",
-		hidden:      ui.LayoutTree.PaneHidden,
-		withVisible: ui.LayoutTree.WithPaneVisibility,
-	}
-	regionVisibility = visibilityTarget{
-		api:         "rune.ui.regions.",
-		argName:     "id",
-		hidden:      ui.LayoutTree.RegionHidden,
-		withVisible: ui.LayoutTree.WithRegionVisibility,
-		checkHide:   true,
-	}
-)
-
-func (t visibilityTarget) key(c *script.Call, operation string) (string, error) {
-	return nonEmptyStringArg(c, t.api+operation, t.argName)
+// Layout returns the current canonical layout tree.
+func (e *Engine) Layout() ui.LayoutTree {
+	return e.layout
 }
 
 // setLayout parses, validates, and commits a root-node layout tree. Any
@@ -73,16 +29,47 @@ func (e *Engine) setLayout(c *script.Call) error {
 	return nil
 }
 
+// visibilityTarget parameterizes layout visibility primitives across panes
+// (addressed by name) and structural regions (addressed by id).
+type visibilityTarget struct {
+	api         string
+	argName     string
+	hidden      func(ui.LayoutTree, string) (bool, bool)
+	withVisible func(ui.LayoutTree, string, bool) (ui.LayoutTree, bool, bool, error)
+}
+
+var (
+	paneVisibility = visibilityTarget{
+		api:     "rune.pane.",
+		argName: "name",
+		hidden:  ui.LayoutTree.PaneHidden,
+		withVisible: func(t ui.LayoutTree, name string, visible bool) (ui.LayoutTree, bool, bool, error) {
+			updated, found, changed := t.WithPaneVisibility(name, visible)
+			return updated, found, changed, nil
+		},
+	}
+	regionVisibility = visibilityTarget{
+		api:         "rune.ui.regions.",
+		argName:     "id",
+		hidden:      ui.LayoutTree.RegionHidden,
+		withVisible: ui.LayoutTree.WithRegionVisibility,
+	}
+)
+
+func (t visibilityTarget) key(c *script.Call, operation string) (string, error) {
+	return nonEmptyStringArg(c, t.api+operation, t.argName)
+}
+
 func (e *Engine) setVisibility(target visibilityTarget, operation string, visible bool) script.GoFunc {
 	return func(c *script.Call) error {
 		key, err := target.key(c, operation)
 		if err != nil {
 			return err
 		}
-		if !visible && target.checkHide && e.refuseHidingInput(c, operation, key) {
-			return nil
+		updated, found, changed, err := target.withVisible(e.layout, key, visible)
+		if err != nil {
+			return failVisibility(c, target, operation, key, err)
 		}
-		updated, found, changed := target.withVisible(e.layout, key, visible)
 		c.Return(found)
 		if !changed {
 			return nil
@@ -104,10 +91,10 @@ func (e *Engine) toggleVisibility(target visibilityTarget) script.GoFunc {
 			c.Return(false)
 			return nil
 		}
-		if !hidden && target.checkHide && e.refuseHidingInput(c, "toggle", key) {
-			return nil
+		updated, _, changed, err := target.withVisible(e.layout, key, hidden)
+		if err != nil {
+			return failVisibility(c, target, "toggle", key, err)
 		}
-		updated, _, changed := target.withVisible(e.layout, key, hidden)
 		e.layout = updated
 		c.Return(true)
 		if changed {
@@ -115,18 +102,6 @@ func (e *Engine) toggleVisibility(target visibilityTarget) script.GoFunc {
 		}
 		return nil
 	}
-}
-
-// refuseHidingInput returns nil, err to the caller when hiding the region
-// would remove the input widget from the layout. Unknown regions are left
-// to the caller's own not-found handling.
-func (e *Engine) refuseHidingInput(c *script.Call, operation, id string) bool {
-	containsInput, found := e.layout.RegionContainsInput(id)
-	if !found || !containsInput {
-		return false
-	}
-	c.Return(nil, fmt.Sprintf("rune.ui.regions.%s: region %q contains input and cannot be hidden", operation, id))
-	return true
 }
 
 func (e *Engine) isHidden(target visibilityTarget) script.GoFunc {
@@ -145,9 +120,12 @@ func (e *Engine) isHidden(target visibilityTarget) script.GoFunc {
 	}
 }
 
-// GetLayout returns the current canonical layout tree.
-func (e *Engine) GetLayout() ui.LayoutTree {
-	return e.layout
+func failVisibility(c *script.Call, target visibilityTarget, operation, key string, err error) error {
+	if errors.Is(err, ui.ErrRegionContainsInput) {
+		c.Return(nil, fmt.Sprintf("%s%s: region %q contains input and cannot be hidden", target.api, operation, key))
+		return nil
+	}
+	return fail(c, err)
 }
 
 // parseLayout reads a root-node table and validates the complete tree. Any
@@ -219,11 +197,11 @@ func (p *layoutNodeParser) parseTable(
 	p.active[tbl.Id()] = true
 	defer delete(p.active, tbl.Id())
 
-	typeValue := tbl.Field("type")
-	if typeValue.Kind() != script.KindString || typeValue.Str() == "" {
-		return ui.LayoutNode{}, fmt.Errorf("%s.type must be a non-empty string, got %s", path, typeValue.Kind())
+	nodeType, err := parseNonEmptyStringField(tbl.Field("type"), path+".type")
+	if err != nil {
+		return ui.LayoutNode{}, err
 	}
-	node := ui.LayoutNode{Type: typeValue.Str()}
+	node := ui.LayoutNode{Type: nodeType}
 	if node.Type == ui.LayoutTypeInput {
 		p.inputs++
 	}
@@ -249,71 +227,47 @@ func (p *layoutNodeParser) parseTable(
 			fieldErr = fmt.Errorf("%s.%s is not allowed on the root node", path, field)
 			return false
 		}
+		fieldPath := path + "." + field
 		switch field {
 		case "type":
 			// already read above
 		case "name":
-			if v.Kind() != script.KindString || v.Str() == "" {
-				fieldErr = fmt.Errorf("%s.name must be a non-empty string, got %s", path, v.Kind())
-				return false
-			}
-			node.Name = v.Str()
+			node.Name, fieldErr = parseNonEmptyStringField(v, fieldPath)
 		case "id":
-			if v.Kind() != script.KindString || v.Str() == "" {
-				fieldErr = fmt.Errorf("%s.id must be a non-empty string, got %s", path, v.Kind())
-				return false
-			}
-			node.ID = v.Str()
+			node.ID, fieldErr = parseNonEmptyStringField(v, fieldPath)
 		case "size":
-			node.Size, fieldErr = parseNodeSize(v, path+".size")
+			node.Size, fieldErr = parseNodeSize(v, fieldPath)
 		case "min_size":
 			var cells int
-			cells, fieldErr = parseIntegerValue(v, path+".min_size", 0, ui.MaxLayoutCells)
-			if fieldErr == nil {
+			if cells, fieldErr = parseIntegerValue(v, fieldPath, 0, ui.MaxLayoutCells); fieldErr == nil {
 				node.MinSize = &cells
 			}
 		case "max_size":
 			var cells int
-			cells, fieldErr = parseIntegerValue(v, path+".max_size", 1, ui.MaxLayoutCells)
-			if fieldErr == nil {
+			if cells, fieldErr = parseIntegerValue(v, fieldPath, 1, ui.MaxLayoutCells); fieldErr == nil {
 				node.MaxSize = &cells
 			}
 		case "hidden":
 			hasHidden = true
-			if v.Kind() != script.KindBool {
-				fieldErr = fmt.Errorf("%s.hidden must be a boolean, got %s", path, v.Kind())
-				return false
-			}
-			node.Hidden = v.Bool()
+			node.Hidden, fieldErr = parseBoolField(v, fieldPath)
 		case "gap":
-			node.Gap, fieldErr = parseIntegerValue(v, path+".gap", 0, ui.MaxLayoutCells)
+			node.Gap, fieldErr = parseIntegerValue(v, fieldPath, 0, ui.MaxLayoutCells)
 		case "dividers":
-			if v.Kind() != script.KindBool {
-				fieldErr = fmt.Errorf("%s.dividers must be a boolean, got %s", path, v.Kind())
-				return false
-			}
-			node.Dividers = v.Bool()
+			node.Dividers, fieldErr = parseBoolField(v, fieldPath)
 		case "children":
 			childrenVal = v
 		case "title":
-			if v.Kind() != script.KindString {
-				fieldErr = fmt.Errorf("%s.title must be a string, got %s", path, v.Kind())
-				return false
+			var title string
+			if title, fieldErr = parseStringField(v, fieldPath); fieldErr == nil {
+				node.Title = &title
 			}
-			title := v.Str()
-			node.Title = &title
 		case "border":
-			if v.Kind() != script.KindString {
-				fieldErr = fmt.Errorf("%s.border must be a string, got %s", path, v.Kind())
-				return false
+			var border string
+			if border, fieldErr = parseStringField(v, fieldPath); fieldErr == nil {
+				node.Border = ui.PaneBorder(border)
 			}
-			node.Border = ui.PaneBorder(v.Str())
 		case "char":
-			if v.Kind() != script.KindString {
-				fieldErr = fmt.Errorf("%s.char must be a string, got %s", path, v.Kind())
-				return false
-			}
-			node.SeparatorChar = v.Str()
+			node.SeparatorChar, fieldErr = parseStringField(v, fieldPath)
 		}
 		return fieldErr == nil
 	})
@@ -328,38 +282,66 @@ func (p *layoutNodeParser) parseTable(
 	}
 
 	if node.IsContainer() {
-		if childrenVal.Kind() != script.KindTable {
-			return ui.LayoutNode{}, fmt.Errorf("%s.children must be an array, got %s", path, childrenVal.Kind())
-		}
-		items := childrenVal.Table()
-		if err := validateLayoutArray(items, path+".children"); err != nil {
+		children, err := p.parseChildren(childrenVal, path+".children", depth)
+		if err != nil {
 			return ui.LayoutNode{}, err
 		}
-		count := items.Len()
-		node.Children = make([]ui.LayoutNode, 0, count)
-		for i := 1; i <= count; i++ {
-			item := items.Index(i)
-			childPath := fmt.Sprintf("%s.children[%d]", path, i)
-			if item.Kind() != script.KindTable {
-				return ui.LayoutNode{}, fmt.Errorf("%s must be a table, got %s", childPath, item.Kind())
-			}
-			child, err := p.parseTable(item.Table(), childPath, depth+1, false)
-			if err != nil {
-				return ui.LayoutNode{}, err
-			}
-			node.Children = append(node.Children, child)
-		}
+		node.Children = children
 	}
 
 	return node, nil
 }
 
+func (p *layoutNodeParser) parseChildren(value script.Value, path string, depth int) ([]ui.LayoutNode, error) {
+	if value.Kind() != script.KindTable {
+		return nil, fmt.Errorf("%s must be an array, got %s", path, value.Kind())
+	}
+	items := value.Table()
+	if err := validateLayoutArray(items, path); err != nil {
+		return nil, err
+	}
+	count := items.Len()
+	children := make([]ui.LayoutNode, 0, count)
+	for i := 1; i <= count; i++ {
+		item := items.Index(i)
+		childPath := fmt.Sprintf("%s[%d]", path, i)
+		if item.Kind() != script.KindTable {
+			return nil, fmt.Errorf("%s must be a table, got %s", childPath, item.Kind())
+		}
+		child, err := p.parseTable(item.Table(), childPath, depth+1, false)
+		if err != nil {
+			return nil, err
+		}
+		children = append(children, child)
+	}
+	return children, nil
+}
+
+func parseNonEmptyStringField(value script.Value, path string) (string, error) {
+	if value.Kind() != script.KindString || value.Str() == "" {
+		return "", fmt.Errorf("%s must be a non-empty string, got %s", path, value.Kind())
+	}
+	return value.Str(), nil
+}
+
+func parseStringField(value script.Value, path string) (string, error) {
+	if value.Kind() != script.KindString {
+		return "", fmt.Errorf("%s must be a string, got %s", path, value.Kind())
+	}
+	return value.Str(), nil
+}
+
+func parseBoolField(value script.Value, path string) (bool, error) {
+	if value.Kind() != script.KindBool {
+		return false, fmt.Errorf("%s must be a boolean, got %s", path, value.Kind())
+	}
+	return value.Bool(), nil
+}
+
 func parseNodeSize(value script.Value, path string) (ui.LayoutSize, error) {
 	switch value.Kind() {
-	case script.KindNil:
-		return ui.LayoutSize{}, nil
 	case script.KindString:
-		size, err := ui.ParseLayoutSize(value.Str())
+		size, err := parseLayoutSize(value.Str())
 		if err != nil {
 			return ui.LayoutSize{}, fmt.Errorf("%s: %w", path, err)
 		}
@@ -373,6 +355,44 @@ func parseNodeSize(value script.Value, path string) (ui.LayoutSize, error) {
 	default:
 		return ui.LayoutSize{}, fmt.Errorf("%s must be a cell count or size string, got %s", path, value.Kind())
 	}
+}
+
+// parseLayoutSize parses root-tree size strings: "auto", positive fractional
+// units such as "2fr", and integer percentages such as "30%". Fixed cell sizes
+// are represented as numbers by the caller and constructed with ui.Cells;
+// numeric strings are not accepted.
+func parseLayoutSize(raw string) (ui.LayoutSize, error) {
+	if raw == "auto" {
+		return ui.AutoSize(), nil
+	}
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q", raw)
+	}
+
+	kind := ui.LayoutSizeDefault
+	digits := ""
+	limit := ui.MaxLayoutCells
+	switch {
+	case strings.HasSuffix(raw, "fr"):
+		kind, digits = ui.LayoutSizeFraction, strings.TrimSuffix(raw, "fr")
+	case strings.HasSuffix(raw, "%"):
+		kind, digits, limit = ui.LayoutSizePercent, strings.TrimSuffix(raw, "%"), 100
+	default:
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q: expected auto, Nfr, or P%%", raw)
+	}
+	if digits == "" {
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q", raw)
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q: value must be a positive integer", raw)
+		}
+	}
+	value, err := strconv.Atoi(digits)
+	if err != nil || value < 1 || value > limit {
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q: value must be between 1 and %d", raw, limit)
+	}
+	return ui.LayoutSize{Kind: kind, Value: value}, nil
 }
 
 func parseIntegerValue(value script.Value, path string, min, max int) (int, error) {

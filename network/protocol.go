@@ -16,8 +16,7 @@ const (
 	InboundDisconnect
 )
 
-// EventBatch owns the Session-facing events from one parser call after
-// the transport has removed MCCP activation events.
+// EventBatch owns the Session-facing events from one parser call.
 type EventBatch struct {
 	secure bool
 	events []telnetEvent

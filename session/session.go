@@ -58,8 +58,7 @@ type Session struct {
 	timerEvents    chan timer.Event
 	// One stale flag per UI snapshot, set during an event and cleared by
 	// flushPresentation when it publishes that snapshot.
-	reloadPending        bool // set by Reload; applied after the current event
-	configDirty          bool
+	reloadPending        bool      // set by Reload; applied after the current event
 	uiConfig             ui.Config // the settings the UI has; zero matches its start state
 	bindsDirty           bool
 	layoutDirty          bool
@@ -364,7 +363,6 @@ func (s *Session) boot() error {
 	s.engine.SetConfigDir(s.config.ConfigDir)
 	// A rebuilt VM always republishes every snapshot, even one no script
 	// changed, and even if the rest of boot fails.
-	s.configDirty = true
 	s.bindsDirty = true
 	s.layoutDirty = true
 	s.barsDirty = true

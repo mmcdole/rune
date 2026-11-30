@@ -156,7 +156,7 @@ func TestJSONRejectsMalformedInput(t *testing.T) {
 		`"\uD800\uD800"`, `"\uD800x"`, "\"raw\nline\"", "\"\xff\"",
 	} {
 		t.Run(fmt.Sprintf("%q", text), func(t *testing.T) {
-			if _, err := decodeJSON(text, scriptJSON); err == nil {
+			if _, err := decodeJSON(text, strictJSON); err == nil {
 				t.Fatalf("accepted %q", text)
 			}
 		})
@@ -181,25 +181,25 @@ func TestJSONRejectsMalformedInput(t *testing.T) {
 func TestJSONLimits(t *testing.T) {
 	for _, count := range []int{jsonMaxDepth, jsonMaxDepth + 1} {
 		text := strings.Repeat("[", count) + "0" + strings.Repeat("]", count)
-		_, err := decodeJSON(text, scriptJSON)
+		_, err := decodeJSON(text, strictJSON)
 		if (err == nil) != (count == jsonMaxDepth) {
 			t.Fatalf("depth %d: %v", count, err)
 		}
 	}
 	for _, size := range []int{jsonMaxBytes, jsonMaxBytes + 1} {
 		text := `"` + strings.Repeat("a", size-2) + `"`
-		_, err := decodeJSON(text, scriptJSON)
+		_, err := decodeJSON(text, strictJSON)
 		if (err == nil) != (size == jsonMaxBytes) {
 			t.Fatalf("decode size %d: %v", size, err)
 		}
-		_, err = encodeJSONValue(script.StringValue(text[1:len(text)-1]), nil, scriptJSON)
+		_, err = encodeJSONValue(script.StringValue(text[1:len(text)-1]), nil, strictJSON)
 		if (err == nil) != (size == jsonMaxBytes) {
 			t.Fatalf("encode size %d: %v", size, err)
 		}
 	}
 	for _, n := range []int{jsonMaxNodes - 1, jsonMaxNodes} {
 		text := "[" + strings.Repeat("0,", n-1) + "0]"
-		_, err := decodeJSON(text, scriptJSON)
+		_, err := decodeJSON(text, strictJSON)
 		if (err == nil) != (n == jsonMaxNodes-1) {
 			t.Fatalf("values %d: %v", n+1, err)
 		}

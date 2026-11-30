@@ -43,7 +43,7 @@ type Engine struct {
 	layout ui.LayoutTree
 
 	// Application configuration, owned and validated by Go. Init resets it
-	// to the defaults; UI-facing changes notify the host.
+	// to the defaults.
 	config engineConfig
 
 	// Re-applied after every Init so reloads keep it visible.

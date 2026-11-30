@@ -476,6 +476,8 @@ func (e *Engine) toLua(v any) (lua.Value, error) {
 // either, and a GMCP message with no body arrives as nil.
 func (e *Engine) treeValue(v any) (lua.Value, error) {
 	switch v.(type) {
+	case nil, bool, int, float64, string:
+		return e.toLua(v)
 	case map[string]any, []any:
 		table, err := e.state.NewTableFrom(v)
 		if err != nil {
@@ -483,7 +485,7 @@ func (e *Engine) treeValue(v any) (lua.Value, error) {
 		}
 		return table.Value(), nil
 	default:
-		return e.toLua(v)
+		return lua.Value{}, fmt.Errorf("script: unsupported tree leaf %T", v)
 	}
 }
 

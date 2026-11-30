@@ -490,7 +490,7 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 			defer peer.Close()
 			// Complete WILL/DO before activation, as an MCCP server must.
 			parser := NewParser()
-			negotiation := parser.receive([]byte{cmdIAC, cmdWILL, optMCCP2})
+			negotiation, _, _ := parser.receive([]byte{cmdIAC, cmdWILL, optMCCP2})
 			if len(negotiation) != 2 || negotiation[0].kind != telnetEventSendFrame ||
 				!bytes.Equal(negotiation[0].data, []byte{cmdIAC, cmdDO, optMCCP2}) {
 				t.Fatalf("MCCP negotiation = %+v, want DO MCCP2", negotiation)

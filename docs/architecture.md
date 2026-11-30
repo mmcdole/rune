@@ -128,7 +128,7 @@ implements by default and the LuaJIT backend implements under `-tags luajit`.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
 - **Submitted lines:** Session owns `submit` in `session/submission.go`. Its loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
-- **Config publication:** Go owns the typed config schema and defaults. A change through `rune.config.set` marks config stale like any other UI snapshot; Session publishes the UI-facing settings once at the end of the event, and only when they differ from what the UI has. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
+- **Config publication:** Go owns the typed config schema and defaults. Session compares the UI-facing settings from `Engine.Config()` against what the UI last received at the end of each event, publishing an update only when they differ. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 
 ## 2.4 Script Robustness
 
@@ -253,13 +253,14 @@ Rune implements a bespoke Telnet parser (`network/telnet.go`) ported from
 `libmudtelnet`. Networking has two explicit ownership domains:
 
 - **Transport:** `TCPClient` owns TCP/TLS, the read and write goroutines, Telnet
-  framing, and MCCP read-source changes. It consumes transport-local MCCP
-  activation events, then publishes any remaining Session-facing events from
-  one `Parser.Receive` result as one `EventBatch` of owned copies; an
-  MCCP-only result publishes no batch. Events are never expanded into
-  independently scheduled channel messages. An `Inbound` value attaches a
-  batch, or a disconnect, to the connection that produced it. The batch also
-  carries the transport's TLS status for identity negotiation.
+  framing, and MCCP read-source changes. `Parser.receive` returns the
+  Session-facing events alongside any MCCP2 activation remainder; `TCPClient`
+  publishes any remaining events from one read as one `EventBatch` of owned
+  copies before switching the read source to zlib decompression. An MCCP-only
+  read publishes no batch. Events are never expanded into independently
+  scheduled channel messages. An `Inbound` value attaches a batch, or a
+  disconnect, to the connection that produced it. The batch also carries the
+  transport's TLS status for identity negotiation.
 - **Protocol:** Session creates one `network.Protocol` per connection and is
   the only goroutine that calls it. It owns application-visible Telnet state
   such as local echo, GMCP, identity negotiation, and NAWS. Its `Process`

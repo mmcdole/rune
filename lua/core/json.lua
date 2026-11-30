@@ -43,20 +43,21 @@ function rune.json.encode(value)
     return native.encode(value, kinds)
 end
 
+-- Remove Go's temporary wrappers, restore null values, and remember
+-- whether each returned table came from a JSON array or object.
+local function unwrap(v)
+    if type(v) ~= "table" then return v end
+    local kind = rawget(v, 1)
+    if kind == "null" then return null end
+    local result = rawget(v, 2)
+    for key, child in next, result do result[key] = unwrap(child) end
+    kinds[result] = kind
+    return result
+end
+
 function rune.json.decode(text)
     if type(text) ~= "string" then rune._raise("rune.json.decode: string expected") end
     local packed, err = native.decode(text)
     if err then return nil, err end
-    -- Remove Go's temporary wrappers, restore null values, and remember
-    -- whether each returned table came from a JSON array or object.
-    local function unwrap(v)
-        if type(v) ~= "table" then return v end
-        local kind = rawget(v, 1)
-        if kind == "null" then return null end
-        local result = rawget(v, 2)
-        for key, child in next, result do result[key] = unwrap(child) end
-        kinds[result] = kind
-        return result
-    end
     return unwrap(packed)
 end

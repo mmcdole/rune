@@ -64,7 +64,6 @@ func (e *Engine) registerConfigFuncs() {
 			if c.Arg(1).Kind() != script.KindString {
 				return c.Errorf("config key must be a string")
 			}
-			before := e.config
 			switch key := c.Str(1); key {
 			case "command_separator":
 				if c.Arg(2).Kind() != script.KindString {
@@ -95,9 +94,6 @@ func (e *Engine) registerConfigFuncs() {
 				e.config.ui.Mouse = c.Bool(2)
 			default:
 				return c.Errorf("unknown config key %q", key)
-			}
-			if e.config.ui != before.ui {
-				e.host.OnConfigChange()
 			}
 			return nil
 		},
