@@ -2,6 +2,8 @@
 // stream parsing, option negotiation, and connection management.
 package network
 
+import "bytes"
+
 // Telnet command codes.
 const (
 	CmdIAC  byte = 255 // Interpret As Command
@@ -138,51 +140,15 @@ func (p *Parser) Receive(data []byte) []TelnetEvent {
 	return p.process()
 }
 
-// escapeIAC doubles IAC bytes for outbound data.
-// Example: [255, 1, 6, 2] -> [255, 255, 1, 6, 2]
+// escapeIAC doubles IAC bytes for outbound data: [255 1] -> [255 255 1].
 func escapeIAC(data []byte) []byte {
-	out := make([]byte, 0, len(data))
-	for _, b := range data {
-		out = append(out, b)
-		if b == CmdIAC {
-			out = append(out, CmdIAC)
-		}
-	}
-	return out
+	return bytes.ReplaceAll(data, []byte{CmdIAC}, []byte{CmdIAC, CmdIAC})
 }
 
-// unescapeIAC collapses doubled IAC bytes in received data.
-// Example: [255, 255, 1, 6, 2] -> [255, 1, 6, 2]
+// unescapeIAC collapses doubled IAC bytes in received data:
+// [255 255 1] -> [255 1].
 func unescapeIAC(data []byte) []byte {
-	const (
-		stNormal = iota
-		stIAC
-	)
-
-	out := make([]byte, 0, len(data))
-	state := stNormal
-
-	for _, val := range data {
-		switch state {
-		case stNormal:
-			if val == CmdIAC {
-				state = stIAC
-				out = append(out, val)
-			} else {
-				out = append(out, val)
-			}
-		case stIAC:
-			if val == CmdIAC {
-				// Doubled IAC -> consume one, output nothing extra
-				state = stNormal
-			} else {
-				out = append(out, val)
-				state = stNormal
-			}
-		}
-	}
-
-	return out
+	return bytes.ReplaceAll(data, []byte{CmdIAC, CmdIAC}, []byte{CmdIAC})
 }
 
 type eventType int
@@ -228,10 +194,17 @@ func (p *Parser) process() []TelnetEvent {
 		}
 
 		switch ev.kind {
-		case evIAC, evNeg:
-			out = append(out, p.processCommand(ev.buf)...)
+		case evIAC:
+			// A stray SE outside a subnegotiation is ignored.
+			if cmd := ev.buf[1]; cmd != CmdSE {
+				out = append(out, TelnetEvent{Kind: TelnetEventIAC, Command: cmd})
+			}
+		case evNeg:
+			out = append(out, p.processNegotiation(ev.buf[1], ev.buf[2])...)
 		case evSub:
-			out = append(out, p.processSub(ev.buf, ev.remaining)...)
+			if event, ok := p.processSub(ev.buf, ev.remaining); ok {
+				out = append(out, event)
+			}
 		}
 		i++
 	}
@@ -351,26 +324,9 @@ func (p *Parser) extract() []parsedSlice {
 	return res
 }
 
-func (p *Parser) processCommand(buf []byte) []TelnetEvent {
-	var out []TelnetEvent
-
-	if len(buf) >= 2 && buf[0] == CmdIAC {
-		cmd := buf[1]
-		if cmd != CmdSE {
-			if len(buf) == 2 {
-				out = append(out, TelnetEvent{Kind: TelnetEventIAC, Command: cmd})
-			} else if len(buf) == 3 {
-				out = append(out, p.processNegotiation(buf[1], buf[2])...)
-			}
-		}
-	}
-
-	return out
-}
-
 // processSub interprets one complete IAC SB ... IAC SE slice; extract only
 // emits evSub after IAC SE, so buf always has that shape.
-func (p *Parser) processSub(buf, remaining []byte) []TelnetEvent {
+func (p *Parser) processSub(buf, remaining []byte) (TelnetEvent, bool) {
 	// Accept subnegotiations for options enabled on either side.
 	// Server-offered protocols (GMCP, MCCP) are enabled remotely
 	// (WILL from the server, DO from us); client-answered options
@@ -381,17 +337,17 @@ func (p *Parser) processSub(buf, remaining []byte) []TelnetEvent {
 	localOn := entry.Local && entry.LocalState
 	remoteOn := entry.Remote && entry.RemoteState
 	if !localOn && !remoteOn {
-		return nil
+		return TelnetEvent{}, false
 	}
 
 	if opt == OptMCCP2 {
-		return []TelnetEvent{{Kind: TelnetEventCompressStart, Data: remaining}}
+		return TelnetEvent{Kind: TelnetEventCompressStart, Data: remaining}, true
 	}
-	return []TelnetEvent{{
+	return TelnetEvent{
 		Kind:   TelnetEventSubnegotiation,
 		Option: opt,
 		Data:   unescapeIAC(buf[3 : len(buf)-2]),
-	}}
+	}, true
 }
 
 func (p *Parser) processNegotiation(command, opt byte) []TelnetEvent {
