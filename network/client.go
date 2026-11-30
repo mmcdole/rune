@@ -36,17 +36,14 @@ type connection struct {
 	connectionID uint64
 	parser       *Parser
 
-	// Read source indirection for MCCP2. reader is what readLoop
-	// consumes: the socket normally, a zlib stream while compression
-	// is active. raw is the underlying byte source compression wraps -
-	// a byte-exact bufio.Reader once compression has run, so a clean
-	// zlib stream end resumes plain telnet without losing bytes.
+	// Read sources for MCCP2. raw is the underlying byte source - a
+	// byte-exact bufio.Reader once compression has run, so a clean zlib
+	// stream end resumes plain telnet without losing bytes. zr is the zlib
+	// stream over raw while compression is active, and nil otherwise.
 	// Only readLoop touches these after Connect returns.
-	reader     io.Reader
-	raw        io.Reader
-	zr         io.ReadCloser
-	compressed bool
-	secure     bool
+	raw    io.Reader
+	zr     io.ReadCloser
+	secure bool
 
 	// writeLoop is the sole socket writer; other goroutines enqueue here.
 	sendQueue chan []byte
@@ -157,7 +154,6 @@ func (c *TCPClient) Connect(ctx context.Context, address string, connectionID ui
 	cx := &connection{
 		conn:         conn,
 		connectionID: connectionID,
-		reader:       conn,
 		raw:          conn,
 		parser:       NewParser(),
 		sendQueue:    make(chan []byte, 4096),
@@ -179,7 +175,7 @@ func (c *TCPClient) Connect(ctx context.Context, address string, connectionID ui
 		old.close()
 	}
 	go c.readLoop(cx)
-	go c.writeLoop(cx)
+	go cx.writeLoop()
 
 	return nil
 }
@@ -283,7 +279,7 @@ func (c *TCPClient) readLoop(cx *connection) {
 	buf := make([]byte, 4096)
 
 	for {
-		n, err := cx.reader.Read(buf)
+		n, err := cx.source().Read(buf)
 
 		if n > 0 && !c.processIncoming(cx, buf[:n]) {
 			return
@@ -294,10 +290,9 @@ func (c *TCPClient) readLoop(cx *connection) {
 			// may terminate and the server resumes plain telnet. The
 			// byte-exact raw reader still holds any bytes that
 			// followed the compressed stream.
-			if cx.compressed && err == io.EOF {
+			if cx.zr != nil && err == io.EOF {
 				cx.zr.Close()
-				cx.reader = cx.raw
-				cx.compressed = false
+				cx.zr = nil
 				continue
 			}
 
@@ -322,31 +317,23 @@ func (c *TCPClient) readLoop(cx *connection) {
 // from this parser call as one owned batch.
 func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
 	events := cx.parser.Receive(data)
-	if len(events) == 0 {
-		return true
+	// MCCP2 activation is always the parser's last event: everything after
+	// it in this read is compressed, so parsing stops there.
+	var mccp *TelnetEvent
+	if n := len(events); n > 0 && events[n-1].Kind == TelnetEventCompressStart {
+		mccp = &events[n-1]
+		events = events[:n-1]
 	}
 
-	forwarded := make([]TelnetEvent, 0, len(events))
-	startMCCP := false
-	var mccpRest []byte
-	for _, event := range events {
-		if event.Kind == TelnetEventCompressStart {
-			startMCCP = true
-			mccpRest = event.Data
-		} else {
-			forwarded = append(forwarded, event)
-		}
-	}
-
-	if len(forwarded) > 0 && !c.publish(cx, InboundBatch, EventBatch{
+	if len(events) > 0 && !c.publish(cx, InboundBatch, EventBatch{
 		Secure: cx.secure,
-		Events: cloneEvents(forwarded),
+		Events: cloneEvents(events),
 	}) {
 		return false
 	}
 
-	if startMCCP {
-		if err := cx.startDecompression(mccpRest); err != nil {
+	if mccp != nil {
+		if err := cx.startDecompression(mccp.Data); err != nil {
 			// The stream is unrecoverable without valid zlib data -
 			// close the socket; readLoop's error path reports the
 			// disconnect.
@@ -371,7 +358,7 @@ func cloneEvents(events []TelnetEvent) []TelnetEvent {
 // underlying source becomes a byte-exact bufio.Reader, so zlib never
 // over-reads and a clean stream end can resume plain telnet.
 func (cx *connection) startDecompression(remaining []byte) error {
-	if cx.compressed {
+	if cx.zr != nil {
 		return nil
 	}
 	src := bufio.NewReader(io.MultiReader(bytes.NewReader(remaining), cx.raw))
@@ -381,14 +368,21 @@ func (cx *connection) startDecompression(remaining []byte) error {
 	}
 	cx.raw = src
 	cx.zr = zr
-	cx.reader = zr
-	cx.compressed = true
 	return nil
 }
 
-// writeLoop handles outgoing data for a specific connection.
+// source is what readLoop consumes: the zlib stream while MCCP2 is active,
+// otherwise the raw byte source.
+func (cx *connection) source() io.Reader {
+	if cx.zr != nil {
+		return cx.zr
+	}
+	return cx.raw
+}
+
+// writeLoop handles outgoing data for the connection.
 // It is the sole writer to the socket, so write deadlines cannot race.
-func (c *TCPClient) writeLoop(cx *connection) {
+func (cx *connection) writeLoop() {
 	for {
 		select {
 		case <-cx.done:

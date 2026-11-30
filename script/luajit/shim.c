@@ -82,12 +82,8 @@ void rune_push_trampoline(lua_State *L) {
     lua_pushcclosure(L, rune_trampoline, 1);
 }
 
-static int rune_gc(lua_State *L) {
-    return runeSeamGC(L);
-}
-
 void rune_install_gc(lua_State *L) {
-    lua_pushcfunction(L, rune_gc);
+    lua_pushcfunction(L, runeSeamGC);
     lua_setfield(L, -2, "__gc");
 }
 

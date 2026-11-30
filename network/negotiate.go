@@ -80,9 +80,7 @@ func (h *handshake) mtts() int {
 }
 
 // clientName is the uppercase client name MTTS/MNES expect.
-func clientName() string {
-	return strings.ToUpper(version.Name)
-}
+var clientName = strings.ToUpper(version.Name)
 
 // onNegotiation reacts to option state changes that require an
 // immediate client subnegotiation. Returns the frame to write, or nil.
@@ -146,7 +144,7 @@ func (h *handshake) ttypeReply(data []byte) []byte {
 	var answer string
 	switch h.ttypeIndex {
 	case 0:
-		answer = clientName()
+		answer = clientName
 	case 1:
 		answer = "XTERM"
 	default:
@@ -171,8 +169,8 @@ func charsetReply(data []byte) []byte {
 
 	// RFC 2066: REQUEST may carry "[TTABLE]" plus a version byte
 	// before the charset list. Skip it; we never accept a ttable.
-	if bytes.HasPrefix(rest, []byte("[TTABLE]")) {
-		rest = rest[len("[TTABLE]"):]
+	if after, ok := bytes.CutPrefix(rest, []byte("[TTABLE]")); ok {
+		rest = after
 		if len(rest) < 1 {
 			return subnegFrame(OptCharset, []byte{charsetRejected})
 		}
@@ -197,7 +195,7 @@ func charsetReply(data []byte) []byte {
 func (h *handshake) environValue(name string) (string, bool) {
 	switch strings.ToUpper(name) {
 	case "CLIENT_NAME":
-		return clientName(), true
+		return clientName, true
 	case "CLIENT_VERSION":
 		return version.Number, true
 	case "CHARSET":
@@ -272,20 +270,22 @@ func environEscape(s string) []byte {
 // request, honoring ESC-quoted bytes.
 func parseEnvironNames(data []byte) []environName {
 	var names []environName
-	var current *environName
+	var kind byte
+	var name []byte // raw octets: names are not text
+	inName := false
 
 	flush := func() {
-		if current != nil && current.name != "" {
-			names = append(names, *current)
+		if inName && len(name) > 0 {
+			names = append(names, environName{kind: kind, name: string(name)})
 		}
-		current = nil
+		inName, name = false, name[:0]
 	}
 
 	for i := 0; i < len(data); i++ {
 		switch data[i] {
 		case environVAR, environUSERVAR:
 			flush()
-			current = &environName{kind: data[i]}
+			inName, kind = true, data[i]
 		case environESC:
 			// ESC quotes the next byte unconditionally - a lexical
 			// rule, like telnet's IAC IAC. A quoted byte outside any
@@ -293,13 +293,13 @@ func parseEnvironNames(data []byte) []environName {
 			// leaves that case undefined).
 			if i+1 < len(data) {
 				i++
-				if current != nil {
-					current.name += string(data[i])
+				if inName {
+					name = append(name, data[i])
 				}
 			}
 		default:
-			if current != nil {
-				current.name += string(data[i])
+			if inName {
+				name = append(name, data[i])
 			}
 		}
 	}

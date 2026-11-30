@@ -50,8 +50,8 @@ type Engine struct {
 	modules []moduleDecl
 	types   []typeDecl
 
-	funcs   []script.GoFunc    // trampoline targets, addressed by upvalue
-	ownMeta map[uintptr]string // lua_topointer of our type metatables -> type name
+	funcs   []script.GoFunc      // trampoline targets, addressed by upvalue
+	ownMeta map[uintptr]struct{} // lua_topointer of our type metatables
 
 	// The watchdog: one goroutine and one timer for the state's life
 	// (startWatchdog). SetDeadline only records the deadline and resets
@@ -91,7 +91,7 @@ func (e *Engine) Init() error {
 	e.l = l
 	e.startWatchdog(l)
 	e.funcs = nil
-	e.ownMeta = map[uintptr]string{}
+	e.ownMeta = map[uintptr]struct{}{}
 	engines[l] = e
 	for _, t := range e.types {
 		e.installType(t)
@@ -178,7 +178,7 @@ func (e *Engine) installType(t typeDecl) {
 	cn := C.CString(t.name)
 	C.luaL_newmetatable(e.l, cn)
 	C.free(unsafe.Pointer(cn))
-	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = t.name
+	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = struct{}{}
 	C.rune_install_gc(e.l)
 	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
 	for name, fn := range t.methods {
@@ -263,7 +263,7 @@ func (e *Engine) CallModule(module, fn string, nret int, args ...any) ([]script.
 	found, err := e.CallModuleScoped(module, fn, nret, args, func(vals []script.Value) error {
 		results = make([]script.Result, len(vals))
 		for i, v := range vals {
-			results[i] = materialize(v)
+			results[i] = v.Result()
 		}
 		return nil
 	})
@@ -545,19 +545,4 @@ func (e *Engine) pushTree(v any) error {
 		return fmt.Errorf("script: unsupported tree leaf %T", v)
 	}
 	return nil
-}
-
-func materialize(v script.Value) script.Result {
-	switch v.Kind() {
-	case script.KindNil:
-		return script.Result{Kind: script.KindNil}
-	case script.KindBool:
-		return script.Result{Kind: script.KindBool, Bool: v.Bool()}
-	case script.KindNumber:
-		return script.Result{Kind: script.KindNumber, Num: v.Num()}
-	case script.KindString:
-		return script.Result{Kind: script.KindString, Str: v.Str()}
-	default:
-		return script.Result{Kind: v.Kind()}
-	}
 }

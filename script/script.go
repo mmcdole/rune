@@ -125,8 +125,6 @@ type Result struct {
 	Str  string
 }
 
-// IsNil reports a nil result.
-
 // False reports an explicit boolean false (Lua's "handled/hide" flag).
 func (r Result) False() bool { return r.Kind == KindBool && !r.Bool }
 

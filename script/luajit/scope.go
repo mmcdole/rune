@@ -53,7 +53,7 @@ func (s *callScope) wrap(idx int) script.Value {
 	case C.LUA_TNUMBER:
 		return script.NumberValue(float64(C.lua_tonumber(e.l, C.int(idx))))
 	case C.LUA_TSTRING:
-		return script.StringValue(e.stringAt(idx))
+		return script.StringValue(e.toGoString(idx))
 	case C.LUA_TTABLE:
 		return script.TableValue(&tableView{s: s, ref: s.takeRef(idx)})
 	case C.LUA_TFUNCTION:
@@ -66,15 +66,6 @@ func (s *callScope) wrap(idx int) script.Value {
 	default:
 		return script.OpaqueValue(script.KindForeign)
 	}
-}
-
-// stringAt reads a string without mutating the slot (lua_tolstring
-// converts numbers in place, so read through a duplicate).
-func (e *Engine) stringAt(idx int) string {
-	C.lua_pushvalue(e.l, C.int(idx))
-	str := e.toGoString(-1)
-	e.pop(1)
-	return str
 }
 
 // payloadAt returns the Obj payload at a stack index, or nil when the

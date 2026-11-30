@@ -171,3 +171,18 @@ func decodeTree(v Value, seen map[uintptr]bool, maxDepth, depth int) (any, error
 		return nil, fmt.Errorf("cannot store a %s", v.Kind())
 	}
 }
+
+// Result copies the value into an owned Result: scalars keep their value,
+// other kinds keep only their kind.
+func (v Value) Result() Result {
+	switch v.k {
+	case KindBool:
+		return Result{Kind: v.k, Bool: v.b}
+	case KindNumber:
+		return Result{Kind: v.k, Num: v.n}
+	case KindString:
+		return Result{Kind: v.k, Str: v.s}
+	default:
+		return Result{Kind: v.k}
+	}
+}

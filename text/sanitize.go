@@ -30,10 +30,11 @@ func SanitizeDisplay(s string) string {
 		// Only a plain SGR survives: private-mode markers, intermediates,
 		// and embedded controls all disqualify (e.g. "CSI > 4 m" is
 		// XTMODKEYS, not color).
-		end, kind, params := scanEscape(s, i+j)
-		if kind == escCSI && s[end-1] == 'm' && sgrParams(csiParams(s, end, kind, params)) {
+		end, params, final := scanEscape(s, i+j)
+		if final == 'm' && sgrParams(params) {
 			b.WriteString("\x1b[")
-			b.WriteString(s[params:end])
+			b.WriteString(params)
+			b.WriteByte('m')
 		}
 		i = end
 	}

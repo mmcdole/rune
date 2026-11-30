@@ -499,15 +499,9 @@ func (e *Engine) toLua(v any) (lua.Value, error) {
 // top level is a scalar or nil converts as the leaf it is; the seam allows
 // either, and a GMCP message with no body arrives as nil.
 func (e *Engine) treeValue(v any) (lua.Value, error) {
-	switch typed := v.(type) {
-	case map[string]any:
-		table, err := e.state.NewTableFrom(typed)
-		if err != nil {
-			return lua.Value{}, err
-		}
-		return table.Value(), nil
-	case []any:
-		table, err := e.state.NewTableFrom(typed)
+	switch v.(type) {
+	case map[string]any, []any:
+		table, err := e.state.NewTableFrom(v)
 		if err != nil {
 			return lua.Value{}, err
 		}
