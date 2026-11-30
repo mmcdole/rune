@@ -79,28 +79,23 @@ func (m *model) previewSearch(match searchMatch, ok bool) {
 
 // commitSearch keeps the accepted match centered and highlighted after the
 // navigator closes. Manual output window navigation clears the marker.
-func (m *model) commitSearch() {
-	m.searchView.positionPending = true
-	if m.searchView.focus != nil {
-		m.output.SetHighlight(m.searchView.focus.Seq, m.searchView.focus.Ranges)
-	} else {
-		m.output.ClearHighlight()
-	}
-	m.searchView.priorFocus = nil
-	m.notifySession(ui.SearchStateChangedMsg(false))
-}
+func (m *model) commitSearch() { m.endSearch(m.searchView.focus) }
 
 // cancelSearch restores both the position and any committed highlight that
 // existed when the navigator opened.
 func (m *model) cancelSearch() {
-	m.searchView.positionPending = true
 	snapshot := m.searchView.snapshot
 	m.searchView.restore = &snapshot
-	if m.searchView.priorFocus != nil {
-		m.searchView.focus = m.searchView.priorFocus
-		m.output.SetHighlight(m.searchView.focus.Seq, m.searchView.focus.Ranges)
+	m.endSearch(m.searchView.priorFocus)
+}
+
+// endSearch closes the navigator with focus as the highlighted match, if any.
+func (m *model) endSearch(focus *searchMatch) {
+	m.searchView.positionPending = true
+	m.searchView.focus = focus
+	if focus != nil {
+		m.output.SetHighlight(focus.Seq, focus.Ranges)
 	} else {
-		m.searchView.focus = nil
 		m.output.ClearHighlight()
 	}
 	m.searchView.priorFocus = nil
@@ -225,11 +220,7 @@ func (s *search) TypeRunes(rs []rune) {
 		selectedSet = false
 	}
 	s.query += string(rs)
-	if selectedSet {
-		s.rescan(selected.Seq, true)
-	} else {
-		s.rescan(s.originSeq, s.originSet)
-	}
+	s.rescanFrom(selected, selectedSet)
 }
 
 // Backspace deletes the last rune of the query.
@@ -241,11 +232,17 @@ func (s *search) Backspace() {
 	}
 	_, sz := utf8.DecodeLastRuneInString(s.query)
 	s.query = s.query[:len(s.query)-sz]
-	if selectedSet {
+	s.rescanFrom(selected, selectedSet)
+}
+
+// rescanFrom rescans around the previously selected match, or from the
+// origin when there was none.
+func (s *search) rescanFrom(selected searchMatch, ok bool) {
+	if ok {
 		s.rescan(selected.Seq, true)
-	} else {
-		s.rescan(s.originSeq, s.originSet)
+		return
 	}
+	s.rescan(s.originSeq, s.originSet)
 }
 
 func (s *search) rescan(anchor uint64, anchorSet bool) {
@@ -337,19 +334,10 @@ func (s *search) SelectNewer() {
 	s.adjustScroll()
 }
 
+// adjustScroll centers the selection in the result window, clamped to the list.
 func (s *search) adjustScroll() {
 	visible := min(searchMaxVisible, len(s.matches))
-	if visible == 0 {
-		s.scrollOff = 0
-		return
-	}
-	s.scrollOff = s.selected - visible/2
-	if s.scrollOff < 0 {
-		s.scrollOff = 0
-	}
-	if maxOffset := len(s.matches) - visible; s.scrollOff > maxOffset {
-		s.scrollOff = maxOffset
-	}
+	s.scrollOff = max(0, min(s.selected-visible/2, len(s.matches)-visible))
 }
 
 // Selected returns the currently selected match.
