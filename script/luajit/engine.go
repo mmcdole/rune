@@ -498,41 +498,10 @@ func (e *Engine) pushAny(v any) error {
 		C.lua_getfield(e.l, C.LUA_REGISTRYINDEX, cn)
 		C.free(unsafe.Pointer(cn))
 		C.lua_setmetatable(e.l, -2)
-	case script.Value:
-		e.pushValue(val)
 	default:
 		return fmt.Errorf("script: unsupported argument type %T", v)
 	}
 	return nil
-}
-
-func (e *Engine) pushValue(v script.Value) {
-	switch v.Kind() {
-	case script.KindBool:
-		if v.Bool() {
-			C.lua_pushboolean(e.l, 1)
-		} else {
-			C.lua_pushboolean(e.l, 0)
-		}
-	case script.KindNumber:
-		C.lua_pushnumber(e.l, C.lua_Number(v.Num()))
-	case script.KindString:
-		e.pushString(v.Str())
-	case script.KindTable:
-		if tv, ok := v.Table().(*tableView); ok {
-			C.lua_rawgeti(e.l, C.LUA_REGISTRYINDEX, tv.ref)
-			return
-		}
-		C.lua_pushnil(e.l)
-	case script.KindFunction:
-		if ref, ok := v.FuncToken().(C.int); ok {
-			C.lua_rawgeti(e.l, C.LUA_REGISTRYINDEX, ref)
-			return
-		}
-		C.lua_pushnil(e.l)
-	default:
-		C.lua_pushnil(e.l)
-	}
 }
 
 // checkStack reserves stack slots ahead of a nested push. LuaJIT
