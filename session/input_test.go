@@ -169,15 +169,15 @@ func TestAppliedDraftSupersedesQueuedTypingWithoutNotifyingAgain(t *testing.T) {
 func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	s.handleUIEvent(ui.InputChangedMsg{Text: "go north west", Cursor: 13})
-	assertSessionLua(t, s.engine, `rune.input.delete_word()`)
-	assertSessionLua(t, s.engine, `rune.input.delete_word()`)
+	assertSessionLua(t, s.engine, `rune.input.set("go north ")`)
+	assertSessionLua(t, s.engine, `rune.input.set("go ")`)
 	// The UI reports a cursor move made after applying only the first edit.
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 9, Rev: 1})
 	if s.GetInput() != "go " || s.InputGetCursor() != 3 {
 		t.Fatalf("mirror = %q at %d, want %q at 3", s.GetInput(), s.InputGetCursor(), "go ")
 	}
-	assertSessionLua(t, s.engine, `rune.input.delete_word()`)
-	if s.GetInput() != "" {
-		t.Fatalf("third delete left %q", s.GetInput())
+	assertSessionLua(t, s.engine, `rune.input.set(rune.input.get() .. "east")`)
+	if s.GetInput() != "go east" {
+		t.Fatalf("third edit built on %q", s.GetInput())
 	}
 }
