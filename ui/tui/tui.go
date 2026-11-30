@@ -266,11 +266,11 @@ func (b *BubbleTeaUI) OpenEditor(initial string) (string, bool) {
 	}
 
 	// Suspend TUI
-	if err := program.ReleaseTerminal(); err != nil {
-		_ = b.writeKeypadMode(false)
+	err = program.ReleaseTerminal()
+	_ = b.writeKeypadMode(false)
+	if err != nil {
 		return "", false
 	}
-	_ = b.writeKeypadMode(false)
 
 	// Run editor. The fallback must exist on the platform: vi ships
 	// with effectively every Unix, notepad with every Windows.

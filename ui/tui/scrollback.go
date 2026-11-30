@@ -7,7 +7,6 @@ type scrollback struct {
 	head     int
 	tail     int
 	count    int
-	capacity int
 	appended uint64 // lines ever appended; assigns eviction-stable sequence numbers
 }
 
@@ -17,21 +16,20 @@ func newScrollback(capacity int) *scrollback {
 		capacity = 100000
 	}
 	return &scrollback{
-		lines:    make([]string, capacity),
-		capacity: capacity,
+		lines: make([]string, capacity),
 	}
 }
 
 // Append adds a line to the buffer.
 func (sb *scrollback) Append(line string) {
 	sb.lines[sb.tail] = line
-	sb.tail = (sb.tail + 1) % sb.capacity
+	sb.tail = (sb.tail + 1) % len(sb.lines)
 	sb.appended++
 
-	if sb.count < sb.capacity {
+	if sb.count < len(sb.lines) {
 		sb.count++
 	} else {
-		sb.head = (sb.head + 1) % sb.capacity
+		sb.head = (sb.head + 1) % len(sb.lines)
 	}
 }
 
@@ -54,7 +52,7 @@ func (sb *scrollback) At(i int) string {
 	if i < 0 || i >= sb.count {
 		return ""
 	}
-	actualIndex := (sb.head + i) % sb.capacity
+	actualIndex := (sb.head + i) % len(sb.lines)
 	return sb.lines[actualIndex]
 }
 

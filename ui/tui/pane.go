@@ -71,7 +71,7 @@ func newPane(name string, capacity int, styles styleSet) *pane {
 		live:       true,
 		width:      80,
 		styles:     styles,
-		rowMemo:    make([]rowMemo, sb.capacity),
+		rowMemo:    make([]rowMemo, len(sb.lines)),
 		wrapCache:  map[uint64]wrappedLine{},
 	}
 }
