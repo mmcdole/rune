@@ -20,8 +20,6 @@ import (
 func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 	for round := range 10 {
 		s, net, uiMock := newTestSession(t)
-		s.barTicker = time.NewTicker(time.Hour) // Run creates the ticker
-		t.Cleanup(s.barTicker.Stop)
 		for _, line := range []string{"one", "two", "three", "END"} {
 			net.inbound <- network.Inbound{
 				Kind:         network.InboundBatch,

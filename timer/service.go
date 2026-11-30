@@ -25,7 +25,7 @@ type Service struct {
 type entry struct {
 	interval time.Duration // 0 = one-shot, >0 = repeating
 	deadline time.Time     // next wake-up, including the monotonic clock reading
-	cancel   func() bool   // time.Timer.Stop
+	timer    *time.Timer
 }
 
 // NewService creates a timer service that sends fired timer events.
@@ -78,14 +78,10 @@ func (s *Service) schedule(d, interval time.Duration) int {
 	id := s.nextID
 
 	deadline := time.Now().Add(d)
-	t := time.AfterFunc(time.Until(deadline), func() {
-		s.fire(id)
-	})
-
 	s.timers[id] = &entry{
 		interval: interval,
 		deadline: deadline,
-		cancel:   t.Stop,
+		timer:    time.AfterFunc(time.Until(deadline), func() { s.fire(id) }),
 	}
 
 	return id
@@ -105,10 +101,7 @@ func (s *Service) fire(id int) {
 	if repeating {
 		// Fixed-interval: reschedule immediately
 		e.deadline = time.Now().Add(e.interval)
-		t := time.AfterFunc(time.Until(e.deadline), func() {
-			s.fire(id)
-		})
-		e.cancel = t.Stop
+		e.timer.Reset(e.interval)
 	} else {
 		// One-shot: clean up
 		delete(s.timers, id)
@@ -142,7 +135,7 @@ func (s *Service) Cancel(id int) {
 	defer s.mu.Unlock()
 
 	if e, ok := s.timers[id]; ok {
-		e.cancel()
+		e.timer.Stop()
 		delete(s.timers, id)
 	}
 }
@@ -153,7 +146,7 @@ func (s *Service) CancelAll() {
 	defer s.mu.Unlock()
 
 	for _, e := range s.timers {
-		e.cancel()
+		e.timer.Stop()
 	}
-	s.timers = make(map[int]*entry)
+	clear(s.timers)
 }

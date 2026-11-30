@@ -80,7 +80,7 @@ The `Session` struct runs the main application event loop.
 | `ui.Events()` | One ordered stream of `ui.UIEvent`: draft changes, `InputSubmittedMsg`, binds, picker results, and view state | `handleUIEvent` |
 | `net.Inbound()` | One owned `network.EventBatch` or disconnect, tagged with its connection ID (`network.Inbound`) | `handleInbound` |
 | `timerEvents` | Due Lua timers | `engine.OnTimer` |
-| `barTicker` | 250ms bar update tick | `pushBarUpdates` |
+| `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
 | `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) | `handleInternalEvent` |
 
 Session-owned background work publishes inert data through `internalEvents`; it
