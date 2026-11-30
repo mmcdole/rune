@@ -121,47 +121,6 @@ type LayoutTree struct {
 	Root LayoutNode
 }
 
-// NormalizeLayoutTree validates and copies a declaration, resolving omitted
-// sizes along each parent's axis. Lua and Go callers use the same defaults.
-func NormalizeLayoutTree(tree LayoutTree) (LayoutTree, error) {
-	if err := validateLayoutTree(tree); err != nil {
-		return LayoutTree{}, err
-	}
-	var normalize func(LayoutNode, string) LayoutNode
-	normalize = func(node LayoutNode, parent string) LayoutNode {
-		if parent != "" && node.Size.Kind == LayoutSizeDefault {
-			node.Size = Fraction(1)
-			if parent == LayoutTypeColumn {
-				switch node.Type {
-				case LayoutTypeInput, LayoutTypeBar, LayoutTypeSeparator:
-					node.Size = AutoSize()
-				}
-			}
-		}
-		if node.MinSize != nil {
-			value := *node.MinSize
-			node.MinSize = &value
-		}
-		if node.MaxSize != nil {
-			value := *node.MaxSize
-			node.MaxSize = &value
-		}
-		if node.Title != nil {
-			value := *node.Title
-			node.Title = &value
-		}
-		if node.Children != nil {
-			children := make([]LayoutNode, len(node.Children))
-			for i, child := range node.Children {
-				children[i] = normalize(child, node.Type)
-			}
-			node.Children = children
-		}
-		return node
-	}
-	return LayoutTree{Root: normalize(tree.Root, "")}, nil
-}
-
 // LayoutNode is either a row/column container or a leaf. Pane and bar leaves
 // use Name to select a resource. ID identifies a hideable structural region
 // and is valid only on non-root containers. Size, MinSize, and MaxSize apply
@@ -207,68 +166,45 @@ func DefaultLayoutTree() LayoutTree {
 	}}
 }
 
-func regionMatch(id string) func(LayoutNode) bool {
-	return func(node LayoutNode) bool { return node.ID == id }
-}
-
-func paneMatch(name string) func(LayoutNode) bool {
-	return func(node LayoutNode) bool { return node.Type == LayoutTypePane && node.Name == name }
-}
-
-// find returns the uniquely identified placement without folding ancestor state.
-func (t LayoutTree) find(match func(LayoutNode) bool) (LayoutNode, bool) {
-	var walk func(LayoutNode) (LayoutNode, bool)
-	walk = func(node LayoutNode) (LayoutNode, bool) {
-		if match(node) {
-			return node, true
-		}
-		for _, child := range node.Children {
-			if found, ok := walk(child); ok {
-				return found, true
-			}
-		}
-		return LayoutNode{}, false
+// NormalizeLayoutTree validates and copies a declaration, resolving omitted
+// sizes along each parent's axis. Lua and Go callers use the same defaults.
+func NormalizeLayoutTree(tree LayoutTree) (LayoutTree, error) {
+	if err := validateLayoutTree(tree); err != nil {
+		return LayoutTree{}, err
 	}
-	return walk(t.Root)
-}
-
-func (t LayoutTree) hidden(match func(LayoutNode) bool) (hidden, found bool) {
-	node, found := t.find(match)
-	return node.Hidden, found
-}
-
-// withVisibility copies only the path to the matched placement. Published
-// trees remain immutable; unchanged or unknown placements need no new snapshot.
-func (t LayoutTree) withVisibility(match func(LayoutNode) bool, visible bool) (updated LayoutTree, found, changed bool) {
-	var update func(LayoutNode) (LayoutNode, bool, bool)
-	update = func(node LayoutNode) (LayoutNode, bool, bool) {
-		if match(node) {
-			hidden := !visible
-			if node.Hidden == hidden {
-				return node, true, false
+	var normalize func(LayoutNode, string) LayoutNode
+	normalize = func(node LayoutNode, parent string) LayoutNode {
+		if parent != "" && node.Size.Kind == LayoutSizeDefault {
+			node.Size = Fraction(1)
+			if parent == LayoutTypeColumn {
+				switch node.Type {
+				case LayoutTypeInput, LayoutTypeBar, LayoutTypeSeparator:
+					node.Size = AutoSize()
+				}
 			}
-			node.Hidden = hidden
-			return node, true, true
 		}
-		for i, child := range node.Children {
-			updated, found, changed := update(child)
-			if !found {
-				continue
-			}
-			if changed {
-				node.Children = append([]LayoutNode(nil), node.Children...)
-				node.Children[i] = updated
-			}
-			return node, true, changed
+		if node.MinSize != nil {
+			value := *node.MinSize
+			node.MinSize = &value
 		}
-		return node, false, false
+		if node.MaxSize != nil {
+			value := *node.MaxSize
+			node.MaxSize = &value
+		}
+		if node.Title != nil {
+			value := *node.Title
+			node.Title = &value
+		}
+		if node.Children != nil {
+			children := make([]LayoutNode, len(node.Children))
+			for i, child := range node.Children {
+				children[i] = normalize(child, node.Type)
+			}
+			node.Children = children
+		}
+		return node
 	}
-
-	root, found, changed := update(t.Root)
-	if changed {
-		t.Root = root
-	}
-	return t, found, changed
+	return LayoutTree{Root: normalize(tree.Root, "")}, nil
 }
 
 // RegionHidden reports the local hidden state of a structural region.
@@ -287,8 +223,19 @@ func (t LayoutTree) WithRegionVisibility(id string, visible bool) (updated Layou
 	return t.withVisibility(regionMatch(id), visible)
 }
 
-func nodeHideable(node LayoutNode) bool {
-	return (node.IsContainer() && node.ID != "") || node.Type == LayoutTypePane
+// RegionContainsInput reports whether the identified region holds the input
+// widget at any depth. Such a region exists and may be shown or queried,
+// but hiding it would make the input widget unreachable.
+func (t LayoutTree) RegionContainsInput(id string) (containsInput, found bool) {
+	if id == "" {
+		return false, false
+	}
+	region, found := t.find(regionMatch(id))
+	if !found {
+		return false, false
+	}
+	_, containsInput = LayoutTree{Root: region}.find(func(n LayoutNode) bool { return n.Type == LayoutTypeInput })
+	return containsInput, true
 }
 
 // PaneHidden reports the local hidden state of a named pane.
@@ -343,12 +290,6 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 		return fmt.Errorf("%s: type must be a non-empty string", path)
 	}
 	switch node.Type {
-	case LayoutTypeRow, LayoutTypeColumn, LayoutTypeInput,
-		LayoutTypeSeparator, LayoutTypePane, LayoutTypeBar:
-	default:
-		return fmt.Errorf("%s: unknown type %q", path, node.Type)
-	}
-	switch node.Type {
 	case LayoutTypePane, LayoutTypeBar:
 		if node.Name == "" {
 			return fmt.Errorf("%s: %s requires a non-empty name", path, node.Type)
@@ -358,10 +299,12 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 			return fmt.Errorf("%s: duplicate %s name %q (already used at %s)", path, node.Type, node.Name, previous)
 		}
 		v.resources[key] = path
-	default:
+	case LayoutTypeRow, LayoutTypeColumn, LayoutTypeInput, LayoutTypeSeparator:
 		if node.Name != "" {
 			return fmt.Errorf("%s: name is only valid on pane and bar leaves", path)
 		}
+	default:
+		return fmt.Errorf("%s: unknown type %q", path, node.Type)
 	}
 	if node.ID != "" {
 		if root {
@@ -430,47 +373,8 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 	return validateLeafFields(node, path)
 }
 
-func validateLeafFields(node LayoutNode, path string) error {
-	switch node.Type {
-	case LayoutTypePane:
-		switch node.Border {
-		case "", PaneBorderFull, PaneBorderHorizontal, PaneBorderNone:
-		default:
-			return fmt.Errorf("%s.border must be %q, %q, or %q", path, PaneBorderFull, PaneBorderHorizontal, PaneBorderNone)
-		}
-		if node.SeparatorChar != "" {
-			return fmt.Errorf("%s: char is only valid on separator leaves", path)
-		}
-	case LayoutTypeSeparator:
-		if node.Title != nil || node.Border != "" {
-			return fmt.Errorf("%s: title and border are only valid on pane leaves", path)
-		}
-		if node.SeparatorChar != "" && ansi.StringWidth(node.SeparatorChar) != 1 {
-			return fmt.Errorf("%s.char must occupy exactly one terminal cell", path)
-		}
-	case LayoutTypeInput, LayoutTypeBar:
-		if node.Title != nil || node.Border != "" || node.SeparatorChar != "" {
-			return fmt.Errorf("%s: %s does not accept presentation fields", path, node.Type)
-		}
-	default:
-		return fmt.Errorf("%s: unknown leaf type %q", path, node.Type)
-	}
-	return nil
-}
-
-// RegionContainsInput reports whether the identified region holds the input
-// widget at any depth. Such a region exists and may be shown or queried,
-// but hiding it would make the input widget unreachable.
-func (t LayoutTree) RegionContainsInput(id string) (containsInput, found bool) {
-	if id == "" {
-		return false, false
-	}
-	region, found := t.find(regionMatch(id))
-	if !found {
-		return false, false
-	}
-	_, containsInput = LayoutTree{Root: region}.find(func(n LayoutNode) bool { return n.Type == LayoutTypeInput })
-	return containsInput, true
+func nodeHideable(node LayoutNode) bool {
+	return (node.IsContainer() && node.ID != "") || node.Type == LayoutTypePane
 }
 
 func validateNodeSize(node LayoutNode, path string) error {
@@ -516,4 +420,94 @@ func validateLayoutSize(size LayoutSize) error {
 		return fmt.Errorf("unknown layout size kind %d", size.Kind)
 	}
 	return nil
+}
+
+func validateLeafFields(node LayoutNode, path string) error {
+	switch node.Type {
+	case LayoutTypePane:
+		switch node.Border {
+		case "", PaneBorderFull, PaneBorderHorizontal, PaneBorderNone:
+		default:
+			return fmt.Errorf("%s.border must be %q, %q, or %q", path, PaneBorderFull, PaneBorderHorizontal, PaneBorderNone)
+		}
+		if node.SeparatorChar != "" {
+			return fmt.Errorf("%s: char is only valid on separator leaves", path)
+		}
+	case LayoutTypeSeparator:
+		if node.Title != nil || node.Border != "" {
+			return fmt.Errorf("%s: title and border are only valid on pane leaves", path)
+		}
+		if node.SeparatorChar != "" && ansi.StringWidth(node.SeparatorChar) != 1 {
+			return fmt.Errorf("%s.char must occupy exactly one terminal cell", path)
+		}
+	case LayoutTypeInput, LayoutTypeBar:
+		if node.Title != nil || node.Border != "" || node.SeparatorChar != "" {
+			return fmt.Errorf("%s: %s does not accept presentation fields", path, node.Type)
+		}
+	}
+	return nil
+}
+
+func regionMatch(id string) func(LayoutNode) bool {
+	return func(node LayoutNode) bool { return node.ID == id }
+}
+
+func paneMatch(name string) func(LayoutNode) bool {
+	return func(node LayoutNode) bool { return node.Type == LayoutTypePane && node.Name == name }
+}
+
+// find returns the uniquely identified placement without folding ancestor state.
+func (t LayoutTree) find(match func(LayoutNode) bool) (LayoutNode, bool) {
+	var walk func(LayoutNode) (LayoutNode, bool)
+	walk = func(node LayoutNode) (LayoutNode, bool) {
+		if match(node) {
+			return node, true
+		}
+		for _, child := range node.Children {
+			if found, ok := walk(child); ok {
+				return found, true
+			}
+		}
+		return LayoutNode{}, false
+	}
+	return walk(t.Root)
+}
+
+func (t LayoutTree) hidden(match func(LayoutNode) bool) (hidden, found bool) {
+	node, found := t.find(match)
+	return node.Hidden, found
+}
+
+// withVisibility copies only the path to the matched placement. Published
+// trees remain immutable; unchanged or unknown placements need no new snapshot.
+func (t LayoutTree) withVisibility(match func(LayoutNode) bool, visible bool) (updated LayoutTree, found, changed bool) {
+	var update func(LayoutNode) (LayoutNode, bool, bool)
+	update = func(node LayoutNode) (LayoutNode, bool, bool) {
+		if match(node) {
+			hidden := !visible
+			if node.Hidden == hidden {
+				return node, true, false
+			}
+			node.Hidden = hidden
+			return node, true, true
+		}
+		for i, child := range node.Children {
+			updated, found, changed := update(child)
+			if !found {
+				continue
+			}
+			if changed {
+				node.Children = append([]LayoutNode(nil), node.Children...)
+				node.Children[i] = updated
+			}
+			return node, true, changed
+		}
+		return node, false, false
+	}
+
+	root, found, changed := update(t.Root)
+	if changed {
+		t.Root = root
+	}
+	return t, found, changed
 }

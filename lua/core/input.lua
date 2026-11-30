@@ -70,14 +70,13 @@ function rune.send_raw(text)
     return ok, err
 end
 
--- Iterate separator-delimited commands, yielding source text and decoded text.
+-- Iterate separator-delimited commands, yielding each raw source segment.
 -- A doubled separator is literal: with ";", "say a;;b;look" first yields
--- "say a;;b", "say a;b". Empty segments are preserved. History uses the source
--- spelling so replay does not turn literal separators into command boundaries.
+-- "say a;;b". Empty segments are preserved. History uses the source spelling
+-- so replay does not turn literal separators into command boundaries.
 local function commands(text, separator)
     local start = 1
     local doubled = separator .. separator
-    local escaped_pattern = doubled:gsub("([^%w])", "%%%1")
 
     return function()
         if not start then return nil end
@@ -90,8 +89,7 @@ local function commands(text, separator)
             else
                 local source = pos and text:sub(start, pos - 1) or text:sub(start)
                 start = pos and pos + #separator or nil
-                local command = source:gsub(escaped_pattern, function() return separator end)
-                return source, command
+                return source
             end
         end
     end
@@ -167,13 +165,17 @@ local function find_previous(prefix, history, separator, marker)
 end
 
 -- Replace history-reference segments, retaining the source spelling elsewhere.
--- Return the rebuilt text; if any reference has no match, print a diagnostic
--- and return false so the whole input line is skipped before hooks or sending.
-local function expand_commands(text, history, separator, marker)
+-- Loads history lazily on the first reference. Returns text unchanged when no
+-- segment is a reference; if any reference has no match, prints a diagnostic
+-- and returns false so the whole input line is skipped before hooks or sending.
+local function expand_commands(text, separator, marker)
     local pieces = {}
+    local history
+    local expanded = false
     for piece in commands(text, separator) do
         local prefix = parse_history_reference(piece, marker, separator)
         if prefix ~= nil then
+            history = history or rune._history.entries()
             local replacement = find_previous(prefix, history, separator, marker)
             if not replacement then
                 local token = piece:match("^%s*(.-)%s*$")
@@ -182,9 +184,13 @@ local function expand_commands(text, history, separator, marker)
                 return false
             end
             pieces[#pieces + 1] = replacement
+            expanded = true
         else
             pieces[#pieces + 1] = piece
         end
+    end
+    if not expanded then
+        return text
     end
 
     -- A recalled line may start or end with separators. Keep them from
@@ -208,11 +214,7 @@ local function expand_history(text)
     local marker = rune.config.get("history_character")
     if marker == "" or not text:find(marker, 1, true) then return text end
 
-    local separator = rune.config.get("command_separator")
-    if has_history_reference(text, separator, marker) then
-        return expand_commands(text, rune._history.entries(), separator, marker)
-    end
-    return text
+    return expand_commands(text, rune.config.get("command_separator"), marker)
 end
 
 -- Command sequences, single-command repeats, and alias expansion.
@@ -245,9 +247,11 @@ local function execute_commands(input)
     end
 
     local separator = rune.config.get("command_separator")
-    for source, command in commands(input, separator) do
+    local escaped_pattern = (separator .. separator):gsub("([^%w])", "%%%1")
+    local literal_separator = separator:gsub("%%", "%%%%")
+    for source in commands(input, separator) do
         if state.stopped then return end
-        command = command:match("^%s*(.-)%s*$")
+        local command = source:gsub(escaped_pattern, literal_separator):match("^%s*(.-)%s*$")
         -- Recognize the prefix before decoding can introduce a literal '#'.
         local count = source:match("^%s*#(%d+)%s+%S")
         local line = count and command:match("^#%d+%s+(.-)%s*$") or command
@@ -262,7 +266,7 @@ local function execute_commands(input)
             local processed, result = false, nil
             if line ~= "" then
                 state.depth = state.depth + 1
-                processed, result = rune.alias.process(line)
+                processed, result = rune.alias._process(line)
                 if processed and result and not state.stopped then
                     execute_commands(result) -- alias result is new command text
                 end
@@ -303,10 +307,10 @@ function rune.input._process_submitted_line(text, mode, hidden)
         if text == false then return false end
     end
     -- A missing hook system still permits recovery commands and literal sends.
-    if type(rune.hooks) ~= "table" or type(rune.hooks.call) ~= "function" then
+    if type(rune.hooks) ~= "table" or type(rune.hooks._call) ~= "function" then
         return text
     end
-    return rune.hooks.call("input", text, { mode = mode, hidden = hidden == true })
+    return rune.hooks._call("input", text, { mode = mode, hidden = hidden == true })
 end
 
 -- Execute one processed line: Verbatim sends literally; Command mode
@@ -326,7 +330,7 @@ function rune.input._execute_input_line(text, mode, hidden)
     -- instead of breaking the terminal dispatcher.
     local cmd, args = text:match("^/(%S+)%s*(.*)")
     if cmd then
-        if rune.command.dispatch(cmd, args) then
+        if rune.command._dispatch(cmd, args) then
             return
         end
         if not hidden then

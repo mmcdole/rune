@@ -12,6 +12,22 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
+// Telnet wire bytes used by Session tests (network keeps its constants unexported).
+const (
+	bIAC  byte = 255
+	bSE   byte = 240
+	bEOR  byte = 239
+	bGA   byte = 249
+	bSB   byte = 250
+	bWILL byte = 251
+	bWONT byte = 252
+	bDO   byte = 253
+	bDONT byte = 254
+
+	optEcho byte = 1
+	optGMCP byte = 201
+)
+
 // mockNetwork implements Network without sockets. Like TCPClient, it
 // validates the connection ID on every send, so ordering bugs between hook
 // dispatch and connection turnover fail here too.
@@ -23,6 +39,7 @@ type mockNetwork struct {
 	connectionID    uint64   // ID BeginConnect reserved; sends must carry it
 	connectedTo     []string // every Connect address, in order
 	inbound         chan network.Inbound
+	parser          *network.Parser
 	frames          [][]byte
 	disconnectCalls int
 }
@@ -32,6 +49,7 @@ var _ Network = (*mockNetwork)(nil)
 func newMockNetwork() *mockNetwork {
 	return &mockNetwork{
 		inbound: make(chan network.Inbound, 64),
+		parser:  network.NewParser(),
 	}
 }
 
@@ -40,6 +58,7 @@ func (m *mockNetwork) BeginConnect(connectionID uint64) {
 	defer m.mu.Unlock()
 	m.connectionID = connectionID
 	m.connected = false // the old socket is retired, like TCPClient
+	m.parser = network.NewParser()
 }
 
 func (m *mockNetwork) Connect(ctx context.Context, address string, connectionID uint64) error {
@@ -64,6 +83,7 @@ func (m *mockNetwork) Disconnect() {
 	defer m.mu.Unlock()
 	m.disconnectCalls++
 	m.connected = false
+	m.parser = network.NewParser()
 }
 
 func (m *mockNetwork) SendLine(connectionID uint64, data string) error {
@@ -83,7 +103,7 @@ func (m *mockNetwork) SendFrame(connectionID uint64, frame []byte) error {
 		return errors.New("not connected")
 	}
 	m.frames = append(m.frames, append([]byte(nil), frame...))
-	if len(frame) >= 5 && frame[0] == network.CmdIAC && frame[1] == network.CmdSB && frame[2] == network.OptGMCP && frame[len(frame)-2] == network.CmdIAC && frame[len(frame)-1] == network.CmdSE {
+	if len(frame) >= 5 && frame[0] == bIAC && frame[1] == bSB && frame[2] == optGMCP && frame[len(frame)-2] == bIAC && frame[len(frame)-1] == bSE {
 		payload := string(frame[3 : len(frame)-2])
 		pkg, data, _ := strings.Cut(payload, " ")
 		m.gmcpSent = append(m.gmcpSent, struct{ Package, Data string }{pkg, data})
@@ -158,7 +178,7 @@ func cleanupTestSession(t testing.TB, s *Session) {
 		s.backgroundWork.Wait()
 		s.engine.Close()
 		s.timer.Stop()
-		s.LogStop()
+		s.logStop()
 	})
 }
 

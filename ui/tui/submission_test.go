@@ -21,7 +21,7 @@ func TestPasteMessageRoutesAtomicallyToDraftEditor(t *testing.T) {
 	if m.inputCtl.mode() != modeDraftEditor {
 		t.Fatalf("paste mode = %v, want draft editor", m.inputCtl.mode())
 	}
-	if got := m.input.Value(); got != "say hello\nsay goodbye" {
+	if got := m.input.value(); got != "say hello\nsay goodbye" {
 		t.Fatalf("pasted input = %q", got)
 	}
 	changed, ok := (<-events).(ui.InputChangedMsg)
@@ -84,10 +84,10 @@ func TestKeptSubmissionCarriesPostSubmitDraftInOneAcceptedEvent(t *testing.T) {
 	if got.NextDraft != "north" {
 		t.Fatalf("next draft = %q, want north", got.NextDraft)
 	}
-	if got := m.input.Value(); got != "north" || !m.input.Selected() {
-		t.Fatalf("local input = %q selected=%v, want kept selection", got, m.input.Selected())
+	if got := m.input.value(); got != "north" || !m.input.selected {
+		t.Fatalf("local input = %q selected=%v, want kept selection", got, m.input.selected)
 	}
-	if got := m.output.Scrollback().Count(); got != 0 {
+	if got := m.output.scrollback.len(); got != 0 {
 		t.Fatalf("warning rows = %d, want none", got)
 	}
 	select {
@@ -106,13 +106,13 @@ func TestFullUIEventQueueRejectsSubmissionWithoutLosingDraft(t *testing.T) {
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(*model)
 
-	if got := m.inputCtl.input.Value(); got != "look" {
+	if got := m.inputCtl.input.value(); got != "look" {
 		t.Fatalf("rejected submission changed draft to %q", got)
 	}
-	if got := m.output.Scrollback().Count(); got != 1 {
+	if got := m.output.scrollback.len(); got != 1 {
 		t.Fatalf("warning rows = %d, want exactly one", got)
 	}
-	if warning := runetext.StripANSI(m.output.Scrollback().At(0)); !strings.Contains(warning, "Input not sent - engine lagging") {
+	if warning := runetext.StripANSI(m.output.scrollback.at(0)); !strings.Contains(warning, "Input not sent - engine lagging") {
 		t.Fatalf("warning = %q", warning)
 	}
 	if _, ok := (<-events).(ui.InputChangedMsg); !ok {
@@ -128,10 +128,10 @@ func TestFullUIEventQueueReportsDroppedOrdinaryEvent(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(*model)
 
-	if got := m.output.Scrollback().Count(); got != 1 {
+	if got := m.output.scrollback.len(); got != 1 {
 		t.Fatalf("warning rows = %d, want exactly one", got)
 	}
-	if warning := runetext.StripANSI(m.output.Scrollback().At(0)); !strings.Contains(warning, "UI event dropped - engine lagging") {
+	if warning := runetext.StripANSI(m.output.scrollback.at(0)); !strings.Contains(warning, "UI event dropped - engine lagging") {
 		t.Fatalf("warning = %q", warning)
 	}
 }
@@ -141,10 +141,10 @@ func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
 	next, _ := m.Update(setInputSubmissionMsg{submission: input.Verbatim("one line;still data")})
 	m = next.(*model)
 
-	if m.inputCtl.mode() != modeDraftEditor || !m.input.DraftEditorActive() {
+	if m.inputCtl.mode() != modeDraftEditor || !m.input.draft {
 		t.Fatal("explicit verbatim message did not enter draft editor")
 	}
-	if got := m.input.Value(); got != "one line;still data" {
+	if got := m.input.value(); got != "one line;still data" {
 		t.Fatalf("input = %q", got)
 	}
 }
@@ -160,8 +160,8 @@ func TestPushedDraftSendsNothingBack(t *testing.T) {
 		t.Fatalf("pushed draft produced %#v; Session already mirrors it", event)
 	default:
 	}
-	if m.input.Value() != "script edit" || m.input.Position() != 3 {
-		t.Fatalf("draft = %q at %d", m.input.Value(), m.input.Position())
+	if m.input.value() != "script edit" || m.input.position() != 3 {
+		t.Fatalf("draft = %q at %d", m.input.value(), m.input.position())
 	}
 	// Typing after the edit reports the revision it builds on.
 	m.Update(textPress("s"))

@@ -57,11 +57,11 @@ func newBareModel(t *testing.T) *model {
 
 func wantScrollback(t *testing.T, m *model, want ...string) {
 	t.Helper()
-	if got := m.output.Scrollback().Count(); got != len(want) {
+	if got := m.output.scrollback.len(); got != len(want) {
 		t.Fatalf("scrollback has %d lines, want %d", got, len(want))
 	}
 	for i, w := range want {
-		if got := m.output.Scrollback().At(i); got != w {
+		if got := m.output.scrollback.at(i); got != w {
 			t.Fatalf("scrollback[%d] = %q, want %q", i, got, w)
 		}
 	}
@@ -71,7 +71,7 @@ func wantScrollback(t *testing.T, m *model, want ...string) {
 // rows that pad the top of a short scrollback.
 func wantOutputRows(t *testing.T, m *model, want ...string) {
 	t.Helper()
-	rows := strings.Split(m.output.View(), "\n")
+	rows := strings.Split(m.output.view(), "\n")
 	for len(rows) > 0 && rows[0] == "" {
 		rows = rows[1:]
 	}

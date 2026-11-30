@@ -122,7 +122,12 @@ func (e *Engine) Close() {
 		e.state = nil
 	}
 	e.classes = map[string]*lua.UserDataType[any]{}
-	e.disarmWatchdog()
+	e.watchMu.Lock()
+	e.watchDeadline = time.Time{}
+	if e.watchTimer != nil {
+		e.watchTimer.Stop()
+	}
+	e.watchMu.Unlock()
 }
 
 func (e *Engine) RegisterModule(
@@ -289,8 +294,18 @@ func (e *Engine) CallModule(
 	if err != nil || !found {
 		return nil, false, err
 	}
-	results, err := e.call(e.executionCaller(), target, nret, args)
-	return results, true, err
+	values, err := e.callValues(target, nret, args)
+	if err != nil {
+		return nil, true, err
+	}
+	if len(values) == 0 {
+		return nil, true, nil
+	}
+	results := make([]script.Result, len(values))
+	for index, value := range values {
+		results[index] = e.materialize(value)
+	}
+	return results, true, nil
 }
 
 func (e *Engine) CallModuleScoped(
@@ -303,7 +318,7 @@ func (e *Engine) CallModuleScoped(
 	if err != nil || !found {
 		return false, err
 	}
-	values, err := e.callValues(e.executionCaller(), target, nret, args)
+	values, err := e.callValues(target, nret, args)
 	if err != nil {
 		return true, err
 	}
@@ -344,7 +359,6 @@ func (e *Engine) moduleFunction(module, fn string) (lua.Value, bool, error) {
 // buffer, and ResultCapacityError carries the completed results, so the extras
 // are discarded rather than lost.
 func (e *Engine) callValues(
-	caller luaCaller,
 	target lua.Value,
 	nret int,
 	args []any,
@@ -353,6 +367,7 @@ func (e *Engine) callValues(
 	if err != nil {
 		return nil, err
 	}
+	caller := e.executionCaller()
 	switch {
 	case nret <= 0:
 		return nil, caller.CallDiscard(target, arguments...)
@@ -376,26 +391,6 @@ func (e *Engine) callValues(
 	}
 	for index := count; index < nret; index++ {
 		results[index] = lua.Nil()
-	}
-	return results, nil
-}
-
-func (e *Engine) call(
-	caller luaCaller,
-	target lua.Value,
-	nret int,
-	args []any,
-) ([]script.Result, error) {
-	values, err := e.callValues(caller, target, nret, args)
-	if err != nil {
-		return nil, err
-	}
-	if len(values) == 0 {
-		return nil, nil
-	}
-	results := make([]script.Result, len(values))
-	for index, value := range values {
-		results[index] = materialize(value)
 	}
 	return results, nil
 }
@@ -499,15 +494,9 @@ func (e *Engine) toLua(v any) (lua.Value, error) {
 // top level is a scalar or nil converts as the leaf it is; the seam allows
 // either, and a GMCP message with no body arrives as nil.
 func (e *Engine) treeValue(v any) (lua.Value, error) {
-	switch typed := v.(type) {
-	case map[string]any:
-		table, err := e.state.NewTableFrom(typed)
-		if err != nil {
-			return lua.Value{}, err
-		}
-		return table.Value(), nil
-	case []any:
-		table, err := e.state.NewTableFrom(typed)
+	switch v.(type) {
+	case map[string]any, []any:
+		table, err := e.state.NewTableFrom(v)
 		if err != nil {
 			return lua.Value{}, err
 		}
@@ -545,28 +534,11 @@ func (e *Engine) wrap(v lua.Value) script.Value {
 	}
 }
 
-func materialize(v lua.Value) script.Result {
-	switch v.Kind() {
-	case lua.NilKind:
-		return script.Result{Kind: script.KindNil}
-	case lua.BoolKind:
-		boolean, _ := v.AsBool()
-		return script.Result{Kind: script.KindBool, Bool: boolean}
-	case lua.NumberKind:
-		number, _ := v.AsNumber()
-		return script.Result{Kind: script.KindNumber, Num: number}
-	case lua.StringKind:
-		text, _ := v.AsString()
-		return script.Result{Kind: script.KindString, Str: text}
-	case lua.TableKind:
+func (e *Engine) materialize(v lua.Value) script.Result {
+	if v.Kind() == lua.TableKind {
 		return script.Result{Kind: script.KindTable}
-	case lua.FunctionKind:
-		return script.Result{Kind: script.KindFunction}
-	case lua.UserDataKind:
-		return script.Result{Kind: script.KindObject}
-	default:
-		return script.Result{Kind: script.KindForeign}
 	}
+	return e.wrap(v).Result()
 }
 
 // ---------------------------------------------------------------------------

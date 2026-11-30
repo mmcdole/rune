@@ -8,7 +8,7 @@ import (
 )
 
 // TestRunawayTriggerIsQuarantined: once the watchdog deadline passes, no Lua
-// runs for the rest of the entry, so rune.guarded_call cannot count the
+// runs for the rest of the entry, so rune._guarded_call cannot count the
 // failure itself. The engine disables the interrupted trigger afterwards, on
 // its first timeout, without disabling the core trigger hook that called it.
 //

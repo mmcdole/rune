@@ -16,18 +16,18 @@ func TestDefaultNewlineBindingsInBothInputModes(t *testing.T) {
 		{Code: tea.KeyEnter, Mod: tea.ModCtrl}, {Code: tea.KeyKpEnter, Mod: tea.ModShift},
 	} {
 		h := newControllerHarness()
-		h.ctl.SetText("hello")
-		h.ctl.HandleKey(msg)
-		h.ctl.HandleKey(msg)
-		if h.ctl.input.Value() != "hello\n\n" || len(h.submitted) != 0 {
-			t.Fatalf("%v: draft %q, submissions %+v", msg, h.ctl.input.Value(), h.submitted)
+		h.ctl.setText("hello")
+		h.ctl.handleKey(msg)
+		h.ctl.handleKey(msg)
+		if h.ctl.input.value() != "hello\n\n" || len(h.submitted) != 0 {
+			t.Fatalf("%v: draft %q, submissions %+v", msg, h.ctl.input.value(), h.submitted)
 		}
 	}
 }
 
 func TestInputBindingsChangeRoutingAndHints(t *testing.T) {
 	m := newBareModel(t)
-	m.input.SetSize(120, 0)
+	m.input.setSize(120, 0)
 	keys := input.Bindings{
 		"ctrl+s":      {Action: "input.submit", Enabled: true},
 		"shift+enter": {Action: "input.newline", Enabled: true, Order: 1},
@@ -35,11 +35,11 @@ func TestInputBindingsChangeRoutingAndHints(t *testing.T) {
 		"ctrl+t":      {Action: "input.toggle_mode", Enabled: true},
 	}
 	m.Update(updateBindsMsg(keys))
-	m.inputCtl.HandlePaste("first\nsecond")
-	m.input.SetSize(120, 5)
+	m.inputCtl.handlePaste("first\nsecond")
+	m.input.setSize(120, 5)
 	var labels string
-	for _, label := range m.input.Labels() {
-		labels += label.Text
+	for _, lbl := range m.input.labels() {
+		labels += lbl.text
 	}
 	for _, want := range []string{"Ctrl+S send", "Shift+Enter newline", "Ctrl+T command"} {
 		if !strings.Contains(labels, want) {
@@ -50,51 +50,51 @@ func TestInputBindingsChangeRoutingAndHints(t *testing.T) {
 		t.Fatalf("unexpected secondary hint: %s", labels)
 	}
 	h := newControllerHarness()
-	h.ctl.input.SetBindings(keys)
-	h.ctl.HandlePaste("first\nsecond")
-	h.ctl.HandleKey(keyPress(tea.KeyEnter))
+	h.ctl.input.setBindings(keys)
+	h.ctl.handlePaste("first\nsecond")
+	h.ctl.handleKey(keyPress(tea.KeyEnter))
 	if len(h.submitted) != 0 {
 		t.Fatal("old submit binding remained active")
 	}
-	h.ctl.HandleKey(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
-	if h.ctl.input.SubmissionMode() != input.ModeCommand {
+	h.ctl.handleKey(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
+	if h.ctl.input.submissionMode != input.ModeCommand {
 		t.Fatal("toggle did not change mode")
 	}
 	h.accept = false
-	h.ctl.HandleKey(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if h.ctl.input.Value() != "first\nsecond" || h.submitted[0].Mode != input.ModeCommand {
+	h.ctl.handleKey(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if h.ctl.input.value() != "first\nsecond" || h.submitted[0].Mode != input.ModeCommand {
 		t.Fatal("rejected submit lost draft or mode")
 	}
 }
 
 func TestInputActionsRespectModalPicker(t *testing.T) {
 	h := newControllerHarness()
-	h.ctl.input.SetBindings(input.Bindings{
+	h.ctl.input.setBindings(input.Bindings{
 		"f1": {Action: "input.submit", Enabled: true},
 		"f2": {Action: "input.newline", Enabled: true},
 		"f3": {Action: "input.toggle_mode", Enabled: true},
 	})
-	h.ctl.SetText("draft")
-	h.ctl.ShowPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
+	h.ctl.setText("draft")
+	h.ctl.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 	for _, code := range []rune{tea.KeyF1, tea.KeyF2, tea.KeyF3} {
-		h.ctl.HandleKey(keyPress(code))
+		h.ctl.handleKey(keyPress(code))
 	}
-	if h.ctl.input.Value() != "draft" || len(h.submitted) != 0 || h.ctl.input.SubmissionMode() != input.ModeCommand {
+	if h.ctl.input.value() != "draft" || len(h.submitted) != 0 || h.ctl.input.submissionMode != input.ModeCommand {
 		t.Fatal("input action escaped modal picker")
 	}
 }
 
 func TestInlinePickerEnterSelectsWithoutReboundSubmit(t *testing.T) {
 	h := newControllerHarness()
-	h.ctl.input.SetBindings(input.Bindings{"ctrl+s": {Action: "input.submit", Enabled: true}})
-	h.ctl.ShowPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2, Inline: true})
-	h.ctl.HandleKey(keyPress(tea.KeyEnter))
-	if h.ctl.input.PickerActive() || len(h.submitted) != 0 {
+	h.ctl.input.setBindings(input.Bindings{"ctrl+s": {Action: "input.submit", Enabled: true}})
+	h.ctl.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2, Inline: true})
+	h.ctl.handleKey(keyPress(tea.KeyEnter))
+	if h.ctl.input.overlay != overlayNone || len(h.submitted) != 0 {
 		t.Fatal("Enter must only settle the inline picker when submit is rebound")
 	}
-	h.ctl.ShowPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 3, Inline: true})
-	h.ctl.HandleKey(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if h.ctl.input.PickerActive() || len(h.submitted) != 1 {
+	h.ctl.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 3, Inline: true})
+	h.ctl.handleKey(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if h.ctl.input.overlay != overlayNone || len(h.submitted) != 1 {
 		t.Fatal("configured submit must select and submit")
 	}
 }
@@ -104,9 +104,9 @@ func TestBindingReplacementRemovalAndDisabledHints(t *testing.T) {
 	bindings := input.DefaultBindings()
 	bindings["enter"] = input.Binding{Enabled: true} // Lua callback
 	m.Update(updateBindsMsg(bindings))
-	m.inputCtl.SetText("draft")
-	m.inputCtl.HandleKey(keyPress(tea.KeyEnter))
-	if m.input.Value() != "draft" || m.input.Bindings().Hint("submit") != "" {
+	m.inputCtl.setText("draft")
+	m.inputCtl.handleKey(keyPress(tea.KeyEnter))
+	if m.input.value() != "draft" || m.input.keys.Hint("submit") != "" {
 		t.Fatal("callback replacement retained submit behavior or hint")
 	}
 	bindings = input.DefaultBindings()
@@ -114,13 +114,13 @@ func TestBindingReplacementRemovalAndDisabledHints(t *testing.T) {
 	binding.Enabled = false
 	bindings["ctrl+j"] = binding
 	m.Update(updateBindsMsg(bindings))
-	m.inputCtl.HandleKey(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
-	if m.input.Value() != "draft" || m.input.Bindings().Hint("newline") != "Shift+Enter" {
+	m.inputCtl.handleKey(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+	if m.input.value() != "draft" || m.input.keys.Hint("newline") != "Shift+Enter" {
 		t.Fatal("disabled binding acted or remained the hint")
 	}
 	m.Update(updateBindsMsg{})
-	m.inputCtl.HandleKey(keyPress(tea.KeyEnter))
-	if m.input.Value() != "draft" || m.input.Bindings().Hint("submit") != "" {
+	m.inputCtl.handleKey(keyPress(tea.KeyEnter))
+	if m.input.value() != "draft" || m.input.keys.Hint("submit") != "" {
 		t.Fatal("empty snapshot resurrected defaults")
 	}
 }
@@ -130,14 +130,14 @@ func TestNamedActionRespectsTypingAndPhysicalKeypad(t *testing.T) {
 	bindings := input.DefaultBindings()
 	bindings["j"] = input.Binding{Action: "input.submit", Enabled: true}
 	bindings["numpad_enter"] = input.Binding{Action: "input.newline", Enabled: true}
-	h.ctl.input.SetBindings(bindings)
-	h.ctl.SetText("draft")
-	h.ctl.HandleKey(tea.KeyPressMsg{Code: 'j', Text: "j"})
-	if h.ctl.input.Value() != "draftj" || len(h.submitted) != 0 {
+	h.ctl.input.setBindings(bindings)
+	h.ctl.setText("draft")
+	h.ctl.handleKey(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if h.ctl.input.value() != "draftj" || len(h.submitted) != 0 {
 		t.Fatal("named binding swallowed typed text")
 	}
-	h.ctl.HandleKey(keyPress(tea.KeyKpEnter))
-	if h.ctl.input.Value() != "draftj\n" || len(h.submitted) != 0 {
+	h.ctl.handleKey(keyPress(tea.KeyKpEnter))
+	if h.ctl.input.value() != "draftj\n" || len(h.submitted) != 0 {
 		t.Fatal("physical keypad action lost to Enter default")
 	}
 }
@@ -149,36 +149,36 @@ func TestReboundCancelAcrossInputContexts(t *testing.T) {
 			bindings := input.DefaultBindings()
 			delete(bindings, "esc")
 			bindings["ctrl+g"] = input.Binding{Action: "input.cancel", Enabled: true}
-			h.ctl.input.SetBindings(bindings)
-			h.ctl.SetText("draft")
+			h.ctl.input.setBindings(bindings)
+			h.ctl.setText("draft")
 			switch context {
 			case "draft_editor":
-				h.ctl.SetText("first\nsecond")
+				h.ctl.setText("first\nsecond")
 			case "inline", "modal":
-				h.ctl.ShowPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: context == "inline"})
+				h.ctl.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: context == "inline"})
 			case "search":
-				h.ctl.ShowSearch(ui.SearchOptions{})
+				h.ctl.showSearch(ui.SearchOptions{})
 			}
-			mode, draft := h.ctl.mode(), h.ctl.input.Value()
-			h.ctl.HandleKey(keyPress(tea.KeyEsc))
-			if h.ctl.mode() != mode || h.ctl.input.Value() != draft {
+			mode, draft := h.ctl.mode(), h.ctl.input.value()
+			h.ctl.handleKey(keyPress(tea.KeyEsc))
+			if h.ctl.mode() != mode || h.ctl.input.value() != draft {
 				t.Fatal("unbound Escape still cancels")
 			}
-			h.ctl.HandleKey(ctrlPress('g'))
+			h.ctl.handleKey(ctrlPress('g'))
 			if context == "draft_editor" {
-				if h.ctl.input.Value() != draft {
+				if h.ctl.input.value() != draft {
 					t.Fatal("first cancel discarded draft editor")
 				}
-				h.ctl.HandleKey(ctrlPress('g'))
+				h.ctl.handleKey(ctrlPress('g'))
 			}
 			if h.ctl.mode() != modeNormal {
 				t.Fatal("cancel did not close context")
 			}
 			if context == "normal" || context == "draft_editor" {
-				if h.ctl.input.Value() != "" {
+				if h.ctl.input.value() != "" {
 					t.Fatal("cancel did not clear draft")
 				}
-			} else if h.ctl.input.Value() != draft {
+			} else if h.ctl.input.value() != draft {
 				t.Fatal("overlay cancel changed draft")
 			}
 			if context == "inline" || context == "modal" {
@@ -195,33 +195,33 @@ func TestReboundCancelAcrossInputContexts(t *testing.T) {
 
 func TestExternalEditorAndCancelHintsFollowActions(t *testing.T) {
 	m := newBareModel(t)
-	m.input.SetSize(140, 0)
+	m.input.setSize(140, 0)
 	bindings := input.DefaultBindings()
 	delete(bindings, "esc")
 	delete(bindings, "ctrl+e")
 	bindings["ctrl+g"] = input.Binding{Action: "input.cancel", Enabled: true}
 	bindings["f2"] = input.Binding{Action: "input.open_editor", Enabled: true}
 	m.Update(updateBindsMsg(bindings))
-	m.inputCtl.HandlePaste("first\nsecond")
-	m.input.SetSize(140, 5)
+	m.inputCtl.handlePaste("first\nsecond")
+	m.input.setSize(140, 5)
 	labels := func() string {
 		var s string
-		for _, label := range m.input.Labels() {
-			s += label.Text
+		for _, lbl := range m.input.labels() {
+			s += lbl.text
 		}
 		return s
 	}
 	if s := labels(); !strings.Contains(s, "Ctrl+G×2 discard") || !strings.Contains(s, "F2 editor") || strings.Contains(s, "Esc") || strings.Contains(s, "Ctrl+E") {
 		t.Fatalf("hints: %s", s)
 	}
-	m.inputCtl.HandleKey(ctrlPress('g'))
+	m.inputCtl.handleKey(ctrlPress('g'))
 	if s := labels(); !strings.Contains(s, "Ctrl+G again to discard") {
 		t.Fatalf("confirmation: %s", s)
 	}
 	// Any unrelated key dismisses confirmation; the next cancel only arms it.
-	m.inputCtl.HandleKey(keyPress(tea.KeyLeft))
-	m.inputCtl.HandleKey(ctrlPress('g'))
-	if m.input.Value() == "" {
+	m.inputCtl.handleKey(keyPress(tea.KeyLeft))
+	m.inputCtl.handleKey(ctrlPress('g'))
+	if m.input.value() == "" {
 		t.Fatal("intervening key did not dismiss confirmation")
 	}
 	bindings["ctrl+g"] = input.Binding{Action: "input.cancel", Enabled: false}
@@ -230,8 +230,8 @@ func TestExternalEditorAndCancelHintsFollowActions(t *testing.T) {
 	if s := labels(); strings.Contains(s, "discard") || strings.Contains(s, "editor") {
 		t.Fatalf("inactive hints: %s", s)
 	}
-	m.inputCtl.HandleKey(ctrlPress('g'))
-	if m.input.Value() == "" {
+	m.inputCtl.handleKey(ctrlPress('g'))
+	if m.input.value() == "" {
 		t.Fatal("disabled cancel discarded draft")
 	}
 }
@@ -243,24 +243,24 @@ func TestReboundExternalEditorUsesDraftAndRespectsOverlays(t *testing.T) {
 			bindings := input.DefaultBindings()
 			delete(bindings, "ctrl+e")
 			bindings["f2"] = input.Binding{Action: "input.open_editor", Enabled: true}
-			h.ctl.input.SetBindings(bindings)
-			h.ctl.SetText("draft")
+			h.ctl.input.setBindings(bindings)
+			h.ctl.setText("draft")
 			switch context {
 			case "draft_editor":
-				h.ctl.SetText("first\nsecond")
+				h.ctl.setText("first\nsecond")
 			case "inline", "modal":
-				h.ctl.ShowPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: context == "inline"})
+				h.ctl.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: context == "inline"})
 			case "search":
-				h.ctl.ShowSearch(ui.SearchOptions{})
+				h.ctl.showSearch(ui.SearchOptions{})
 			}
 			h.events = nil
-			h.ctl.HandleKey(ctrlPress('e'))
-			h.ctl.HandleKey(keyPress(tea.KeyF2))
+			h.ctl.handleKey(ctrlPress('e'))
+			h.ctl.handleKey(keyPress(tea.KeyF2))
 			count := 0
 			for _, event := range h.events {
 				if editor, ok := event.(ui.OpenEditorMsg); ok {
 					count++
-					if editor.Text != h.ctl.input.Value() {
+					if editor.Text != h.ctl.input.value() {
 						t.Fatal("editor got dirty draft")
 					}
 				}
@@ -278,16 +278,16 @@ func TestReboundExternalEditorUsesDraftAndRespectsOverlays(t *testing.T) {
 
 func TestSearchCancelHintUsesBindingSnapshot(t *testing.T) {
 	m := newBareModel(t)
-	m.input.SetSize(100, 0)
+	m.input.setSize(100, 0)
 	m.Update(updateBindsMsg{"ctrl+g": {Action: "input.cancel", Enabled: true}})
-	m.inputCtl.ShowSearch(ui.SearchOptions{})
-	m.input.SetSize(100, 8)
-	if view := m.input.View(); !strings.Contains(view, "Ctrl+G cancel") || strings.Contains(view, "Esc cancel") {
+	m.inputCtl.showSearch(ui.SearchOptions{})
+	m.input.setSize(100, 8)
+	if view := m.input.view(); !strings.Contains(view, "Ctrl+G cancel") || strings.Contains(view, "Esc cancel") {
 		t.Fatalf("search hint: %s", view)
 	}
 	m.Update(updateBindsMsg{})
-	m.input.SetSize(100, 8)
-	if view := m.input.View(); strings.Contains(view, "cancel") {
+	m.input.setSize(100, 8)
+	if view := m.input.view(); strings.Contains(view, "cancel") {
 		t.Fatalf("unbound search hint: %s", view)
 	}
 }
@@ -296,17 +296,17 @@ func TestSearchCancelHintUsesBindingSnapshot(t *testing.T) {
 // word actions edit the widget directly instead of asking Lua to.
 func TestDefaultWordActionsEditInputDirectly(t *testing.T) {
 	h := newControllerHarness()
-	h.ctl.input.SetBindings(input.DefaultBindings())
-	h.ctl.SetText("go north west")
+	h.ctl.input.setBindings(input.DefaultBindings())
+	h.ctl.setText("go north west")
 	h.events = nil
 	for _, want := range []string{"go north ", "go ", "", ""} {
-		h.ctl.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModAlt})
-		if got := h.ctl.input.Value(); got != want {
+		h.ctl.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModAlt})
+		if got := h.ctl.input.value(); got != want {
 			t.Fatalf("after alt+backspace: %q, want %q", got, want)
 		}
 	}
 
-	h.ctl.SetText("say hi there")
+	h.ctl.setText("say hi there")
 	for _, step := range []struct {
 		key    tea.KeyPressMsg
 		text   string
@@ -318,8 +318,8 @@ func TestDefaultWordActionsEditInputDirectly(t *testing.T) {
 		{ctrlPress('w'), "say there", 4},
 		{tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModCtrl}, "say there", 9},
 	} {
-		h.ctl.HandleKey(step.key)
-		if got, pos := h.ctl.input.Value(), h.ctl.input.Position(); got != step.text || pos != step.cursor {
+		h.ctl.handleKey(step.key)
+		if got, pos := h.ctl.input.value(), h.ctl.input.position(); got != step.text || pos != step.cursor {
 			t.Fatalf("after %v: %q at %d, want %q at %d", step.key, got, pos, step.text, step.cursor)
 		}
 	}
@@ -337,23 +337,23 @@ func TestDefaultWordActionsEditInputDirectly(t *testing.T) {
 
 func TestWordActionsInDraftEditorAndInlinePicker(t *testing.T) {
 	h := newControllerHarness()
-	h.ctl.input.SetBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
-	h.ctl.HandlePaste("say\nhello world")
-	h.ctl.HandleKey(keyPress(tea.KeyF2))
-	if got := h.ctl.input.Value(); got != "say\nhello " || !h.ctl.input.DraftEditorActive() {
+	h.ctl.input.setBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
+	h.ctl.handlePaste("say\nhello world")
+	h.ctl.handleKey(keyPress(tea.KeyF2))
+	if got := h.ctl.input.value(); got != "say\nhello " || !h.ctl.input.draft {
 		t.Fatalf("draft editor delete_word = %q", got)
 	}
 
 	h = newControllerHarness()
-	h.ctl.input.SetBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
-	h.ctl.SetText("cast mis")
-	h.ctl.ShowPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 4, Inline: true})
-	h.ctl.HandleKey(keyPress(tea.KeyF2))
-	if got := h.ctl.input.Value(); got != "cast " || !h.ctl.input.PickerInline() || h.ctl.input.Picker().Query() != "cast " {
-		t.Fatalf("inline delete_word = %q, query %q", got, h.ctl.input.Picker().Query())
+	h.ctl.input.setBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
+	h.ctl.setText("cast mis")
+	h.ctl.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 4, Inline: true})
+	h.ctl.handleKey(keyPress(tea.KeyF2))
+	if got := h.ctl.input.value(); got != "cast " || h.ctl.input.overlay != overlayPickerInline || h.ctl.input.picker.query != "cast " {
+		t.Fatalf("inline delete_word = %q, query %q", got, h.ctl.input.picker.query)
 	}
-	h.ctl.HandleKey(keyPress(tea.KeyF2))
-	if h.ctl.input.PickerActive() {
+	h.ctl.handleKey(keyPress(tea.KeyF2))
+	if h.ctl.input.overlay != overlayNone {
 		t.Fatal("clearing the input must close the inline picker")
 	}
 	if got := h.pickerSelects(); len(got) != 1 || got[0].CallbackID != 4 || got[0].Accepted {

@@ -4,12 +4,9 @@ import (
 	"github.com/mmcdole/rune/script"
 )
 
-// maxStoreDepth bounds nesting during script→JSON conversion; combined
-// with cycle detection it keeps rune.store.set from recursing forever.
-const maxStoreDepth = 64
-
-// registerStoreFuncs registers rune._store.* primitives.
-// The public rune.store API is defined in Lua (base.lua).
+// registerStoreFuncs registers rune._store.* (durable, disk-backed) and
+// rune._session.* (in-memory, kept across /reload) primitives. The public
+// rune.store and rune.session APIs are defined in Lua (base.lua).
 func (e *Engine) registerStoreFuncs() {
 	e.vm.RegisterModule("rune._store", map[string]script.GoFunc{
 		// rune._store.set(key, value): value may be a string, number,
@@ -27,11 +24,7 @@ func (e *Engine) registerStoreFuncs() {
 				return nil
 			}
 
-			gv, err := script.DecodeTree(value, maxStoreDepth)
-			if err != nil {
-				return fail(c, err)
-			}
-			raw, err := encodeJSON(gv, compatibleJSON)
+			raw, err := encodeScriptJSON(value)
 			if err != nil {
 				return fail(c, err)
 			}
@@ -65,6 +58,34 @@ func (e *Engine) registerStoreFuncs() {
 				return fail(c, err)
 			}
 			c.Return(true)
+			return nil
+		},
+	}, nil)
+
+	e.vm.RegisterModule("rune._session", map[string]script.GoFunc{
+		// rune._session.set(key, value): store a string
+		"set": func(c *script.Call) error {
+			key := c.Str(1)
+			value := c.Str(2)
+			e.sessionStore[key] = value
+			return nil
+		},
+
+		// rune._session.get(key): returns the string, or nil if unset
+		"get": func(c *script.Call) error {
+			key := c.Str(1)
+			if v, ok := e.sessionStore[key]; ok {
+				c.Return(v)
+			} else {
+				c.Return(nil)
+			}
+			return nil
+		},
+
+		// rune._session.delete(key): remove a key
+		"delete": func(c *script.Call) error {
+			key := c.Str(1)
+			delete(e.sessionStore, key)
 			return nil
 		},
 	}, nil)

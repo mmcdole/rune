@@ -2,12 +2,12 @@
 -- Event handlers: inspect or change input, output, prompts, and echo, and
 -- react to client events. Several handlers per event, in priority order.
 --
--- Go fires the events (Engine.callHooks / notify); this file owns the
+-- Go fires the events (Engine.callModule / notify); this file owns the
 -- handler registry and how each event chains its handlers' results.
 --
 -- API:
 --   rune.hooks.on(event, handler, opts?)   -- returns a handle
---   rune.hooks.call(event, ...)            -- internal: run an event's chain
+--   rune.hooks._call(event, ...)           -- internal: run an event's chain
 --   rune.hooks.has(event)  rune.hooks.count(event?)  rune.hooks.clear(event?)
 --   rune.hooks.list()                      -- {event, priority, name, ...}
 --   + shared management (get, enable, disable, toggle, remove,
@@ -40,21 +40,21 @@ local function hook_label(entry)
         (entry.source and (" @" .. entry.source) or "")
 end
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "hook",
     options = { priority = "number" },
     index_by = "event",
     label = hook_label,
 }
 
--- Per-event dispatch lists (event -> sorted entries), so rune.hooks.call
+-- Per-event dispatch lists (event -> sorted entries), so rune.hooks._call
 -- doesn't scan unrelated events on every line.
 local by_event = registry.indexed
 local no_handlers = {}
 
 -- Public API
 
-rune.hooks = registry:expose({})
+rune.hooks = registry:expose()
 
 -- Attach a handler to an event. Returns its handle.
 function rune.hooks.on(event, handler, opts)
@@ -103,22 +103,12 @@ function rune.hooks.count(event)
 end
 
 -- Dispatch
-
--- Run a single handler protected. A failing handler is reported and
--- treated as returning nil (pass through), so one broken handler
--- cannot abort the rest of the chain or kill trigger processing.
--- Errors are echoed directly (not re-dispatched through the "error"
--- event) to avoid recursion when an error handler itself fails.
--- Repeated failures disable the handler (see rune.guarded_call).
-local function run_handler(entry, ...)
-    -- guarded_call directly, not registry:call: this runs for every
-    -- handler on every line, and the extra frame is measurable.
-    local ok, result = rune.guarded_call(hook_label, entry, entry.action, ...)
-    if ok then
-        return result
-    end
-    return nil
-end
+--
+-- Each handler runs directly through rune._guarded_call (not registry:call:
+-- this runs for every handler on every line, and the extra frame is
+-- measurable). A failing handler is reported, returns nil (pass through), and
+-- is quarantined after repeated failures; errors are echoed directly rather
+-- than re-dispatched through "error" to avoid recursion.
 
 -- Give each input handler its own read-only context.
 local function reject_input_context_write()
@@ -146,16 +136,17 @@ end
 -- Output and prompt chain Line objects; strings replace the object seen by
 -- later handlers, and false gags it. Only prompt receives a second argument.
 local function line_chain(event, handlers, line, confirmed)
-    if event == "prompt" and #handlers > 0 and type(confirmed) ~= "boolean" then
-        error("rune.hooks.call: prompt requires an explicit confirmed boolean", 2)
+    local is_prompt = event == "prompt"
+    if is_prompt and #handlers > 0 and type(confirmed) ~= "boolean" then
+        error("rune.hooks._call: prompt requires an explicit confirmed boolean", 2)
     end
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
-            local result
-            if event == "prompt" then
-                result = run_handler(entry, line, confirmed)
+            local _, result
+            if is_prompt then
+                _, result = rune._guarded_call(hook_label, entry, entry.action, line, confirmed)
             else
-                result = run_handler(entry, line)
+                _, result = rune._guarded_call(hook_label, entry, entry.action, line)
             end
             if result == false then
                 return "", false
@@ -171,7 +162,7 @@ end
 local function text_chain(_, handlers, text)
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
-            local result = run_handler(entry, text)
+            local _, result = rune._guarded_call(hook_label, entry, entry.action, text)
             if result == false then
                 return "", false
             elseif type(result) == "string" then
@@ -189,7 +180,7 @@ local function run_input_hooks(_, handlers, text, context)
     local hidden = context and context.hidden
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
-            local result = run_handler(entry, text, input_context(mode, hidden))
+            local _, result = rune._guarded_call(hook_label, entry, entry.action, text, input_context(mode, hidden))
             if result == false then
                 return false
             elseif type(result) == "string" then
@@ -210,7 +201,7 @@ local function notify(_, handlers, ...)
     local args = {...}
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
-            run_handler(entry, unpack(args, 1, nargs))
+            rune._guarded_call(hook_label, entry, entry.action, unpack(args, 1, nargs))
         end
     end
 end
@@ -225,7 +216,7 @@ local chains = {
 -- Membership is fixed for the call: registrations replace by_event's array
 -- rather than mutating it. Additions wait for the next dispatch; removals
 -- are honored by each chain's registry:active check.
-function rune.hooks.call(event, ...)
+function rune.hooks._call(event, ...)
     return (chains[event] or notify)(event, by_event[event] or no_handlers, ...)
 end
 
@@ -233,7 +224,7 @@ end
 
 -- /hooks - List all hooks
 rune.command.add("hooks", function()
-    rune.registry._print_list("Hooks", rune.hooks.list(), function(h)
+    rune._registry.print_list("Hooks", rune.hooks.list(), function(h)
         return string.format("%-12s %s %s %s", h.event, gray("pri:") .. tostring(h.priority),
             gray("->"), h.name or "(anonymous)")
     end)

@@ -17,8 +17,6 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-var _ lua.Host = (*Session)(nil)
-
 // Network is the connection layer Session drives. In production this
 // is *network.TCPClient; tests substitute a mock so the event loop
 // can be exercised without sockets.
@@ -41,14 +39,13 @@ type Config struct {
 
 // Session owns application and Lua state. Its event loop serializes all access
 // to that state, while network, UI, timer, and background I/O remain adapters.
-// Session implements lua.Host so scripts can request those adapter operations.
+// An unexported luaHost adapter exposes host operations to lua.Engine.
 type Session struct {
 	// Dependencies and configuration
-	net           Network
-	ui            ui.UI
-	timer         *timer.Service
-	config        Config
-	connectTarget string // CLI connect target; consumed on first boot only
+	net    Network
+	ui     ui.UI
+	timer  *timer.Service
+	config Config
 
 	// Lua runtime
 	engine *lua.Engine
@@ -81,7 +78,6 @@ type Session struct {
 	currentCursor  int    // Zero-based UTF-8 byte offset exposed to Lua
 	inputRev       uint64 // Latest draft edit sent to the UI; see ui.InputChangedMsg
 	historyEntries []input.Submission
-	historyLimit   int
 
 	// Inbound text and its display lifecycle.
 	// activeBatch is set only while one event batch is being applied, so a
@@ -97,13 +93,6 @@ type Session struct {
 	storeLoadErr error // corrupt/unreadable store.json, reported at boot
 	logFile      *os.File
 	logPath      string
-}
-
-// eventBatchState holds the decisions scoped to one network.EventBatch.
-type eventBatchState struct {
-	connectionID                  uint64
-	serverDataSincePromptBoundary bool // a batch ending with it observes the partial line
-	partialFinishPending          bool // an accepted send finishes the partial line at batch end
 }
 
 // New creates a new Session. It is passive - no goroutines start here.
@@ -122,13 +111,11 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 		backgroundCtx:        backgroundCtx,
 		cancelBackgroundWork: cancelBackgroundWork,
 		config:               cfg,
-		historyLimit:         10000,
 		prompt:               newPromptOverlay(uiInstance),
 	}
 	s.protocol = network.NewProtocol(0, 0)
 
-	s.engine = lua.NewEngine(s)
-	s.connectTarget = cfg.ConnectTarget
+	s.engine = lua.NewEngine(luaHost{s})
 	s.loadStore()
 
 	return s
@@ -150,7 +137,7 @@ func (s *Session) Run(ctx context.Context) error {
 		s.backgroundWork.Wait()
 		s.engine.Close()
 		s.timer.Stop()
-		s.LogStop()
+		s.logStop()
 		s.ui.Quit()
 	}()
 
@@ -213,9 +200,58 @@ func (s *Session) processEvents(ctx context.Context) {
 	}
 }
 
+// internalEvent is a typed message produced by Session-owned asynchronous or
+// deferred work. It carries data, never code: Session applies every result on
+// its event loop so only that goroutine mutates application and Lua state.
+type internalEvent interface {
+	isInternalEvent()
+}
+
+type connectFinished struct {
+	connectionID uint64
+	address      string
+	err          error
+}
+
+func (connectFinished) isInternalEvent() {}
+
+type httpFinished struct {
+	callbackID int
+	response   *lua.HTTPResponse
+	errorText  string
+}
+
+func (httpFinished) isInternalEvent() {}
+
 // Every handler below is one presentation transaction: Lua may change binds,
 // layout, or bars any number of times inside it, and the deferred flush
 // publishes each changed snapshot once when the handler returns.
+
+func (s *Session) handleInternalEvent(event internalEvent) {
+	defer s.flushPresentation()
+	switch event := event.(type) {
+	case connectFinished:
+		s.handleConnectFinished(event)
+	case httpFinished:
+		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
+	}
+}
+
+// postInternalEvent returns false instead of stranding a producer after its
+// Session lifetime has ended. The up-front Err check makes cancellation
+// deterministic: without it, a cancelled context racing a writable queue may
+// still enqueue the event.
+func (s *Session) postInternalEvent(ctx context.Context, event internalEvent) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case s.internalEvents <- event:
+		return true
+	}
+}
 
 func (s *Session) handleTimer(evt timer.Event) {
 	defer s.flushPresentation()
@@ -228,155 +264,6 @@ func (s *Session) handleBarTick() {
 	s.barsDirty = true
 }
 
-// handleInbound rejects stale network work and routes the current connection's
-// messages.
-func (s *Session) handleInbound(inbound network.Inbound) {
-	defer s.flushPresentation()
-	if inbound.ConnectionID != s.connectionID {
-		return
-	}
-
-	switch inbound.Kind {
-	case network.InboundDisconnect:
-		s.handleConnectionClosed()
-	case network.InboundBatch:
-		s.handleEventBatch(inbound.ConnectionID, inbound.Batch)
-	}
-}
-
-// handleEventBatch synchronously applies one event batch, including any Lua
-// callbacks caused by its Protocol effects.
-func (s *Session) handleEventBatch(connectionID uint64, batch network.EventBatch) {
-	state := &eventBatchState{connectionID: connectionID}
-	s.activeBatch = state
-	defer s.endEventBatch(state)
-
-	applyEffect := func(effect network.Effect) bool {
-		s.applyProtocolEffect(state, effect)
-		return s.connectionID == state.connectionID
-	}
-	processedAll := s.protocol.Process(batch, applyEffect)
-	if !processedAll || !state.serverDataSincePromptBoundary {
-		return
-	}
-
-	if partial := s.partialLine.peek(); partial != "" {
-		s.handlePromptObservation(partial, false)
-	}
-}
-
-// endEventBatch closes the scope visible to re-entrant Send calls and
-// performs an accepted send's deferred partial-line finish on the same
-// connection.
-func (s *Session) endEventBatch(state *eventBatchState) {
-	if s.activeBatch == state {
-		s.activeBatch = nil
-	}
-	if s.connectionID == state.connectionID && state.partialFinishPending {
-		s.finishPartialLine()
-	}
-}
-
-// applyProtocolEffect performs one synchronous consequence of a Telnet event.
-// The Process callback decides separately whether the connection is still
-// current and the batch may continue.
-func (s *Session) applyProtocolEffect(state *eventBatchState, effect network.Effect) {
-	switch effect.Kind {
-	case network.EffectSendFrame:
-		if err := s.net.SendFrame(state.connectionID, effect.Data); err != nil {
-			s.Disconnect()
-		}
-	case network.EffectServerData:
-		state.serverDataSincePromptBoundary = true
-		s.handleServerData(effect.Data, state.connectionID)
-	case network.EffectPromptBoundary:
-		state.serverDataSincePromptBoundary = false
-		s.handlePromptBoundary()
-	case network.EffectGMCPEnabled:
-		s.engine.NotifyGMCPEnabled()
-	case network.EffectGMCPMessage:
-		s.engine.OnGMCP(effect.Package, effect.Payload)
-	}
-}
-
-// handleServerData extends the partial line. It processes complete lines
-// immediately and leaves any partial remainder for a prompt observation at
-// batch end.
-func (s *Session) handleServerData(payload []byte, connectionID uint64) {
-	lines := s.partialLine.appendData(payload)
-	for _, line := range lines {
-		s.handleServerLine(line)
-		if s.connectionID != connectionID {
-			return
-		}
-	}
-}
-
-// handlePromptBoundary interprets a Telnet GA/EOR prompt boundary by
-// confirming and consuming the partial line.
-func (s *Session) handlePromptBoundary() {
-	payload := s.partialLine.take()
-	if payload != "" {
-		s.handlePromptObservation(payload, true)
-	}
-}
-
-// handleServerLine processes a complete server line.
-func (s *Session) handleServerLine(payload string) {
-	// A complete line replaces a partial line, but follows a confirmed prompt.
-	s.prompt.commitOrDiscard()
-
-	connectionID := s.connectionID
-	line := text.NewLine(payload)
-	modified, show := s.engine.OnOutput(line)
-	if s.connectionID != connectionID {
-		// A later trigger in the same dispatch may have opened span state after
-		// the connection-changing hook discarded it. Nothing from the old line
-		// may survive into the replacement connection.
-		s.engine.DiscardSpans()
-		return
-	}
-	if show {
-		// Display egress owns terminal safety: strip everything but
-		// SGR so server clear/cursor sequences cannot erase UI borders and input
-		// (issue #69). Lua hooks above saw the raw line.
-		s.ui.Print(text.SanitizeDisplay(modified))
-	}
-}
-
-// handlePromptObservation runs prompt hooks and replaces the prompt overlay.
-// Partial lines replace each other; confirmed prompts are committed before
-// later server text.
-func (s *Session) handlePromptObservation(payload string, confirmed bool) {
-	connectionID := s.connectionID
-	s.prompt.commitIfConfirmed()
-	if confirmed {
-		s.engine.FlushSpans()
-		if s.connectionID != connectionID {
-			return
-		}
-	}
-
-	line := text.NewLine(payload)
-	modified := s.engine.OnPrompt(line, confirmed)
-	// A prompt hook may replace the connection before it returns.
-	if s.connectionID != connectionID {
-		return
-	}
-	modified = text.SanitizeDisplay(modified)
-	s.prompt.replace(modified, confirmed)
-}
-
-// finishPartialLine discards the raw partial line and commits its already
-// processed prompt overlay before local output or an accepted game send.
-// Without an active overlay it leaves unrelated spans unchanged.
-func (s *Session) finishPartialLine() {
-	s.partialLine.discard()
-	if s.prompt.commit() {
-		s.engine.FlushSpans()
-	}
-}
-
 // handleUIEvent applies one accepted UI action or state observation.
 func (s *Session) handleUIEvent(event ui.UIEvent) {
 	defer s.flushPresentation()
@@ -386,7 +273,7 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 	case ui.OpenEditorMsg:
 		if result, ok := s.ui.OpenEditor(event.Text); ok {
 			before := s.currentInput
-			s.SetInput(result)
+			s.setInput(result)
 			if s.currentInput != before {
 				s.engine.NotifyDraftChanged(s.currentInput)
 			}
@@ -430,15 +317,51 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 	}
 }
 
+func (s *Session) setInput(text string) {
+	text = input.NormalizeDraftText(text)
+	s.inputRev++
+	s.ui.SetInput(text, s.inputRev)
+	s.currentInput = text
+	s.currentCursor = len(text)
+}
+
+// setInputSubmission restores interpretation as well as text, including
+// one-line verbatim drafts that would otherwise look like ordinary commands.
+func (s *Session) setInputSubmission(submission input.Submission) {
+	submission.Text = input.NormalizeDraftText(submission.Text)
+	s.inputRev++
+	s.ui.SetInputSubmission(submission, s.inputRev)
+	s.currentInput = submission.Text
+	s.currentCursor = len(submission.Text)
+}
+
+// setInputCursor clamps a UTF-8 byte offset from Lua and forwards the
+// corresponding rune offset to the UI.
+func (s *Session) setInputCursor(pos int) {
+	pos = input.ClampByteCursor(s.currentInput, pos)
+	s.currentCursor = pos
+	s.inputRev++
+	s.ui.InputSetCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
+}
+
+// startup boots the first VM as one presentation transaction, like the event
+// handlers that run afterwards. A /reload boots inside applyPendingReload,
+// which flushes the same way.
+func (s *Session) startup() error {
+	defer s.flushPresentation()
+	return s.boot()
+}
+
 // boot loads the VM state.
 func (s *Session) boot() error {
 	if s.storeLoadErr != nil {
 		s.ui.Print(text.Red("[System] " + s.storeLoadErr.Error()))
 		s.storeLoadErr = nil
 	}
-	if err := s.initLua(); err != nil {
+	if err := s.engine.Init(); err != nil {
 		return err
 	}
+	s.engine.SetConfigDir(s.config.ConfigDir)
 	// A rebuilt VM always republishes every snapshot, even one no script
 	// changed, and even if the rest of boot fails.
 	s.configDirty = true
@@ -464,30 +387,13 @@ func (s *Session) boot() error {
 	// CLI connect target: routed through the /connect command so a
 	// world name, "host port", or address all resolve identically.
 	// Consumed on the first boot only - /reload must not reconnect.
-	if s.connectTarget != "" {
-		target := s.connectTarget
-		s.connectTarget = ""
+	if s.config.ConnectTarget != "" {
+		target := s.config.ConnectTarget
+		s.config.ConnectTarget = ""
 		if err := s.engine.ExecuteInputLine(input.Line{Text: "/connect " + target, Mode: input.ModeCommand}, false); err != nil {
 			s.ui.Print(text.Red("[Error] " + err.Error()))
 		}
 	}
-	return nil
-}
-
-// startup boots the first VM as one presentation transaction, like the event
-// handlers that run afterwards. A /reload boots inside applyPendingReload,
-// which flushes the same way.
-func (s *Session) startup() error {
-	defer s.flushPresentation()
-	return s.boot()
-}
-
-// initLua initializes the Lua VM and sets up config.
-func (s *Session) initLua() error {
-	if err := s.engine.Init(); err != nil {
-		return err
-	}
-	s.engine.SetConfigDir(s.config.ConfigDir)
 	return nil
 }
 
@@ -498,15 +404,34 @@ func (s *Session) loadUserScript() {
 	initPath := filepath.Join(s.config.ConfigDir, "init.lua")
 	if _, err := os.Stat(initPath); err == nil {
 		if err := s.engine.DoFile(initPath); err != nil {
-			s.reportScriptError("init.lua", err)
+			// Printed directly (not via the "error" hook) so it is visible even
+			// when the failed script broke the hook system.
+			s.ui.Print(text.Red(fmt.Sprintf("[Script Error] init.lua: %v", err)))
+			s.ui.Print(text.Red("  the rest of the client loaded normally - fix the script and /reload"))
 		}
 	}
 }
 
-// reportScriptError surfaces a user-script load failure. Printed
-// directly (not via the "error" hook) so it is visible even when the
-// failed script broke the hook system.
-func (s *Session) reportScriptError(name string, err error) {
-	s.ui.Print(text.Red(fmt.Sprintf("[Script Error] %s: %v", name, err)))
-	s.ui.Print(text.Red("  the rest of the client loaded normally - fix the script and /reload"))
+// requestReload marks a VM reload pending so the event loop rebuilds once the
+// current event finishes. Several requests in one event rebuild once.
+func (s *Session) requestReload() {
+	if s.reloadPending {
+		return
+	}
+	s.reloadPending = true
+	s.engine.NotifyReloading()
+}
+
+// applyPendingReload rebuilds the VM as its own presentation transaction.
+func (s *Session) applyPendingReload() {
+	if !s.reloadPending {
+		return
+	}
+	defer s.flushPresentation()
+	s.reloadPending = false
+	if err := s.boot(); err != nil {
+		s.ui.Print(text.Red(fmt.Sprintf("Reload Failed: %v", err)))
+	} else {
+		s.engine.NotifyReloaded()
+	}
 }

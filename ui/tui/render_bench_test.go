@@ -31,12 +31,12 @@ func renderFixture(width, height int, sidebar bool) *model {
 	m.applyLayout()
 	for n := range 200 {
 		line := fmt.Sprintf("\x1b[32mRoom %03d\x1b[0m: a \x1b[1;31mdragon\x1b[0m watches the northern gate.", n)
-		m.output.Write(line)
+		m.output.write(line)
 		if sidebar {
-			m.pane("chat").Write(line)
+			m.pane("chat").write(line)
 		}
 	}
-	m.output.SetPrompt("HP:100 >")
+	m.output.setPrompt("HP:100 >")
 	m.applyLayout()
 	m.render()
 	return m
@@ -101,7 +101,7 @@ func BenchmarkRenderUpdate(b *testing.B) {
 		b.Run(fmt.Sprintf("draft_lines=%d", lines), func(b *testing.B) {
 			m := renderFixture(270, 66, false)
 			if lines > 0 {
-				m.input.SetValue(strings.Repeat("say This is a representative line of pasted MUD commands.\n", lines))
+				m.input.setValue(strings.Repeat("say This is a representative line of pasted MUD commands.\n", lines))
 			}
 			m.applyLayout()
 			m.renderInterval, m.throttled = defaultRenderInterval, true
@@ -240,13 +240,13 @@ func BenchmarkRenderSearch(b *testing.B) {
 					line = "\x1b[32m" + line + "\x1b[0m"
 				}
 				for range 100000 {
-					buffer.Append(line)
+					buffer.append(line)
 				}
 				search := newSearch(buffer, defaultStyles())
-				search.Open(query, searchScope{})
+				search.open(query, searchScope{})
 				b.ReportAllocs()
 				for b.Loop() {
-					search.Reopen(query)
+					search.reopen(query)
 				}
 			})
 		}
@@ -258,12 +258,12 @@ func BenchmarkRenderPane(b *testing.B) {
 		b.Run(fmt.Sprintf("rows=%d", height), func(b *testing.B) {
 			pane := newPane("chat", 1000, defaultStyles())
 			for range 500 {
-				pane.Write("\x1b[32mSomeone says:\x1b[0m a short chat message.")
+				pane.write("\x1b[32mSomeone says:\x1b[0m a short chat message.")
 			}
-			pane.SetSize(80, height)
+			pane.setSize(80, height)
 			b.ReportAllocs()
 			for b.Loop() {
-				pane.View()
+				pane.view()
 			}
 		})
 	}

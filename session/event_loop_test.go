@@ -20,13 +20,12 @@ import (
 func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 	for round := range 10 {
 		s, net, uiMock := newTestSession(t)
+		parser := network.NewParser()
 		for _, line := range []string{"one", "two", "three", "END"} {
 			net.inbound <- network.Inbound{
 				Kind:         network.InboundBatch,
 				ConnectionID: s.connectionID,
-				Batch: network.EventBatch{Events: []network.TelnetEvent{
-					{Kind: network.TelnetEventData, Data: []byte(line + "\r\n")},
-				}},
+				Batch:        parser.Receive([]byte(line + "\r\n")),
 			}
 		}
 		uiMock.events <- ui.InputSubmittedMsg{Submission: input.Command("look")}

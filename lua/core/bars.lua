@@ -19,12 +19,12 @@
 
 local yellow = rune.style.yellow
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "bar",
     on_change = rune._ui.bars_changed,
 }
 
-rune.bars = registry:expose({})
+rune.bars = registry:expose()
 
 -- rune.ui.bar extends the rune.ui table (ui.lua) because this file owns
 -- the bar registry.
@@ -71,7 +71,7 @@ end
 
 -- /bars - List all bar renderers
 rune.command.add("bars", function()
-    rune.registry._print_list("Bars", rune.bars.list(), function(b)
+    rune._registry.print_list("Bars", rune.bars.list(), function(b)
         return string.format("%-16s", yellow(b.bar))
     end)
 end, "List all bar renderers")

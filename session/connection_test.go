@@ -72,12 +72,11 @@ func TestConnectionChangeLaterInBatchCancelsDeferredSendFinish(t *testing.T) {
 			uiMock.drainPrinted()
 			uiMock.drainDisplayEvents()
 
-			serverBatch(s,
-				network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("Old prompt>")},
-				network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				network.TelnetEvent{Kind: network.TelnetEventSubnegotiation, Option: network.OptGMCP, Data: []byte("Core.Switch {}")},
-				network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("stale data\r\n")},
-			)
+			wire := append([]byte("Old prompt>"), bIAC, bGA, bIAC, bSB, optGMCP)
+			wire = append(wire, []byte("Core.Switch {}")...)
+			wire = append(wire, bIAC, bSE)
+			wire = append(wire, []byte("stale data\r\n")...)
+			serverWire(s, wire)
 			if tt.finishConnect {
 				awaitInternalEvent(t, s)
 			}
@@ -151,16 +150,14 @@ func TestPromptHookDisconnectDoesNotRestorePreviousPrompt(t *testing.T) {
 func TestStaleInboundBatchCannotChangeCurrentConnection(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	oldConnection := s.connectionID
-	s.Disconnect()
+	s.disconnect()
 	uiMock.drainPrinted()
 	uiMock.drainPrompts()
 	serverData(s, "new Username:")
 	uiMock.drainPrompts()
 
-	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: network.EventBatch{Events: []network.TelnetEvent{
-		{Kind: network.TelnetEventData, Data: []byte("old")},
-		{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-	}}})
+	staleBatch := network.NewParser().Receive(append([]byte("old"), bIAC, bGA))
+	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: staleBatch})
 	if got := s.partialLine.peek(); got != "new Username:" {
 		t.Fatalf("stale facts changed partial line to %q", got)
 	}
@@ -175,13 +172,11 @@ func TestRequiredProtocolReplyFailureDisconnectsAndStopsBatch(t *testing.T) {
 	connectionID := s.connectionID
 	// The mock is deliberately not connected, so queuing the required reply
 	// fails before the later server-data effect can run.
+	wire := append([]byte{bIAC, bWILL, optEcho}, []byte("must not print\r\n")...)
 	s.handleInbound(network.Inbound{
 		Kind:         network.InboundBatch,
 		ConnectionID: connectionID,
-		Batch: network.EventBatch{Events: []network.TelnetEvent{
-			{Kind: network.TelnetEventSendFrame, Data: []byte{network.CmdIAC, network.CmdDO, network.OptEcho}},
-			{Kind: network.TelnetEventData, Data: []byte("must not print\r\n")},
-		}},
+		Batch:        network.NewParser().Receive(wire),
 	})
 
 	if s.connectionID == connectionID || s.clientState.Connected {
@@ -220,7 +215,7 @@ func TestInboundDisconnectUpdatesStateAndRunsHook(t *testing.T) {
 	if s.clientState.Connected || s.clientState.Address != "" || s.connectionID == connectionID {
 		t.Errorf("connection state not cleared: id=%d state=%+v", s.connectionID, s.clientState)
 	}
-	if s.prompt.active || s.partialLine.peek() != "" || s.GMCPActive() {
+	if s.prompt.active || s.partialLine.peek() != "" || s.gmcpActive() {
 		t.Error("connection-scoped prompt or protocol state survived closure")
 	}
 	if net.disconnectCalls != 0 {
@@ -275,7 +270,7 @@ func TestConnectingHookSendsOnTheExistingConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.Connect("mud.example.com:4000")
+	s.connect("mud.example.com:4000")
 
 	if sent := net.drainSent(); !slices.Equal(sent, []string{"goodbye"}) {
 		t.Fatalf("connecting hook sent %q, want goodbye on the old connection", sent)
@@ -301,7 +296,7 @@ func TestDisconnectingHookSendsOnTheLiveConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.Disconnect()
+	s.disconnect()
 
 	if sent := net.drainSent(); !slices.Equal(sent, []string{"farewell"}) {
 		t.Fatalf("disconnecting hook sent %q, want farewell on the live connection", sent)
@@ -323,8 +318,8 @@ func TestConnectionEndCommitsVisiblePartialLine(t *testing.T) {
 		{"server close", func(s *Session) {
 			s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
 		}},
-		{"disconnect", func(s *Session) { s.Disconnect() }},
-		{"reconnect", func(s *Session) { s.Connect("next.example:4000") }},
+		{"disconnect", func(s *Session) { s.disconnect() }},
+		{"reconnect", func(s *Session) { s.connect("next.example:4000") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, net, uiMock := newTestSession(t)

@@ -272,7 +272,7 @@ func TestInputHooksChainStringsAndReturnOneFinalValue(t *testing.T) {
 
 	assertLua(t, engine, `
 		rune.hooks.clear("input")
-		assert(rune.hooks.call("input", "unchanged", {mode = "command"}) == "unchanged")
+		assert(rune.hooks._call("input", "unchanged", {mode = "command"}) == "unchanged")
 
 		local seen = {}
 		rune.hooks.on("input", function(text)
@@ -288,7 +288,7 @@ func TestInputHooksChainStringsAndReturnOneFinalValue(t *testing.T) {
 			return text .. "-last"
 		end, {name = "rewrite-last", priority = 200})
 
-		local result = rune.hooks.call("input", "raw", {mode = "command"})
+		local result = rune.hooks._call("input", "raw", {mode = "command"})
 		assert(result == "raw-first-last", tostring(result))
 		assert(#seen == 3)
 		assert(seen[1] == "raw")
@@ -314,7 +314,7 @@ func TestInputHookFalseStopsTransformChain(t *testing.T) {
 			after = true
 		end, {name = "after-consume", priority = 30})
 
-		assert(rune.hooks.call("input", "raw", {mode = "command"}) == false)
+		assert(rune.hooks._call("input", "raw", {mode = "command"}) == false)
 		assert(after == false)
 	`)
 }

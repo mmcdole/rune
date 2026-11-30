@@ -16,10 +16,10 @@ func TestPaneLookupPreservesOutputAndContent(t *testing.T) {
 
 	reserved, ok := m.panes[ui.OutputPaneName]
 	if !ok || reserved != output {
-		t.Fatalf("reserved output = (%v, %v), want original Output", reserved, ok)
+		t.Fatalf("reserved output = (%v, %v), want original output pane", reserved, ok)
 	}
 	if created := m.pane(ui.OutputPaneName); created != output {
-		t.Fatal("creating output replaced the Output widget")
+		t.Fatal("creating output replaced the output pane")
 	}
 
 	chat := m.pane("chat")
@@ -31,28 +31,28 @@ func TestPaneLookupPreservesOutputAndContent(t *testing.T) {
 	}
 
 	written := m.pane("log")
-	written.Write("one\ntwo")
-	written.SetSize(20, 2)
-	if got := written.View(); got != "one\ntwo" {
+	written.write("one\ntwo")
+	written.setSize(20, 2)
+	if got := written.view(); got != "one\ntwo" {
 		t.Fatalf("written pane view = %q, want two stored rows", got)
 	}
 }
 
 func TestOutputRetainsLastPlacementGeometryWhileHidden(t *testing.T) {
 	output := newPane(ui.OutputPaneName, 100000, defaultStyles())
-	output.SetFallbackSize(80, 24)
-	output.SetFallbackSize(100, 30)
-	if output.Width() != 100 {
-		t.Fatalf("unplaced fallback width = %d, want latest terminal width 100", output.Width())
+	output.setFallbackSize(80, 24)
+	output.setFallbackSize(100, 30)
+	if output.width != 100 {
+		t.Fatalf("unplaced fallback width = %d, want latest terminal width 100", output.width)
 	}
 
-	output.SetSize(24, 6)
-	output.SetFallbackSize(120, 40)
-	if output.Width() != 24 {
-		t.Fatalf("hidden output width = %d, want retained placement width 24", output.Width())
+	output.setSize(24, 6)
+	output.setFallbackSize(120, 40)
+	if output.width != 24 {
+		t.Fatalf("hidden output width = %d, want retained placement width 24", output.width)
 	}
-	output.Write(strings.Repeat("x", 30))
-	if got := output.MeasureHeight(output.Width(), 10); got != 2 {
+	output.write(strings.Repeat("x", 30))
+	if got := output.measureHeight(output.width, 10); got != 2 {
 		t.Fatalf("hidden write measures %d rows at retained width, want 2", got)
 	}
 }
@@ -70,31 +70,31 @@ func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
 	}}})
 	for i := range 100 {
 		m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
-		m.Update(paneWriteMsg{Name: "chat", Text: fmt.Sprintf("chat %d", i)})
+		m.Update(paneWriteMsg{name: "chat", text: fmt.Sprintf("chat %d", i)})
 	}
 	m.View()
 
 	chat := m.panes["chat"]
-	before := chat.View()
+	before := chat.view()
 	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 70, Y: 5})
-	if chat.View() == before {
+	if chat.view() == before {
 		t.Fatal("a wheel tick over the chat pane should scroll it")
 	}
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("a wheel tick over the chat pane should leave the output live")
 	}
 
-	scrolled := chat.View()
+	scrolled := chat.view()
 	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 5, Y: 5})
-	if m.output.Live() {
+	if m.output.live {
 		t.Fatal("a wheel tick over the output should scroll the output")
 	}
-	if chat.View() != scrolled {
+	if chat.view() != scrolled {
 		t.Fatal("a wheel tick over the output should leave the chat pane alone")
 	}
 
 	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 70, Y: 5})
-	if chat.View() == scrolled {
+	if chat.view() == scrolled {
 		t.Fatal("wheel down over the chat pane should scroll it forward")
 	}
 }

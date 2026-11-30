@@ -5,28 +5,6 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// OnConfigChange implements lua.Host.
-func (s *Session) OnConfigChange() {
-	s.configDirty = true
-}
-
-// OnBindsChange implements lua.Host.
-func (s *Session) OnBindsChange() {
-	s.bindsDirty = true
-}
-
-// OnLayoutChange implements lua.Host. A callback that installs a layout and
-// then hides a pane publishes one snapshot with the final visibility, never
-// an intermediate one.
-func (s *Session) OnLayoutChange() {
-	s.layoutDirty = true
-}
-
-// OnBarsChange implements lua.Host.
-func (s *Session) OnBarsChange() {
-	s.barsDirty = true
-}
-
 // publishClientState mirrors clientState into rune.state and marks bars
 // stale, since renderers commonly display it.
 func (s *Session) publishClientState() {

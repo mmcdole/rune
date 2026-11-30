@@ -38,8 +38,7 @@ local function on_ctrl_c()
 end
 
 -- Render completion bar when cycling through matches
-local function render_completion_bar()
-    local comp = rune.completion.state
+local function render_completion_bar(comp)
     local parts = {}
 
     for i, match in ipairs(comp.matches) do
@@ -68,9 +67,9 @@ rune.bind("ctrl+c", on_ctrl_c)
 -- expired quit warning.
 rune.ui.bar("status", function()
     -- Check if we should show completion bar instead (only when cycling with multiple matches)
-    local comp = rune.completion and rune.completion.state
+    local comp = rune._completion
     if comp and comp.original and #comp.matches > 1 then
-        return render_completion_bar()
+        return render_completion_bar(comp)
     end
 
     local state = rune.state

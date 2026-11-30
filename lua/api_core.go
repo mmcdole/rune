@@ -13,8 +13,30 @@ func fail(c *script.Call, err error) error {
 	return nil
 }
 
-// registerCoreFuncs registers internal rune._* primitives (wrapped by Lua).
+// registerCoreFuncs registers the line object type and internal rune._*
+// primitives (wrapped by Lua).
 func (e *Engine) registerCoreFuncs() {
+	// Line objects arrive in output and prompt hooks: :raw() keeps ANSI
+	// codes, :clean() strips them.
+	e.vm.RegisterType("line", map[string]script.GoFunc{
+		"raw": func(c *script.Call) error {
+			line, ok := c.Payload(1).(*text.Line)
+			if !ok {
+				return c.Errorf("line expected")
+			}
+			c.Return(line.Raw)
+			return nil
+		},
+		"clean": func(c *script.Call) error {
+			line, ok := c.Payload(1).(*text.Line)
+			if !ok {
+				return c.Errorf("line expected")
+			}
+			c.Return(line.Clean)
+			return nil
+		},
+	})
+
 	e.vm.RegisterModule("rune", map[string]script.GoFunc{
 		// rune._send_raw(text): Bypasses alias processing, writes directly to socket.
 		// Returns true, or nil + error message.

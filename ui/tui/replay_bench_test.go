@@ -70,7 +70,7 @@ func (m *replayProbe) View() tea.View {
 	view := m.model.View()
 	if !m.dirty {
 		m.visible = m.lines
-		m.inputSeen = len(m.input.Value())
+		m.inputSeen = len(m.input.value())
 	}
 	view.WindowTitle = fmt.Sprintf("rr-%d-%d", m.visible, m.inputSeen)
 	return view

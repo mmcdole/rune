@@ -8,99 +8,110 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// registerLayoutFuncs owns layout installation and structural-region state.
-// Root-node trees are parsed and validated here, and every downstream consumer
-// receives the same canonical LayoutTree.
-func (e *Engine) registerLayoutFuncs() {
-	e.vm.RegisterModule("rune._ui", map[string]script.GoFunc{
-		"layout": func(c *script.Call) error {
-			candidate, err := parseLayout(c.Table(1))
-			if err != nil {
-				return c.Errorf("rune.ui.layout: %v", err)
-			}
-
-			// Commit only after parsing and whole-tree validation succeed. A
-			// failed replacement leaves both the active tree and the UI alone.
-			e.layout = candidate
-			e.host.OnLayoutChange()
-			return nil
-		},
-		"region_show": func(c *script.Call) error {
-			return e.setRegionVisible(c, "show", true)
-		},
-		"region_hide": func(c *script.Call) error {
-			return e.setRegionVisible(c, "hide", false)
-		},
-		"region_toggle": func(c *script.Call) error {
-			id, err := layoutRegionID(c, "toggle")
-			if err != nil {
-				return err
-			}
-			hidden, found := e.layout.RegionHidden(id)
-			if !found {
-				c.Return(false)
-				return nil
-			}
-			if !hidden && e.refuseHidingInput(c, "toggle", id) {
-				return nil
-			}
-			updated, _, _ := e.layout.WithRegionVisibility(id, hidden)
-			e.layout = updated
-			c.Return(true)
-			e.host.OnLayoutChange()
-			return nil
-		},
-		"region_is_hidden": func(c *script.Call) error {
-			id, err := layoutRegionID(c, "is_hidden")
-			if err != nil {
-				return err
-			}
-			hidden, found := e.layout.RegionHidden(id)
-			if !found {
-				c.Return(nil)
-				return nil
-			}
-			c.Return(hidden)
-			return nil
-		},
-	}, nil)
+// visibilityTarget parameterizes layout visibility primitives across panes
+// (addressed by name) and structural regions (addressed by id).
+type visibilityTarget struct {
+	api         string
+	argName     string
+	hidden      func(ui.LayoutTree, string) (bool, bool)
+	withVisible func(ui.LayoutTree, string, bool) (ui.LayoutTree, bool, bool)
+	checkHide   bool // refuse hiding a region that contains the input widget
 }
 
-func layoutRegionID(c *script.Call, operation string) (string, error) {
-	return nonEmptyArg(c, "rune.ui.regions."+operation, "id")
+var (
+	paneVisibility = visibilityTarget{
+		api:         "rune.pane.",
+		argName:     "name",
+		hidden:      ui.LayoutTree.PaneHidden,
+		withVisible: ui.LayoutTree.WithPaneVisibility,
+	}
+	regionVisibility = visibilityTarget{
+		api:         "rune.ui.regions.",
+		argName:     "id",
+		hidden:      ui.LayoutTree.RegionHidden,
+		withVisible: ui.LayoutTree.WithRegionVisibility,
+		checkHide:   true,
+	}
+)
+
+func (t visibilityTarget) key(c *script.Call, operation string) (string, error) {
+	if v := c.Arg(1); v.Kind() == script.KindString && v.Str() != "" {
+		return v.Str(), nil
+	}
+	return "", c.Errorf("%s%s: %s must be a non-empty string", t.api, operation, t.argName)
 }
 
-func (e *Engine) setPaneVisible(c *script.Call, operation string, visible bool) error {
-	name, err := paneName(c, operation)
+// setLayout parses, validates, and commits a root-node layout tree. Any
+// failure leaves both the active tree and the UI alone.
+func (e *Engine) setLayout(c *script.Call) error {
+	candidate, err := parseLayout(c.Table(1))
 	if err != nil {
-		return err
+		return c.Errorf("rune.ui.layout: %v", err)
 	}
-	updated, found, changed := e.layout.WithPaneVisibility(name, visible)
-	c.Return(found)
-	if !changed {
-		return nil
-	}
-	e.layout = updated
+
+	e.layout = candidate
 	e.host.OnLayoutChange()
 	return nil
 }
 
-func (e *Engine) setRegionVisible(c *script.Call, operation string, visible bool) error {
-	id, err := layoutRegionID(c, operation)
-	if err != nil {
-		return err
-	}
-	if !visible && e.refuseHidingInput(c, operation, id) {
+func (e *Engine) setVisibility(target visibilityTarget, operation string, visible bool) script.GoFunc {
+	return func(c *script.Call) error {
+		key, err := target.key(c, operation)
+		if err != nil {
+			return err
+		}
+		if !visible && target.checkHide && e.refuseHidingInput(c, operation, key) {
+			return nil
+		}
+		updated, found, changed := target.withVisible(e.layout, key, visible)
+		c.Return(found)
+		if !changed {
+			return nil
+		}
+		e.layout = updated
+		e.host.OnLayoutChange()
 		return nil
 	}
-	updated, found, changed := e.layout.WithRegionVisibility(id, visible)
-	c.Return(found)
-	if !changed {
+}
+
+func (e *Engine) toggleVisibility(target visibilityTarget) script.GoFunc {
+	return func(c *script.Call) error {
+		key, err := target.key(c, "toggle")
+		if err != nil {
+			return err
+		}
+		hidden, found := target.hidden(e.layout, key)
+		if !found {
+			c.Return(false)
+			return nil
+		}
+		if !hidden && target.checkHide && e.refuseHidingInput(c, "toggle", key) {
+			return nil
+		}
+		updated, _, changed := target.withVisible(e.layout, key, hidden)
+		e.layout = updated
+		c.Return(true)
+		if changed {
+			e.host.OnLayoutChange()
+		}
 		return nil
 	}
-	e.layout = updated
-	e.host.OnLayoutChange()
-	return nil
+}
+
+func (e *Engine) isHidden(target visibilityTarget) script.GoFunc {
+	return func(c *script.Call) error {
+		key, err := target.key(c, "is_hidden")
+		if err != nil {
+			return err
+		}
+		hidden, found := target.hidden(e.layout, key)
+		if !found {
+			c.Return(nil)
+			return nil
+		}
+		c.Return(hidden)
+		return nil
+	}
 }
 
 // GetLayout returns the current canonical layout tree.
@@ -172,7 +183,7 @@ func (p *layoutNodeParser) parseTable(
 	if node.Type == ui.LayoutTypeInput {
 		p.inputs++
 	}
-	allowed, ok := layoutFields(node.Type)
+	allowed, ok := layoutAllowedFields[node.Type]
 	if !ok {
 		return ui.LayoutNode{}, fmt.Errorf("%s: unknown type %q", path, node.Type)
 	}
@@ -254,31 +265,29 @@ func (p *layoutNodeParser) parseTable(
 	return node, nil
 }
 
-func layoutFields(typeName string) (map[string]bool, bool) {
-	fields := map[string]bool{
+var layoutContainerFields = map[string]bool{
+	"type": true, "size": true, "min_size": true, "max_size": true,
+	"id": true, "children": true, "gap": true, "dividers": true, "hidden": true,
+}
+
+var layoutAllowedFields = map[string]map[string]bool{
+	ui.LayoutTypeRow:    layoutContainerFields,
+	ui.LayoutTypeColumn: layoutContainerFields,
+	ui.LayoutTypePane: {
 		"type": true, "size": true, "min_size": true, "max_size": true,
-	}
-	switch typeName {
-	case ui.LayoutTypeRow, ui.LayoutTypeColumn:
-		fields["id"] = true
-		fields["children"] = true
-		fields["gap"] = true
-		fields["dividers"] = true
-		fields["hidden"] = true
-	case ui.LayoutTypePane:
-		fields["name"] = true
-		fields["title"] = true
-		fields["border"] = true
-		fields["hidden"] = true
-	case ui.LayoutTypeBar:
-		fields["name"] = true
-	case ui.LayoutTypeSeparator:
-		fields["char"] = true
-	case ui.LayoutTypeInput:
-	default:
-		return nil, false
-	}
-	return fields, true
+		"name": true, "title": true, "border": true, "hidden": true,
+	},
+	ui.LayoutTypeBar: {
+		"type": true, "size": true, "min_size": true, "max_size": true,
+		"name": true,
+	},
+	ui.LayoutTypeSeparator: {
+		"type": true, "size": true, "min_size": true, "max_size": true,
+		"char": true,
+	},
+	ui.LayoutTypeInput: {
+		"type": true, "size": true, "min_size": true, "max_size": true,
+	},
 }
 
 // parseLeafFields reads leaf presentation fields. It checks Lua types

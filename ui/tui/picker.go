@@ -5,53 +5,37 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// pickerConfig holds picker configuration.
-type pickerConfig struct {
-	MaxVisible int
-	Header     string
-	EmptyText  string
-}
-
 // picker is a fuzzy-filtering selector for PickerItems.
 type picker struct {
-	items     []ui.PickerItem
-	filtered  []ui.PickerItem
-	matches   []fuzzyMatch
-	query     string
-	selected  int
-	scrollOff int
-	config    pickerConfig
-	styles    styleSet
+	items      []ui.PickerItem
+	filtered   []ui.PickerItem
+	matches    []fuzzyMatch
+	query      string
+	selected   int
+	scrollOff  int
+	maxVisible int
+	header     string
+	styles     styleSet
 }
 
 // newPicker creates a new picker.
-func newPicker(config pickerConfig, styles styleSet) *picker {
-	if config.MaxVisible == 0 {
-		config.MaxVisible = 10
-	}
-	if config.EmptyText == "" {
-		config.EmptyText = "No matches"
+func newPicker(maxVisible int, styles styleSet) *picker {
+	if maxVisible <= 0 {
+		maxVisible = 10
 	}
 	return &picker{
-		config: config,
-		styles: styles,
+		maxVisible: maxVisible,
+		styles:     styles,
 	}
 }
 
-// SetItems sets the items to filter.
-func (p *picker) SetItems(items []ui.PickerItem) {
+func (p *picker) setItems(items []ui.PickerItem) {
 	p.items = items
-	p.Reset()
+	p.reset()
 }
 
-// SetHeader updates the header text.
-func (p *picker) SetHeader(header string) {
-	p.config.Header = header
-}
-
-// Query returns the current filter query.
-func (p *picker) Query() string {
-	return p.query
+func (p *picker) setHeader(header string) {
+	p.header = header
 }
 
 // filterValue returns the string an item is fuzzy-matched against.
@@ -62,8 +46,8 @@ func filterValue(item ui.PickerItem) string {
 	return item.Text
 }
 
-// Filter updates the filtered list based on query.
-func (p *picker) Filter(query string) {
+// filter updates the filtered list based on query.
+func (p *picker) filter(query string) {
 	p.query = query
 
 	if query == "" {
@@ -85,7 +69,7 @@ func (p *picker) Filter(query string) {
 	p.filtered = make([]ui.PickerItem, len(rawMatches))
 	p.matches = rawMatches
 	for i, match := range rawMatches {
-		p.filtered[i] = p.items[match.Index]
+		p.filtered[i] = p.items[match.index]
 	}
 
 	if p.selected >= len(p.filtered) {
@@ -95,8 +79,8 @@ func (p *picker) Filter(query string) {
 	p.adjustScroll()
 }
 
-// SelectUp moves selection up with wraparound.
-func (p *picker) SelectUp() {
+// selectUp moves selection up with wraparound.
+func (p *picker) selectUp() {
 	if len(p.filtered) == 0 {
 		return
 	}
@@ -107,8 +91,8 @@ func (p *picker) SelectUp() {
 	p.adjustScroll()
 }
 
-// SelectDown moves selection down with wraparound.
-func (p *picker) SelectDown() {
+// selectDown moves selection down with wraparound.
+func (p *picker) selectDown() {
 	if len(p.filtered) == 0 {
 		return
 	}
@@ -120,15 +104,10 @@ func (p *picker) SelectDown() {
 }
 
 func (p *picker) adjustScroll() {
-	if p.selected < p.scrollOff {
-		p.scrollOff = p.selected
-	} else if p.selected >= p.scrollOff+p.config.MaxVisible {
-		p.scrollOff = p.selected - p.config.MaxVisible + 1
-	}
+	p.scrollOff = visibleStart(p.scrollOff, p.selected, p.maxVisible, len(p.filtered))
 }
 
-// Reset clears the picker state.
-func (p *picker) Reset() {
+func (p *picker) reset() {
 	p.query = ""
 	p.filtered = p.items
 	p.matches = nil
@@ -136,8 +115,8 @@ func (p *picker) Reset() {
 	p.scrollOff = 0
 }
 
-// Selected returns the currently selected item.
-func (p *picker) Selected() (ui.PickerItem, bool) {
+// selectedItem returns the currently selected item.
+func (p *picker) selectedItem() (ui.PickerItem, bool) {
 	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {
 		return ui.PickerItem{}, false
 	}
@@ -146,7 +125,7 @@ func (p *picker) Selected() (ui.PickerItem, bool) {
 
 // resultHeight excludes the query and decoration owned by the input widget.
 func (p *picker) resultHeight() int {
-	return max(1, min(len(p.filtered), p.config.MaxVisible))
+	return max(1, min(len(p.filtered), p.maxVisible))
 }
 
 func (p *picker) resultRows(width, height int) []string {
@@ -155,7 +134,7 @@ func (p *picker) resultRows(width, height int) []string {
 	}
 	rows := make([]string, height)
 	if len(p.filtered) == 0 {
-		rows[0] = clipRow(p.styles.Muted.Render("  "+text.VisualizeTerminalControls(p.config.EmptyText, false)), width)
+		rows[0] = clipRow(p.styles.muted.Render("  No matches"), width)
 		return rows
 	}
 	visible := min(height, len(p.filtered))
@@ -164,7 +143,7 @@ func (p *picker) resultRows(width, height int) []string {
 		index := start + n
 		var positions []int
 		if index < len(p.matches) {
-			positions = p.matches[index].Positions
+			positions = p.matches[index].positions
 		}
 		rows[n] = p.renderItem(p.filtered[index], width, index == p.selected, positions)
 	}
@@ -172,7 +151,7 @@ func (p *picker) resultRows(width, height int) []string {
 }
 
 func (p *picker) queryLine(width int) string {
-	field, _ := queryField(p.styles.Muted, text.VisualizeTerminalControls(p.config.Header, false), p.query, width)
+	field, _ := queryField(p.styles.muted, text.VisualizeTerminalControls(p.header, false), p.query, width)
 	return field
 }
 
@@ -203,5 +182,5 @@ func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matche
 			row.write(string(r), item.MatchDesc && matchSet[descOffset+idx])
 		}
 	}
-	return row.String(width)
+	return row.render(width)
 }

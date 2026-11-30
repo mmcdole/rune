@@ -83,7 +83,7 @@ func TestThrottledChangesRenderOnce(t *testing.T) {
 		setPromptMsg("prompt-text"),
 		commitPromptMsg("committed-prompt"),
 		setInputMsg{text: "typed-draft"},
-		paneWriteMsg{Name: "unplaced", Text: "pane-row"},
+		paneWriteMsg{name: "unplaced", text: "pane-row"},
 		updateBarsMsg{},
 	} {
 		if _, cmd := m.Update(msg); cmd != nil {
@@ -144,7 +144,7 @@ func TestThrottleNeverShowsStaleGeometry(t *testing.T) {
 	m.Update(renderTick{})
 	assertExactBlock(t, m.View().Content, 40, 12)
 
-	m.Update(paneClearMsg{Name: ui.OutputPaneName})
+	m.Update(paneClearMsg{name: ui.OutputPaneName})
 	m.Update(renderTick{})
 	if strings.Contains(m.View().Content, "first-visible") {
 		t.Fatal("clear left dirty rows on screen")
@@ -367,7 +367,7 @@ func BenchmarkScreen(b *testing.B) {
 	for i := range 200 {
 		line := fmt.Sprintf("\x1b[32mline %d\x1b[0m some \x1b[1;31mcolored\x1b[0m output that is long enough to be realistic", i)
 		m.Update(printLineMsg(line))
-		m.Update(paneWriteMsg{Name: "chat", Text: line})
+		m.Update(paneWriteMsg{name: "chat", text: line})
 	}
 	m.Update(setPromptMsg("HP:100 >"))
 	b.ReportAllocs()

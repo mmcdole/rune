@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mmcdole/rune/input"
-	"github.com/mmcdole/rune/network"
 	runetext "github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
@@ -37,13 +36,13 @@ func TestInputRewriteControlsEchoHistoryAndDispatch(t *testing.T) {
 		NextDraft:  "north",
 	})
 
-	if got := s.GetInput(); got != "north" {
+	if got := s.currentInput; got != "north" {
 		t.Fatalf("retained editor draft = %q, want authored text", got)
 	}
 	if got := net.drainSent(); !slices.Equal(got, []string{"east"}) {
 		t.Fatalf("wire submission = %q, want rewritten text", got)
 	}
-	if got := s.GetHistoryEntries(); !slices.Equal(got, []input.Submission{input.Command("east")}) {
+	if got := s.historyEntries; !slices.Equal(got, []input.Submission{input.Command("east")}) {
 		t.Fatalf("history = %+v, want rewritten submission", got)
 	}
 	echoed := uiMock.drainEchoed()
@@ -74,7 +73,7 @@ func TestConsumedInputHasNoEchoHistoryOrDispatch(t *testing.T) {
 	if sent := net.drainSent(); len(sent) != 0 {
 		t.Fatalf("consumed input sent %q", sent)
 	}
-	if history := s.GetHistoryEntries(); len(history) != 0 {
+	if history := s.historyEntries; len(history) != 0 {
 		t.Fatalf("consumed input entered history: %+v", history)
 	}
 	if echoed := uiMock.drainEchoed(); len(echoed) != 0 {
@@ -102,7 +101,7 @@ func TestControlCommandRewriteHasNoEchoHistoryOrDispatch(t *testing.T) {
 	if sent := net.drainSent(); len(sent) != 0 {
 		t.Fatalf("structured command rewrite sent %q", sent)
 	}
-	if history := s.GetHistoryEntries(); len(history) != 0 {
+	if history := s.historyEntries; len(history) != 0 {
 		t.Fatalf("structured command rewrite entered history: %+v", history)
 	}
 	if echoed := uiMock.drainEchoed(); len(echoed) != 0 {
@@ -134,10 +133,10 @@ func TestSubmissionEventAppliesNextDraftBeforeInputHooks(t *testing.T) {
 		NextDraft:  "café",
 	})
 
-	if got := s.GetInput(); got != "café" {
+	if got := s.currentInput; got != "café" {
 		t.Fatalf("input after accepted submission = %q, want retained draft", got)
 	}
-	if got := s.InputGetCursor(); got != len("café") {
+	if got := s.currentCursor; got != len("café") {
 		t.Fatalf("cursor after accepted submission = %d, want end", got)
 	}
 	assertSessionLua(t, s.engine, `
@@ -166,7 +165,7 @@ func TestVerbatimSubmissionPreservesPhysicalLines(t *testing.T) {
 		}
 	}
 
-	if history := s.GetHistoryEntries(); len(history) != 1 || history[0] != input.Verbatim(strings.Join(want, "\n")) {
+	if history := s.historyEntries; len(history) != 1 || history[0] != input.Verbatim(strings.Join(want, "\n")) {
 		t.Fatalf("structured history = %+v, want one verbatim submission", history)
 	}
 	echoed := uiMock.drainEchoed()
@@ -217,7 +216,7 @@ func TestCommandBatchProcessesLinesAndKeepsHistory(t *testing.T) {
 	if got := net.drainSent(); !slices.Equal(got, []string{"answer 42", "answer 42", "look"}) {
 		t.Fatalf("batch output = %q", got)
 	}
-	if got := s.GetHistoryEntries(); !slices.Equal(got, []input.Submission{input.Command(strings.Join(input.Command(source).Lines(), "\n"))}) {
+	if got := s.historyEntries; !slices.Equal(got, []input.Submission{input.Command(strings.Join(input.Command(source).Lines(), "\n"))}) {
 		t.Fatalf("history = %+v", got)
 	}
 	if got := uiMock.drainEchoed(); len(got) != 4 {
@@ -268,7 +267,7 @@ func TestSubmissionProcessesEachLineBeforeTheNextHook(t *testing.T) {
 			}
 			assertSessionLua(t, s.engine, `assert(table.concat(seen, "|") == "input:first|echo:first!|dispatch:first!|input:skip|input:last|echo:last!|dispatch:last!")`)
 			want := []input.Submission{{Text: "first!\nlast!", Mode: mode}}
-			if got := s.GetHistoryEntries(); !slices.Equal(got, want) {
+			if got := s.historyEntries; !slices.Equal(got, want) {
 				t.Fatalf("history = %+v", got)
 			}
 		})
@@ -287,13 +286,13 @@ func TestEarlierCommandCanInstallHookForFollowingLines(t *testing.T) {
 func TestHistoryExpansionSeesScriptHistoryAdditions(t *testing.T) {
 	s, net, _ := newTestSession(t)
 	net.connected = true
-	s.AddToHistory("look")
+	s.addHistorySubmission(input.Command("look"))
 	submitTestSubmission(s, input.Command("/lua rune.history.add('score')\n!\n!missing\nnorth\n!"))
 	if got := net.drainSent(); !slices.Equal(got, []string{"score", "north", "score"}) {
 		t.Fatalf("sent %q", got)
 	}
 	want := []input.Submission{input.Command("look"), input.Command("score"), input.Command("/lua rune.history.add('score')\nscore\nnorth\nscore")}
-	if got := s.GetHistoryEntries(); !slices.Equal(got, want) {
+	if got := s.historyEntries; !slices.Equal(got, want) {
 		t.Fatalf("history = %+v", got)
 	}
 }
@@ -332,7 +331,7 @@ func TestLargeInputRewritesReachDispatchAndHistory(t *testing.T) {
 	if got := net.drainSent(); !slices.Equal(got, want) {
 		t.Fatalf("large rewrites sent %d lines", len(got))
 	}
-	if got := s.GetHistoryEntries(); len(got) != 1 || got[0].Text != strings.Join(want, "\n") {
+	if got := s.historyEntries; len(got) != 1 || got[0].Text != strings.Join(want, "\n") {
 		t.Fatal("history did not preserve large rewrites")
 	}
 }
@@ -414,7 +413,7 @@ func TestCommandBatchContinuesAfterCommandErrors(t *testing.T) {
 func TestCommandBatchHooksAndHistoryExpansion(t *testing.T) {
 	s, net, _ := newTestSession(t)
 	net.connected = true
-	s.AddToHistory("look\nscore\n/echo ignored")
+	s.addHistorySubmission(input.Command("look\nscore\n/echo ignored"))
 	if err := s.engine.DoString("batch hooks", `
 		seen = {}
 		rune.hooks.on("input", function(line, context)
@@ -448,7 +447,7 @@ func TestHistoryReplaySelectsPhysicalLine(t *testing.T) {
 			net.connected = true
 			submitTestSubmission(s, input.Command(tt.previous))
 			net.drainSent()
-			if got := s.GetHistoryEntries(); !slices.Equal(got, []input.Submission{input.Command(tt.previous)}) {
+			if got := s.historyEntries; !slices.Equal(got, []input.Submission{input.Command(tt.previous)}) {
 				t.Fatalf("history = %+v, want whole submission", got)
 			}
 			submitTestSubmission(s, input.Command(tt.command))
@@ -505,7 +504,7 @@ func TestSubmissionStopsAfterInputHookDeadline(t *testing.T) {
 	if got := net.drainSent(); !slices.Equal(got, []string{"first"}) {
 		t.Fatalf("sends after deadline = %q", got)
 	}
-	if got := s.GetHistoryEntries(); !slices.Equal(got, []input.Submission{input.Command("first")}) {
+	if got := s.historyEntries; !slices.Equal(got, []input.Submission{input.Command("first")}) {
 		t.Fatalf("history after deadline = %+v", got)
 	}
 	printed := display.drainPrinted()
@@ -541,11 +540,7 @@ func TestHiddenInputStaysOutOfCompletionAndHistory(t *testing.T) {
 			s, net, _ := newTestSession(t)
 			net.connected = true
 			if hidden {
-				serverBatch(s, network.TelnetEvent{
-					Kind:    network.TelnetEventNegotiation,
-					Command: network.CmdWILL,
-					Option:  network.OptEcho,
-				})
+				serverWire(s, []byte{bIAC, bWILL, optEcho})
 			}
 			assertSessionLua(t, s.engine, `
 				seen_hidden = nil
@@ -585,13 +580,9 @@ func TestHiddenInputStaysOutOfCompletionAndHistory(t *testing.T) {
 func TestHiddenInputSkipsCommandSyntaxAndDoesNotLeak(t *testing.T) {
 	s, net, uiMock := newTestSession(t)
 	net.connected = true
-	s.AddToHistory("look")
+	s.addHistorySubmission(input.Command("look"))
 	assertSessionLua(t, s.engine, `rune.alias.exact("secret", "expanded")`)
-	serverBatch(s, network.TelnetEvent{
-		Kind:    network.TelnetEventNegotiation,
-		Command: network.CmdWILL,
-		Option:  network.OptEcho,
-	})
+	serverWire(s, []byte{bIAC, bWILL, optEcho})
 	uiMock.drainPrinted()
 
 	passwords := []string{"!mysecret", "!!", "a;b", "#2pass", "secret", "/notacommand"}

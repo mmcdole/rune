@@ -3,8 +3,6 @@ package session
 import (
 	"slices"
 	"testing"
-
-	"github.com/mmcdole/rune/network"
 )
 
 func TestSuccessfulSendFinishesPartialLineAndFlushesSpan(t *testing.T) {
@@ -25,7 +23,7 @@ func TestSuccessfulSendFinishesPartialLineAndFlushesSpan(t *testing.T) {
 	serverData(s, "Tundra tells you: meet me at the")
 	uiMock.drainPrompts()
 
-	if err := s.Send("look"); err != nil {
+	if err := s.send("look"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,10 +134,7 @@ func TestConfirmedPromptSpanConnectionChangeStopsPromptDispatch(t *testing.T) {
 	}
 
 	completeLine(s, "Story: unfinished")
-	serverBatch(s,
-		network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("HP>")},
-		network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-	)
+	serverWire(s, append([]byte("HP>"), bIAC, bGA))
 
 	if net.connected {
 		t.Fatal("span action did not disconnect")
@@ -178,7 +173,7 @@ func TestFailedSendLeavesPartialLineOpen(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	serverData(s, "User")
 	uiMock.drainPrompts()
-	if err := s.Send("player"); err == nil {
+	if err := s.send("player"); err == nil {
 		t.Fatal("send while disconnected succeeded")
 	}
 	serverData(s, "name:")
@@ -198,7 +193,7 @@ func TestGMCPSendDoesNotFinishPartialLine(t *testing.T) {
 	serverData(s, "User")
 	uiMock.drainPrompts()
 
-	if err := s.GMCPSend("Core.Hello", `{}`); err != nil {
+	if err := s.gmcpSend("Core.Hello", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	serverData(s, "name:")
@@ -227,7 +222,7 @@ func TestSuccessfulSendWithoutPartialLineDoesNotFlushOpenSpan(t *testing.T) {
 	}
 
 	completeLine(s, "Story: unfinished")
-	if err := s.Send("look"); err != nil {
+	if err := s.send("look"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.engine.DoString("assert", `assert(fired == 0, "unrelated send flushed span")`); err != nil {

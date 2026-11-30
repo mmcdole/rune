@@ -35,22 +35,12 @@ end
 
 -- Navigation
 
-local history_state = {
-    index = 0,      -- 0 = at draft, 1..n = position in history (1 = newest)
-    draft = { text = "", mode = "command" },
-}
-
-local function command_entry(text)
-    return { text = text, mode = "command" }
-end
-
-local function restore_history_entry(entry)
-    rune._input.restore(entry.text, entry.mode)
-end
+local index = 0 -- 0 = at draft, 1..n = position in history (1 = newest)
+local draft = ""
 
 local function history_reset()
-    history_state.index = 0
-    history_state.draft = command_entry("")
+    index = 0
+    draft = ""
 end
 
 -- Entries are found in Go one at a time (rune._history.find), so Up and
@@ -59,34 +49,33 @@ end
 -- The input still shows the entry at the current position: not edited,
 -- cleared, or trimmed out of history since it was restored.
 local function at_current_entry()
-    local pos, text = rune._history.find("", history_state.index, 1)
+    local pos, text = rune._history.find("", index, 1)
     return pos ~= nil and rune.input.get() == text
 end
 
 local function history_up()
     -- If input was externally modified (Ctrl+C, manual edit), reset state
-    if history_state.index > 0 and not at_current_entry() then
+    if index > 0 and not at_current_entry() then
         history_reset()
     end
 
     -- Save draft on first navigation
-    if history_state.index == 0 then
-        history_state.draft = command_entry(rune.input.get())
+    if index == 0 then
+        draft = rune.input.get()
     end
 
     -- Search backwards from the current position for the next entry that
     -- starts with the draft (an empty draft matches every entry). No match,
     -- or already at the oldest: stay where we are.
-    local pos, text, mode = rune._history.find(
-        history_state.draft.text, history_state.index + 1, 1)
+    local pos, text, mode = rune._history.find(draft, index + 1, 1)
     if pos then
-        history_state.index = pos
+        index = pos
         rune._input.restore(text, mode)
     end
 end
 
 local function history_down()
-    if history_state.index == 0 then
+    if index == 0 then
         return -- Already at draft
     end
 
@@ -98,14 +87,13 @@ local function history_down()
 
     -- Search forwards for the next newer entry that starts with the draft
     -- (an empty draft matches every entry). None left: back to the draft.
-    local pos, text, mode = rune._history.find(
-        history_state.draft.text, history_state.index - 1, -1)
+    local pos, text, mode = rune._history.find(draft, index - 1, -1)
     if pos then
-        history_state.index = pos
+        index = pos
         rune._input.restore(text, mode)
     else
-        history_state.index = 0
-        restore_history_entry(history_state.draft)
+        index = 0
+        rune._input.restore(draft, "command")
     end
 end
 
@@ -120,7 +108,7 @@ rune.bind("down", history_down)
 -- return to the draft that was present before the picker opened.
 rune.bind("ctrl+r", function()
     local history = rune._history.entries()
-    local draft = rune.input.get()
+    local saved_draft = rune.input.get()
 
     -- Reverse history for display (newest first).
     local items = {}
@@ -136,13 +124,13 @@ rune.bind("ctrl+r", function()
     rune.ui.picker.show({
         title = "History",
         items = items,
-        on_select = function(index)
-            local history_index = tonumber(index)
+        on_select = function(value)
+            local history_index = tonumber(value)
             local entry = history[history_index]
             if entry then
-                history_state.index = #history - history_index + 1
-                history_state.draft = command_entry(draft)
-                restore_history_entry(entry)
+                index = #history - history_index + 1
+                draft = saved_draft
+                rune._input.restore(entry.text, entry.mode)
             end
         end
     })

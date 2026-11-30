@@ -12,8 +12,6 @@ import (
 
 func TestAppearanceChangesReuseLayout(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
-	probe := &countedPane{namedPane: m.pane("chat")}
-	m.panes["chat"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(4)},
 		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
@@ -23,9 +21,9 @@ func TestAppearanceChangesReuseLayout(t *testing.T) {
 	for _, msg := range []tea.Msg{
 		printLineMsg("server text"), printLineMsg("local echo"),
 		setPromptMsg("HP>"), commitPromptMsg("HP>"),
-		paneWriteMsg{Name: "chat", Text: "chat message"},
-		paneReplaceMsg{Name: "chat", Text: "replacement"},
-		paneClearMsg{Name: "chat"},
+		paneWriteMsg{name: "chat", text: "chat message"},
+		paneReplaceMsg{name: "chat", text: "replacement"},
+		paneClearMsg{name: "chat"},
 		printLineMsg(strings.Repeat("history\n", 40)),
 		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5},
 		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollDown, lines: 2},
@@ -37,11 +35,11 @@ func TestAppearanceChangesReuseLayout(t *testing.T) {
 		updateConfigMsg{Mouse: true, Numpad: true},
 		renderTick{},
 	} {
-		probe.applications = 0
+		before := m.layouts
 		m.Update(msg)
 		view := m.View()
-		if probe.applications != 0 {
-			t.Fatalf("%T resized unchanged widgets %d times", msg, probe.applications)
+		if m.layouts != before {
+			t.Fatalf("%T resized unchanged widgets %d times", msg, m.layouts-before)
 		}
 		// Reusing geometry must paint exactly the same screen as a fresh
 		// layout, including changed labels and erased pane content.
@@ -71,17 +69,17 @@ func TestContentSizedPaneGrowsAndShrinks(t *testing.T) {
 				{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
 			}})
 			before := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
-			m.Update(paneWriteMsg{Name: "chat", Text: "one\ntwo\nthree"})
+			m.Update(paneWriteMsg{name: "chat", text: "one\ntwo\nthree"})
 			after := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
 			if after <= before {
 				t.Fatalf("auto-sized content did not grow: before=%d after=%d", before, after)
 			}
-			m.Update(paneReplaceMsg{Name: "chat", Text: "replacement"})
+			m.Update(paneReplaceMsg{name: "chat", text: "replacement"})
 			replaced := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
 			if replaced >= after || !strings.Contains(m.View().Content, "replacement") {
 				t.Fatalf("replacement did not shrink and repaint the pane: height=%d, previous=%d", replaced, after)
 			}
-			m.Update(paneClearMsg{Name: "chat"})
+			m.Update(paneClearMsg{name: "chat"})
 			cleared := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
 			if cleared != before || strings.Contains(m.View().Content, "replacement") {
 				t.Fatalf("clear did not restore the empty pane: height=%d, want=%d", cleared, before)
@@ -113,7 +111,7 @@ func TestUnchangedMessagesDoNotScheduleRender(t *testing.T) {
 
 func TestLayoutChangeErasesRemovedPane(t *testing.T) {
 	m := renderFixture(80, 24, true)
-	m.Update(paneReplaceMsg{Name: "chat", Text: "REMOVED-PANE"})
+	m.Update(paneReplaceMsg{name: "chat", text: "REMOVED-PANE"})
 	if !strings.Contains(m.View().Content, "REMOVED-PANE") {
 		t.Fatal("setup did not render the pane")
 	}
@@ -134,19 +132,15 @@ func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
 			{"echo", printLineMsg("local echo"), false},
 			{"prompt", setPromptMsg("HP>"), false},
 			{"commit", commitPromptMsg("HP>"), false},
-			{"auto", paneWriteMsg{Name: "chat", Text: "one\ntwo\nthree"}, true},
-			{"replace_auto", paneReplaceMsg{Name: "chat", Text: "replacement"}, true},
-			{"clear_auto", paneClearMsg{Name: "chat"}, true},
-			{"hidden", paneWriteMsg{Name: "hidden", Text: "one\ntwo"}, false},
-			{"replace_hidden", paneReplaceMsg{Name: "hidden", Text: "replacement"}, false},
-			{"clear_hidden", paneClearMsg{Name: "hidden"}, false},
+			{"auto", paneWriteMsg{name: "chat", text: "one\ntwo\nthree"}, true},
+			{"replace_auto", paneReplaceMsg{name: "chat", text: "replacement"}, true},
+			{"clear_auto", paneClearMsg{name: "chat"}, true},
+			{"hidden", paneWriteMsg{name: "hidden", text: "one\ntwo"}, false},
+			{"replace_hidden", paneReplaceMsg{name: "hidden", text: "replacement"}, false},
+			{"clear_hidden", paneClearMsg{name: "hidden"}, false},
 		} {
 			t.Run(fmt.Sprintf("%s/nested=%t", tc.name, nested), func(t *testing.T) {
 				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
-				// A fixed neighbour remains measurable when clearing the
-				// auto pane leaves it with an empty content rectangle.
-				probe := &countedPane{namedPane: m.pane("fixed")}
-				m.panes["fixed"] = probe
 				auto := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize()}
 				if nested {
 					auto.Size = ui.Fraction(1)
@@ -156,9 +150,9 @@ func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
 					{Type: ui.LayoutTypePane, Name: "fixed", Size: ui.Cells(3)},
 					auto, {Type: ui.LayoutTypePane, Name: ui.OutputPaneName}, {Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
 				}})
-				probe.applications = 0
+				before := m.layouts
 				m.Update(tc.msg)
-				if got := probe.applications > 0; got != tc.want {
+				if got := m.layouts > before; got != tc.want {
 					t.Fatalf("layout applied = %t, want %t", got, tc.want)
 				}
 			})
@@ -170,8 +164,6 @@ func TestInputNavigationReusesLayout(t *testing.T) {
 	for _, mode := range []string{"normal", "draft", "picker", "search"} {
 		t.Run(mode, func(t *testing.T) {
 			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 16)
-			probe := &countedPane{namedPane: m.pane("probe")}
-			m.panes["probe"] = probe
 			setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 				{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
 				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
@@ -184,14 +176,14 @@ func TestInputNavigationReusesLayout(t *testing.T) {
 			case "draft":
 				m.Update(setInputMsg{text: strings.Repeat("one two three\n", 20)})
 			case "picker":
-				m.Update(showPickerMsg{options: ui.PickerOptions{Items: pickerTestItems}})
+				m.Update(showPickerMsg{Items: pickerTestItems})
 			case "search":
-				m.Update(showSearchMsg{options: ui.SearchOptions{Query: "north"}})
+				m.Update(showSearchMsg{Query: "north"})
 			}
 			for _, key := range []rune{tea.KeyLeft, tea.KeyRight, tea.KeyUp, tea.KeyDown, tea.KeyF12} {
-				probe.applications = 0
+				before := m.layouts
 				m.Update(keyPress(key))
-				if probe.applications != 0 {
+				if m.layouts != before {
 					t.Fatalf("%v rebuilt layout", key)
 				}
 				view := m.View().Content
@@ -221,9 +213,9 @@ func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 				ctrlPress(tea.KeyEnd), keyPress(tea.KeyUp), keyPress(tea.KeyUp),
 				inputSetCursorMsg{pos: 0}, keyPress(tea.KeyDown), keyPress(tea.KeyUp),
 				keyPress(tea.KeyBackspace), keyPress(tea.KeyEsc), keyPress(tea.KeyEsc),
-				showPickerMsg{options: ui.PickerOptions{Items: pickerTestItems}}, textPress("disconnect"),
+				showPickerMsg{Items: pickerTestItems}, textPress("disconnect"),
 				keyPress(tea.KeyBackspace), keyPress(tea.KeyEsc),
-				showSearchMsg{options: ui.SearchOptions{Query: "north"}}, keyPress(tea.KeyUp),
+				showSearchMsg{Query: "north"}, keyPress(tea.KeyUp),
 				textPress(" missing"), keyPress(tea.KeyEsc),
 			}
 			for _, msg := range messages {
@@ -242,8 +234,6 @@ func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 
 func TestBarTextReusesLayoutAndVisibilityResizes(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 16)
-	probe := &countedPane{namedPane: m.pane("probe")}
-	m.panes["probe"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
 		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
@@ -263,9 +253,9 @@ func TestBarTextReusesLayoutAndVisibilityResizes(t *testing.T) {
 		{updateBarsMsg{"status": {Left: "back"}}, true},
 		{updateBarsMsg{}, true},
 	} {
-		probe.applications = 0
+		before := m.layouts
 		m.Update(tc.content)
-		if got := probe.applications > 0; got != tc.layout {
+		if got := m.layouts > before; got != tc.layout {
 			t.Fatalf("%v: layout = %t, want %t", tc.content, got, tc.layout)
 		}
 		view := m.View().Content

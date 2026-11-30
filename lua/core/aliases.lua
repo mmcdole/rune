@@ -2,12 +2,12 @@
 -- Match typed commands and expand or handle them.
 --
 -- Pure Lua; the regex engine is Go's (rune.regex). Input dispatch
--- (input.lua) calls rune.alias.process on every command.
+-- (input.lua) calls rune.alias._process on every command.
 --
 -- API:
 --   rune.alias.exact(phrase, action, opts?)   -- a literal command phrase
 --   rune.alias.regex(pattern, action, opts?)  -- Go regexp on the whole line
---   rune.alias.process(input)                 -- internal: processed, result
+--   rune.alias._process(input)                -- internal: processed, result
 --   rune.alias.list()                         -- exact first, then regex
 --   + shared management (get, enable, disable, toggle, remove, count,
 --     clear, remove_group); see registry.lua
@@ -81,7 +81,7 @@ local function unindex_exact(data)
     data._exact_words = nil
 end
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "alias",
     options = { priority = "number", once = "boolean" },
     on_add = function(data)
@@ -112,7 +112,7 @@ end
 
 -- Public API
 
-rune.alias = registry:expose({})
+rune.alias = registry:expose()
 
 -- Match a literal command phrase. Whitespace separates words rather
 -- than being part of the phrase, matching the input parser's behavior.
@@ -176,11 +176,8 @@ local function fire(data, input, arg, field, expansion)
     if type(data.action) == "function" then
         local ctx = { line = input, name = data.name, group = data.group, type = "alias" }
         ctx[field] = arg
-        local ok, value = registry:call(data, arg, ctx)
-        result = nil
-        if ok then
-            result = value
-        end
+        local _, value = registry:call(data, arg, ctx)
+        result = value
     end
     if data.once then
         data._handle:remove()
@@ -193,7 +190,7 @@ end
 -- If processed is true and result is nil, input was consumed by function alias
 -- If processed is true and result is string, use result as new input
 -- If processed is false, no alias matched
-function rune.alias.process(input)
+function rune.alias._process(input)
     -- First walk the exact-alias trie: a named phrase beats a pattern that
     -- happens to match it. Retaining the last active candidate makes the
     -- most specific (longest) phrase win.
@@ -232,7 +229,7 @@ function rune.alias.process(input)
             if matches then
                 local expansion
                 if type(data.action) == "string" then
-                    expansion = rune.substitute_captures(data.action, matches)
+                    expansion = rune._substitute_captures(data.action, matches)
                 end
                 return fire(data, input, matches, "matches", expansion)
             end
@@ -246,10 +243,10 @@ end
 
 -- /aliases - List all aliases
 rune.command.add("aliases", function()
-    rune.registry._print_list("Aliases", rune.alias.list(), function(a)
+    rune._registry.print_list("Aliases", rune.alias.list(), function(a)
         -- An exact alias is named for its phrase, already in the match column.
         local name = (a.name and a.name ~= a.match) and (" " .. gray("name:") .. a.name) or ""
         return string.format("%-8s %s %s %s%s%s", a.mode, yellow('"' .. a.match .. '"'),
-            gray("->"), a.value, name, rune.registry._flags(a.once and "once"))
+            gray("->"), a.value, name, rune._registry.flags(a.once and "once"))
     end)
 end, "List all aliases")

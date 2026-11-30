@@ -1,34 +1,25 @@
 package tui
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 )
 
 // fuzzyMatch represents a scored fuzzy match result.
 type fuzzyMatch struct {
-	Index     int    // Original index in input slice
-	Text      string // The matched text
-	Score     int    // Match quality (higher = better)
-	Positions []int  // Matched character positions (for highlighting)
+	index     int   // Original index in input slice
+	score     int   // Match quality (higher = better)
+	positions []int // Matched character positions (for highlighting)
 }
 
 // fuzzyFilter filters and ranks items by fuzzy match quality against pattern.
-// Returns matches sorted by score (best first). Empty pattern returns all items.
+// Returns matches sorted by score (best first).
 //
 // Pattern is split on spaces - each term must match (AND logic), but order doesn't matter.
 // This matches fzf behavior: "test this" matches "this is a test".
 func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
-	if pattern == "" {
-		// No pattern - return all items with zero score, original order
-		matches := make([]fuzzyMatch, len(items))
-		for i, item := range items {
-			matches[i] = fuzzyMatch{Index: i, Text: item, Score: 0}
-		}
-		return matches
-	}
-
 	// Split pattern into terms (fzf-style: space separates AND terms)
 	terms := strings.Fields(pattern)
 
@@ -37,20 +28,19 @@ func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
 		score, positions := fuzzyScoreMulti(terms, item)
 		if score > 0 {
 			matches = append(matches, fuzzyMatch{
-				Index:     i,
-				Text:      item,
-				Score:     score,
-				Positions: positions,
+				index:     i,
+				score:     score,
+				positions: positions,
 			})
 		}
 	}
 
 	// Sort by score descending, then by original index for stability
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].Score != matches[j].Score {
-			return matches[i].Score > matches[j].Score
+	slices.SortStableFunc(matches, func(a, b fuzzyMatch) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
 		}
-		return matches[i].Index < matches[j].Index
+		return cmp.Compare(a.index, b.index)
 	})
 
 	return matches
@@ -88,7 +78,7 @@ func fuzzyScoreMulti(terms []string, text string) (int, []int) {
 	}
 
 	// Sort positions for consistent highlighting
-	sort.Ints(allPositions)
+	slices.Sort(allPositions)
 
 	return totalScore, allPositions
 }

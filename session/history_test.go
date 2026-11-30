@@ -1,6 +1,8 @@
 package session
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/mmcdole/rune/input"
@@ -8,26 +10,32 @@ import (
 
 func TestHistoryDedupAndTrim(t *testing.T) {
 	s, _, _ := newTestSession(t)
-	s.historyLimit = 3
+	host := luaHost{s}
 
 	for _, cmd := range []string{"a", "a", "b", "", "c", "d"} {
-		s.AddToHistory(cmd)
+		host.AddToHistory(cmd)
 	}
-	got := s.GetHistoryEntries()
-	want := []input.Submission{input.Command("b"), input.Command("c"), input.Command("d")}
-	if len(got) != len(want) {
+	want := []input.Submission{input.Command("a"), input.Command("b"), input.Command("c"), input.Command("d")}
+	if got := host.GetHistoryEntries(); !slices.Equal(got, want) {
 		t.Fatalf("history = %v, want %v", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("history = %v, want %v", got, want)
-		}
+
+	s.historyEntries = nil
+	for i := range historyLimit + 5 {
+		host.AddToHistory(fmt.Sprintf("cmd-%d", i))
+	}
+	got := host.GetHistoryEntries()
+	if len(got) != historyLimit {
+		t.Fatalf("trimmed history len = %d, want %d", len(got), historyLimit)
+	}
+	if got[0] != input.Command("cmd-5") || got[len(got)-1] != input.Command(fmt.Sprintf("cmd-%d", historyLimit+4)) {
+		t.Fatalf("trimmed history bounds = [%v .. %v]", got[0], got[len(got)-1])
 	}
 }
 
 func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 	s, _, _ := newTestSession(t)
-	s.historyLimit = 4
+	host := luaHost{s}
 
 	for _, entry := range []input.Submission{
 		input.Command("same"),
@@ -44,7 +52,7 @@ func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 		input.Verbatim("same"),
 		input.Command("next"),
 	}
-	got := s.GetHistoryEntries()
+	got := host.GetHistoryEntries()
 	if len(got) != len(want) {
 		t.Fatalf("structured history = %+v, want %+v", got, want)
 	}
@@ -56,7 +64,7 @@ func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 
 	// Callers receive a copy, not Session's canonical backing slice.
 	got[0] = input.Command("mutated")
-	if s.GetHistoryEntries()[0].Text != "same" {
+	if host.GetHistoryEntries()[0].Text != "same" {
 		t.Fatal("GetHistoryEntries exposed mutable Session storage")
 	}
 }

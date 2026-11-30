@@ -186,34 +186,34 @@ func TestHomeEndEditInputWhileCtrlVariantsScroll(t *testing.T) {
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
 	m = next.(*model)
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("Home scrolled the output window instead of reaching the input")
 	}
-	if pos := m.inputCtl.input.Position(); pos != 0 {
+	if pos := m.inputCtl.input.position(); pos != 0 {
 		t.Fatalf("Home left cursor at %d, want 0", pos)
 	}
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
 	m = next.(*model)
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("End scrolled the output window instead of reaching the input")
 	}
-	if pos := m.inputCtl.input.Position(); pos != len(typed) {
+	if pos := m.inputCtl.input.position(); pos != len(typed) {
 		t.Fatalf("End left cursor at %d, want %d", pos, len(typed))
 	}
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyHome, Mod: tea.ModCtrl})
 	m = next.(*model)
-	if m.output.Live() {
+	if m.output.live {
 		t.Fatal("Ctrl+Home did not scroll the output window to the top")
 	}
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd, Mod: tea.ModCtrl})
 	m = next.(*model)
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("Ctrl+End did not return the output window to live")
 	}
-	if got := m.inputCtl.input.Value(); got != typed {
+	if got := m.inputCtl.input.value(); got != typed {
 		t.Fatalf("input draft = %q, want %q", got, typed)
 	}
 }

@@ -15,11 +15,11 @@ func TestDraftEditorLabelsPrioritizeEssentialActions(t *testing.T) {
 	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
 		t.Run(mode.String(), func(t *testing.T) {
 			in := newTestInput(100)
-			in.OpenDraftEditor("first\nsecond", 0)
-			in.SetSubmissionMode(mode)
+			in.openDraftEditor("first\nsecond", 0)
+			in.setSubmissionMode(mode)
 			for _, width := range []int{32, 40, 60, 80, 100} {
 				t.Run(fmt.Sprint(width), func(t *testing.T) {
-					in.SetSize(width, in.MeasureHeight(width, 100))
+					in.setSize(width, in.measureHeight(width, 100))
 					labels := inputLabels(in)
 					if !strings.Contains(labels, "Enter ") || !strings.Contains(labels, "Ctrl+J newline") {
 						t.Fatalf("essential editing hints missing at width %d: %q", width, labels)
@@ -51,7 +51,7 @@ func TestDraftEditorLabelsPrioritizeEssentialActions(t *testing.T) {
 
 func TestDraftEditorLabelsStayCompleteAndInsideTheirRules(t *testing.T) {
 	in := newTestInput(100)
-	in.OpenDraftEditor("first\nsecond", 0)
+	in.openDraftEditor("first\nsecond", 0)
 	complete := map[string]bool{
 		"COMMAND": true, "VERBATIM": true, "COMMAND · 2 lines": true, "VERBATIM · 2 lines": true,
 		"Alt+V command": true, "Alt+V verbatim": true,
@@ -60,18 +60,18 @@ func TestDraftEditorLabelsStayCompleteAndInsideTheirRules(t *testing.T) {
 		"Esc again to discard": true, "Esc to discard": true,
 	}
 	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
-		in.SetSubmissionMode(mode)
+		in.setSubmissionMode(mode)
 		for _, confirmation := range []bool{false, true} {
 			in.discardPending = confirmation
 			for width := 1; width <= 120; width++ {
-				in.SetSize(width, in.MeasureHeight(width, 100))
+				in.setSize(width, in.measureHeight(width, 100))
 				ends := make(map[int]int)
-				for _, label := range in.Labels() {
-					if label.Position.X <= ends[label.Position.Y] || label.Position.X+ansi.StringWidth(label.Text) >= width {
-						t.Fatalf("overlapping/outside label at width %d: %+v", width, label)
+				for _, lbl := range in.labels() {
+					if lbl.position.X <= ends[lbl.position.Y] || lbl.position.X+ansi.StringWidth(lbl.text) >= width {
+						t.Fatalf("overlapping/outside label at width %d: %+v", width, lbl)
 					}
-					ends[label.Position.Y] = label.Position.X + ansi.StringWidth(label.Text)
-					value := strings.TrimSpace(text.StripANSI(label.Text))
+					ends[lbl.position.Y] = lbl.position.X + ansi.StringWidth(lbl.text)
+					value := strings.TrimSpace(text.StripANSI(lbl.text))
 					if complete[value] {
 						continue
 					}

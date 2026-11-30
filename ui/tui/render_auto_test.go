@@ -1,11 +1,13 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"fmt"
-	"github.com/mmcdole/rune/ui"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/mmcdole/rune/ui"
 )
 
 func autoLayoutFixture(kind string, draft int) *model {
@@ -25,9 +27,9 @@ func autoLayoutFixture(kind string, draft int) *model {
 	if _, err := ui.NormalizeLayoutTree(m.layout); err != nil {
 		panic(err)
 	}
-	m.pane("chat").Write("chat line")
+	m.pane("chat").write("chat line")
 	if draft > 0 {
-		m.input.SetValue(strings.Repeat("say This is an unchanged draft line.\n", draft))
+		m.input.setValue(strings.Repeat("say This is an unchanged draft line.\n", draft))
 	}
 	m.applyLayout()
 	m.render()
@@ -56,7 +58,7 @@ func TestLayoutChangeErasesUncoveredCells(t *testing.T) {
 	chat := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Border: ui.PaneBorderNone, Size: ui.Cells(10)}
 	input := ui.LayoutNode{Type: ui.LayoutTypeInput, Size: ui.Cells(3)}
 	m.layout.Root = ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{output, chat, input}}
-	m.pane("chat").Write(strings.Repeat("GAP-MARKER\n", 8))
+	m.pane("chat").write(strings.Repeat("GAP-MARKER\n", 8))
 	m.applyLayout()
 	m.render()
 	if !strings.Contains(m.View().Content, "GAP-MARKER") {

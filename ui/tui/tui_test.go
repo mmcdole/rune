@@ -108,8 +108,8 @@ func TestNormalizeEditorTextPreservesWhitespace(t *testing.T) {
 func TestReplacePaneQueuesOneMessage(t *testing.T) {
 	b := NewBubbleTeaUI()
 	b.ReplacePane("status", "HP 10\nMP 5")
-	if msg := <-b.msgQueue; msg != (paneReplaceMsg{Name: "status", Text: "HP 10\nMP 5"}) {
-		t.Fatalf("queued %#v, want one PaneReplaceMsg", msg)
+	if msg := <-b.msgQueue; msg != (paneReplaceMsg{name: "status", text: "HP 10\nMP 5"}) {
+		t.Fatalf("queued %#v, want one paneReplaceMsg", msg)
 	}
 	if got := len(b.msgQueue); got != 0 {
 		t.Fatalf("ReplacePane queued %d extra messages", got+1)

@@ -18,7 +18,7 @@ func TestOrderedPromptCommitThenLocalSubmissionOutput(t *testing.T) {
 	m = next.(*model)
 
 	wantScrollback(t, m, "HP>", "> /help", "local help")
-	if got := m.output.Prompt(); got != "" {
+	if got := m.output.prompt; got != "" {
 		t.Fatalf("prompt overlay = %q after commit, want empty", got)
 	}
 }
@@ -32,7 +32,7 @@ func TestPromptClearClearsOverlay(t *testing.T) {
 	m = next.(*model)
 
 	wantScrollback(t, m)
-	if got := m.output.Prompt(); got != "Username:" {
+	if got := m.output.prompt; got != "Username:" {
 		t.Fatalf("prompt overlay = %q, want %q", got, "Username:")
 	}
 
@@ -40,8 +40,8 @@ func TestPromptClearClearsOverlay(t *testing.T) {
 	m = next.(*model)
 
 	wantScrollback(t, m)
-	if m.output.Prompt() != "" {
-		t.Fatalf("prompt overlay = %q after clear, want empty", m.output.Prompt())
+	if m.output.prompt != "" {
+		t.Fatalf("prompt overlay = %q after clear, want empty", m.output.prompt)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestEchoExpandsPreservedTabsBeforeScrollback(t *testing.T) {
 	next, _ := m.Update(printLineMsg("> a\tb"))
 	m = next.(*model)
 
-	got := m.output.Scrollback().At(0)
+	got := m.output.scrollback.at(0)
 	if strings.ContainsRune(got, '\t') {
 		t.Fatalf("raw tab reached scrollback: %q", got)
 	}
@@ -121,8 +121,8 @@ func TestPrintedTabsAreExpanded(t *testing.T) {
 	next, _ := m.Update(printLineMsg("\tDead-file cleanup"))
 	m = next.(*model)
 	found := false
-	for i := 0; i < m.output.Scrollback().Count(); i++ {
-		row := m.output.Scrollback().At(i)
+	for i := 0; i < m.output.scrollback.len(); i++ {
+		row := m.output.scrollback.at(i)
 		if row == "        Dead-file cleanup" {
 			found = true
 		}
@@ -135,7 +135,7 @@ func TestPrintedTabsAreExpanded(t *testing.T) {
 	}
 	next, _ = m.Update(setPromptMsg("HP\t> "))
 	m = next.(*model)
-	if got := m.output.Prompt(); got != "HP      > " {
+	if got := m.output.prompt; got != "HP      > " {
 		t.Errorf("prompt = %q, want tab expanded", got)
 	}
 }

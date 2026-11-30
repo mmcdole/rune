@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,19 +20,19 @@ type rowMatcher func(stripped string) [][2]int
 // wraps: every occurrence in it is carried (and highlighted), and
 // navigation steps lines.
 type searchMatch struct {
-	Seq      uint64     // absolute line sequence number
-	Ranges   []colRange // occurrences as visible columns (output window splice)
-	ByteRuns [][2]int   // occurrences as byte offsets into Stripped (list render)
-	Stripped string     // ANSI-stripped line text
+	seq      uint64     // absolute line sequence number
+	ranges   []colRange // occurrences as visible columns (output window splice)
+	byteRuns [][2]int   // occurrences as byte offsets into stripped (list render)
+	stripped string     // ANSI-stripped line text
 }
 
-// Col is the line column of the first occurrence, where the output
+// col is the line column of the first occurrence, where the output
 // window centers a jump.
-func (m searchMatch) Col() int {
-	if len(m.Ranges) == 0 {
+func (m searchMatch) col() int {
+	if len(m.ranges) == 0 {
 		return 0
 	}
-	return m.Ranges[0].Start
+	return m.ranges[0].start
 }
 
 // substringMatcher builds the substring matcher: case-insensitive plain
@@ -139,7 +140,7 @@ func foldEq(a, b rune) bool {
 }
 
 func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, bool) {
-	row := buf.At(index)
+	row := buf.at(index)
 	stripped := row
 	if strings.IndexByte(row, 0x1b) >= 0 {
 		stripped = text.StripANSI(row)
@@ -149,30 +150,26 @@ func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, 
 		return searchMatch{}, false
 	}
 
-	m := searchMatch{Seq: buf.Seq(index), ByteRuns: runs, Stripped: stripped}
+	m := searchMatch{seq: buf.seq(index), byteRuns: runs, stripped: stripped}
 	for _, r := range runs {
 		// Columns measured the same way the output window splice cuts
 		// (ansi.StringWidth), so wide runes stay aligned.
 		start := ansi.StringWidth(stripped[:r[0]])
 		end := start + ansi.StringWidth(stripped[r[0]:r[1]])
-		m.Ranges = append(m.Ranges, colRange{Start: start, End: end})
+		m.ranges = append(m.ranges, colRange{start: start, end: end})
 	}
 	return m, true
 }
 
 func indexAtOrBefore(buf *scrollback, seq uint64) int {
-	if buf.Count() == 0 || seq < buf.Seq(0) {
+	if buf.len() == 0 || seq < buf.seq(0) {
 		return -1
 	}
-	newest := buf.Count() - 1
-	if seq >= buf.Seq(newest) {
+	newest := buf.len() - 1
+	if seq >= buf.seq(newest) {
 		return newest
 	}
-	index, ok := buf.IndexOf(seq)
-	if !ok {
-		return -1
-	}
-	return index
+	return int(seq - buf.seq(0))
 }
 
 // scanOlder collects the nearest matches at-or-older-than throughSeq and
@@ -192,9 +189,7 @@ func scanOlder(buf *scrollback, match rowMatcher, throughSeq uint64, limit int) 
 	}
 	// The scan walks backward for speed; the navigator renders the page in
 	// the same oldest-to-newest order as the scrollback itself.
-	for left, right := 0, len(matches)-1; left < right; left, right = left+1, right-1 {
-		matches[left], matches[right] = matches[right], matches[left]
-	}
+	slices.Reverse(matches)
 	return matches, more
 }
 
@@ -205,14 +200,7 @@ func scanNewer(buf *scrollback, match rowMatcher, afterSeq, throughSeq uint64, l
 	if end < 0 {
 		return nil, false
 	}
-	start := 0
-	if afterSeq >= buf.Seq(0) {
-		index := indexAtOrBefore(buf, afterSeq)
-		if index < 0 {
-			return nil, false
-		}
-		start = index + 1
-	}
+	start := indexAtOrBefore(buf, afterSeq) + 1
 	for i := start; i <= end; i++ {
 		m, ok := matchBufferRow(buf, i, match)
 		if !ok {

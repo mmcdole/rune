@@ -19,12 +19,12 @@
 
 local yellow = rune.style.yellow
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "bind",
     on_change = rune._ui.binds_changed,
 }
 
-rune.binds = registry:expose({})
+rune.binds = registry:expose()
 
 -- Actions the UI runs itself; anything else must be a function.
 local editor_actions = {
@@ -54,10 +54,6 @@ function rune.bind(key, action, opts)
     end
     if count == 0 or count ~= #keys then
         error("rune.bind: expected a key or non-empty array of keys", 2)
-    end
-    -- Validate options before changing any assignments.
-    if opts ~= nil and type(opts) ~= "table" then
-        error("rune.bind: opts must be a table", 2)
     end
     local handles = {}
     for _, name in ipairs(keys) do
@@ -126,7 +122,7 @@ rune.bind({"alt+right", "ctrl+right"}, "input.word_right")
 -- /binds - List all key bindings
 rune.command.add("binds", function()
     -- The key is the name, so there is no separate name column to print.
-    rune.registry._print_list("Binds", rune.binds.list(), function(b)
+    rune._registry.print_list("Binds", rune.binds.list(), function(b)
         return string.format("%-16s", yellow(b.key))
     end)
 end, "List all key bindings")

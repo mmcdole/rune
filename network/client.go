@@ -228,7 +228,7 @@ func (c *TCPClient) SendLine(connectionID uint64, line string) error {
 		return fmt.Errorf("game line cannot contain CR or LF")
 	}
 	data := []byte(line)
-	if bytes.IndexByte(data, CmdIAC) >= 0 {
+	if bytes.IndexByte(data, cmdIAC) >= 0 {
 		data = escapeIAC(data)
 	}
 	data = append(data, '\r', '\n')
@@ -321,26 +321,27 @@ func (c *TCPClient) readLoop(cx *connection) {
 // the next socket bytes must be read), then publishes any remaining events
 // from this parser call as one owned batch.
 func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
-	events := cx.parser.Receive(data)
+	events := cx.parser.receive(data)
 	if len(events) == 0 {
 		return true
 	}
 
-	forwarded := make([]TelnetEvent, 0, len(events))
+	forwarded := make([]telnetEvent, 0, len(events))
 	startMCCP := false
 	var mccpRest []byte
 	for _, event := range events {
-		if event.Kind == TelnetEventCompressStart {
+		if event.kind == telnetEventCompressStart {
 			startMCCP = true
-			mccpRest = event.Data
+			mccpRest = event.data
 		} else {
+			event.data = bytes.Clone(event.data)
 			forwarded = append(forwarded, event)
 		}
 	}
 
 	if len(forwarded) > 0 && !c.publish(cx, InboundBatch, EventBatch{
-		Secure: cx.secure,
-		Events: cloneEvents(forwarded),
+		secure: cx.secure,
+		events: forwarded,
 	}) {
 		return false
 	}
@@ -355,15 +356,6 @@ func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
 		}
 	}
 	return true
-}
-
-func cloneEvents(events []TelnetEvent) []TelnetEvent {
-	owned := make([]TelnetEvent, len(events))
-	copy(owned, events)
-	for i := range owned {
-		owned[i].Data = bytes.Clone(owned[i].Data)
-	}
-	return owned
 }
 
 // startDecompression switches the read path to a zlib stream, seeded

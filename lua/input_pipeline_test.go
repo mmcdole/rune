@@ -34,7 +34,7 @@ func TestMalformedInputHookResultCancelsLine(t *testing.T) {
 	defer cleanup()
 
 	if err := engine.DoString("malformed hooks", `
-		function rune.hooks.call()
+		function rune.hooks._call()
 			return true
 		end
 	`); err != nil {

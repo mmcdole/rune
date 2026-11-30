@@ -2,8 +2,11 @@ package tui
 
 import (
 	"image"
+	"strings"
 
+	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/ui"
 )
@@ -168,7 +171,7 @@ func (m *model) planBorders(plan *layoutPlan) {
 	for i := range plan.leaves {
 		leaf := plan.leaves[i]
 		if leaf.widget == m.input {
-			if row := m.input.SeparatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
+			if row := m.input.separatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
 				// Extend the internal separator to the surrounding side borders.
 				plan.borders.markHorizontal(leaf.content.Min.Y+row, leaf.outer.Min.X, leaf.outer.Max.X)
 			}
@@ -201,9 +204,37 @@ func (m *model) resolveBorderCells(grid *borderGrid) {
 		glyph := grid.glyph(x, y)
 		cell := m.borderCells[glyph]
 		if cell == nil {
-			cell = styledCell(m.styles.PaneBorder.Render(glyph))
+			cell = styledCell(m.styles.paneBorder.Render(glyph))
 			m.borderCells[glyph] = cell
 		}
 		grid.cells = append(grid.cells, borderCell{x: x, y: y, cell: cell})
 	}
 }
+
+// separator renders a horizontal line.
+type separator struct {
+	width       int
+	char        string
+	borderStyle lipgloss.Style
+}
+
+// newSeparator creates a separator with a fixed character and border style.
+// Anything but a single-cell value falls back to the default rule.
+func newSeparator(char string, borderStyle lipgloss.Style) *separator {
+	if ansi.StringWidth(char) != 1 {
+		char = "─"
+	}
+	return &separator{char: char, borderStyle: borderStyle}
+}
+
+func (s *separator) view() string {
+	return s.borderStyle.Render(strings.Repeat(s.char, s.width))
+}
+
+func (s *separator) setSize(width, height int) {
+	s.width = width
+}
+
+func (s *separator) measureHeight(width, limit int) int { return min(1, limit) }
+
+func (s *separator) minimumSize() image.Point { return image.Point{} }

@@ -15,7 +15,7 @@ func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
 	for _, width := range []int{120, 40, 20, 3} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, 12)
-			m.input.OpenDraftEditor("first\nsecond", 0)
+			m.input.openDraftEditor("first\nsecond", 0)
 			// Place input away from the origin and between shared borders.
 			// Its fixed height keeps geometry unchanged throughout the edits.
 			setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.Cells(5), 0))
@@ -27,12 +27,12 @@ func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
 				want   string
 				absent string
 			}{
-				{"mode", func() { m.input.SetSubmissionMode(input.ModeCommand) }, "COMMAND", "VERBATIM"},
-				{"discard", func() { m.input.ConfirmDiscard() }, "Esc again to discard", "Esc×2 discard"},
-				{"continue", m.input.ContinueEditing, "Esc×2 discard", "Esc again to discard"},
-				{"line_count", func() { m.input.SetValue("first\nsecond\nthird") }, "3 lines", "2 lines"},
-				{"remove_hints", func() { m.input.SetBindings(nil) }, "COMMAND", "Enter run"},
-				{"remove_labels", m.input.Reset, "", "COMMAND"},
+				{"mode", func() { m.input.setSubmissionMode(input.ModeCommand) }, "COMMAND", "VERBATIM"},
+				{"discard", func() { m.input.confirmDiscard() }, "Esc again to discard", "Esc×2 discard"},
+				{"continue", m.input.continueEditing, "Esc×2 discard", "Esc again to discard"},
+				{"line_count", func() { m.input.setValue("first\nsecond\nthird") }, "3 lines", "2 lines"},
+				{"remove_hints", func() { m.input.setBindings(nil) }, "COMMAND", "Enter run"},
+				{"remove_labels", m.input.reset, "", "COMMAND"},
 			} {
 				t.Run(step.name, func(t *testing.T) {
 					step.change()

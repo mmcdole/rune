@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mmcdole/rune/network"
 	runetext "github.com/mmcdole/rune/text"
 )
 
@@ -121,11 +120,7 @@ func TestEverySubmissionFinishesPartialLine(t *testing.T) {
 			s, net, uiMock := newTestSession(t)
 			net.connected = tt.connected
 			if !tt.localEcho {
-				serverBatch(s, network.TelnetEvent{
-					Kind:    network.TelnetEventNegotiation,
-					Command: network.CmdWILL,
-					Option:  network.OptEcho,
-				})
+				serverWire(s, []byte{bIAC, bWILL, optEcho})
 			}
 			if tt.setupLua != "" {
 				if err := s.engine.DoString("consume input", tt.setupLua); err != nil {
@@ -196,8 +191,8 @@ func TestPromptBoundaryInDataBatchOnlyEmitsConfirmedPrompt(t *testing.T) {
 		name    string
 		command byte
 	}{
-		{name: "GA", command: network.CmdGA},
-		{name: "EOR", command: network.CmdEOR},
+		{name: "GA", command: bGA},
+		{name: "EOR", command: bEOR},
 	} {
 		t.Run(boundary.name, func(t *testing.T) {
 			s, _, _ := newTestSession(t)
@@ -210,10 +205,7 @@ func TestPromptBoundaryInDataBatchOnlyEmitsConfirmedPrompt(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			serverBatch(s,
-				network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("HP:100>")},
-				network.TelnetEvent{Kind: network.TelnetEventIAC, Command: boundary.command},
-			)
+			serverWire(s, append([]byte("HP:100>"), bIAC, boundary.command))
 
 			assertSessionLua(t, s.engine, `
 				assert(#seen == 1, "callbacks: " .. #seen)
@@ -227,31 +219,22 @@ func TestPromptBoundaryInDataBatchOnlyEmitsConfirmedPrompt(t *testing.T) {
 func TestPromptBoundariesPreservePromptAndTailOrderWithinBatch(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
-		events         []network.TelnetEvent
+		wire           []byte
 		wantFlags      string
 		wantPrompt     string
 		wantBufferTail string
 		confirmed      bool
 	}{
 		{
-			name: "data GA data",
-			events: []network.TelnetEvent{
-				{Kind: network.TelnetEventData, Data: []byte("First>")},
-				{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				{Kind: network.TelnetEventData, Data: []byte("Second>")},
-			},
+			name:           "data GA data",
+			wire:           append(append([]byte("First>"), bIAC, bGA), []byte("Second>")...),
 			wantFlags:      "true, false",
 			wantPrompt:     "Second>",
 			wantBufferTail: "Second>",
 		},
 		{
-			name: "data GA data GA",
-			events: []network.TelnetEvent{
-				{Kind: network.TelnetEventData, Data: []byte("First>")},
-				{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				{Kind: network.TelnetEventData, Data: []byte("Second>")},
-				{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-			},
+			name:       "data GA data GA",
+			wire:       append(append(append([]byte("First>"), bIAC, bGA), []byte("Second>")...), bIAC, bGA),
 			wantFlags:  "true, true",
 			wantPrompt: "Second>",
 			confirmed:  true,
@@ -271,7 +254,7 @@ func TestPromptBoundariesPreservePromptAndTailOrderWithinBatch(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			serverBatch(s, tt.events...)
+			serverWire(s, tt.wire)
 
 			assertSessionLua(t, s.engine, `
 				assert(#records == 2, "records: " .. #records)
@@ -303,10 +286,7 @@ func TestOncePromptTriggerUsesFirstMatchingObservation(t *testing.T) {
 		{
 			name: "same batch is confirmed",
 			deliver: func(s *Session) {
-				serverBatch(s,
-					network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("Username:")},
-					network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				)
+				serverWire(s, append([]byte("Username:"), bIAC, bGA))
 			},
 			wantConfirmed: true,
 		},
@@ -395,10 +375,7 @@ func TestConfirmedPromptBatchFinishesAfterRewriteOrGag(t *testing.T) {
 			}
 			uiMock.drainDisplayEvents()
 
-			serverBatch(s,
-				network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte(tt.prompt)},
-				network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-			)
+			serverWire(s, append([]byte(tt.prompt), bIAC, bGA))
 
 			if sent := net.drainSent(); !slices.Equal(sent, []string{tt.wantSend}) {
 				t.Fatalf("sent = %q", sent)
@@ -434,8 +411,8 @@ func TestTrailingBareCRIsImmediateOutputNotPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	serverBatch(s, network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("complete\r")})
-	serverBatch(s, network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("\nnext\r")})
+	serverData(s, "complete\r")
+	serverData(s, "\nnext\r")
 
 	assertSessionLua(t, s.engine, `
 		assert(prompts == 0, "prompt callbacks: " .. prompts)
@@ -464,11 +441,7 @@ func TestBareCRLinePrecedesLaterProtocolEffectsInBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	serverBatch(s,
-		network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("complete\r")},
-		network.TelnetEvent{Kind: network.TelnetEventSendFrame, Data: []byte{network.CmdIAC, network.CmdDO, network.OptGMCP}},
-		network.TelnetEvent{Kind: network.TelnetEventNegotiation, Command: network.CmdWILL, Option: network.OptGMCP},
-	)
+	serverWire(s, append([]byte("complete\r"), bIAC, bWILL, optGMCP))
 
 	assertSessionLua(t, s.engine, `
 		assert(#events == 2, "events: " .. table.concat(events, ","))
@@ -497,10 +470,7 @@ func TestCRBeforePromptBoundaryIsAlwaysAnOrdinaryLine(t *testing.T) {
 		{
 			name: "same batch",
 			deliver: func(s *Session) {
-				serverBatch(s,
-					network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("complete\r")},
-					network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				)
+				serverWire(s, append([]byte("complete\r"), bIAC, bGA))
 			},
 		},
 		{
@@ -551,10 +521,7 @@ func TestContentlessTailIsNotAPrompt(t *testing.T) {
 		{
 			name: "GA in the same batch",
 			deliver: func(s *Session) {
-				serverBatch(s,
-					network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte(reset)},
-					network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				)
+				serverWire(s, append([]byte(reset), bIAC, bGA))
 				userInput(s, "look")
 			},
 			wantRaw: reset + "Next",

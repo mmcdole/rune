@@ -9,60 +9,60 @@ import (
 // text, borders, and labels drawn by the TUI are styled here.
 type styleSet struct {
 	// Input
-	InputText     lipgloss.Style
-	InputCursor   lipgloss.Style
-	InputSelected lipgloss.Style // whole-line keep-input selection
+	inputText     lipgloss.Style
+	inputCursor   lipgloss.Style
+	inputSelected lipgloss.Style // whole-line keep-input selection
 
 	// Picker overlay
-	OverlaySelected      lipgloss.Style
-	OverlayNormal        lipgloss.Style
-	OverlayMatch         lipgloss.Style
-	OverlayMatchSelected lipgloss.Style // Match highlighting on selected row
+	overlaySelected      lipgloss.Style
+	overlayNormal        lipgloss.Style
+	overlayMatch         lipgloss.Style
+	overlayMatchSelected lipgloss.Style // Match highlighting on selected row
 
 	// Panes
-	PaneHeader lipgloss.Style
-	PaneBorder lipgloss.Style
+	paneHeader lipgloss.Style
+	paneBorder lipgloss.Style
 
 	// Misc
-	Muted   lipgloss.Style
-	Warning lipgloss.Style
+	muted   lipgloss.Style
+	warning lipgloss.Style
 }
 
 // defaultStyles returns the default style configuration.
 func defaultStyles() styleSet {
 	return styleSet{
 		// Input
-		InputText: lipgloss.NewStyle(),
-		InputCursor: lipgloss.NewStyle().
+		inputText: lipgloss.NewStyle(),
+		inputCursor: lipgloss.NewStyle().
 			Background(lipgloss.Color("255")).
 			Foreground(lipgloss.Color("0")),
-		InputSelected: lipgloss.NewStyle().Reverse(true),
+		inputSelected: lipgloss.NewStyle().Reverse(true),
 
 		// Picker overlay (slash picker, fuzzy search)
-		OverlaySelected: lipgloss.NewStyle().
+		overlaySelected: lipgloss.NewStyle().
 			Background(lipgloss.Color("62")).
 			Foreground(lipgloss.Color("230")),
-		OverlayNormal: lipgloss.NewStyle().
+		overlayNormal: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("252")),
-		OverlayMatch: lipgloss.NewStyle().
+		overlayMatch: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("212")). // Magenta for matched chars
 			Bold(true),
-		OverlayMatchSelected: lipgloss.NewStyle().
+		overlayMatchSelected: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("212")). // Magenta for matched chars
-			Background(lipgloss.Color("62")).  // Same background as OverlaySelected
+			Background(lipgloss.Color("62")).  // Same background as overlaySelected
 			Bold(true),
 
 		// Panes
-		PaneHeader: lipgloss.NewStyle().
+		paneHeader: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("230")).
 			Background(lipgloss.Color("62")),
-		PaneBorder: lipgloss.NewStyle().
+		paneBorder: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")),
 
 		// Misc
-		Muted: lipgloss.NewStyle().
+		muted: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")),
-		Warning: lipgloss.NewStyle().
+		warning: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("220")),
 	}
 }

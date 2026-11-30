@@ -7,8 +7,8 @@
 -- notices, and source attribution.
 --
 -- API (internal):
---   rune.guarded_call(label, data, fn, ...)  -- run fn protected; ok, result
---   rune.caller_source()                     -- "file:line" of the user frame
+--   rune._guarded_call(label, data, fn, ...) -- run fn protected; ok, result
+--   rune._caller_source()                    -- "file:line" of the user frame
 --   rune._raise(message)                     -- error at the user's frame
 --   rune._on_watchdog_reset(fn)              -- register cleanup for watchdog aborts
 --
@@ -46,7 +46,7 @@ end
 -- is disabled with a notice. A watchdog interruption disables it at once:
 -- each repeat would stall the client for the full timeout. Returns ok and
 -- fn's first result.
-function rune.guarded_call(label, data, fn, ...)
+function rune._guarded_call(label, data, fn, ...)
     local depth = #active_entries + 1
     active_labels[depth] = label
     active_entries[depth] = data
@@ -102,7 +102,7 @@ local function user_frame()
         return nil, nil
     end
     local fallback_level, fallback_info
-    local level = 3 -- 1 = user_frame, 2 = caller_source/_raise, 3 = their caller
+    local level = 3 -- 1 = user_frame, 2 = _caller_source/_raise, 3 = their caller
     while true do
         local info = getinfo(level, "Sl")
         if not info then
@@ -123,7 +123,7 @@ end
 -- Returns "file:line" of the user script frame (or core frame during boot),
 -- or nil. Registries record it so listings and errors can say whose code
 -- is involved.
-function rune.caller_source()
+function rune._caller_source()
     local _, info = user_frame()
     if not info then
         return nil

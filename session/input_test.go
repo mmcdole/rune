@@ -11,15 +11,15 @@ func TestSetInputSubmissionForwardsExplicitMode(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	want := input.Verbatim("café;still data")
 
-	s.SetInputSubmission(want)
+	s.setInputSubmission(want)
 
 	if len(uiMock.submissions) != 1 || uiMock.submissions[0] != want {
 		t.Fatalf("explicit input updates = %+v, want [%+v]", uiMock.submissions, want)
 	}
-	if got := s.GetInput(); got != want.Text {
+	if got := s.currentInput; got != want.Text {
 		t.Fatalf("Session input mirror = %q, want %q", got, want.Text)
 	}
-	if got, wantCursor := s.InputGetCursor(), len(want.Text); got != wantCursor {
+	if got, wantCursor := s.currentCursor, len(want.Text); got != wantCursor {
 		t.Fatalf("Session cursor mirror = %d, want %d", got, wantCursor)
 	}
 }
@@ -28,24 +28,24 @@ func TestInputCursorConvertsAtUIBoundary(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 
 	s.handleUIEvent(ui.InputChangedMsg{Text: "café gob", Cursor: 8})
-	if got, want := s.InputGetCursor(), len("café gob"); got != want {
+	if got, want := s.currentCursor, len("café gob"); got != want {
 		t.Fatalf("cursor after input change = %d, want %d", got, want)
 	}
 
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 4})
-	if got, want := s.InputGetCursor(), len("café"); got != want {
+	if got, want := s.currentCursor, len("café"); got != want {
 		t.Fatalf("cursor after UI move = %d, want %d", got, want)
 	}
 
-	s.InputSetCursor(4)
-	if got, want := s.InputGetCursor(), 3; got != want {
+	s.setInputCursor(4)
+	if got, want := s.currentCursor, 3; got != want {
 		t.Fatalf("cursor inside UTF-8 sequence = %d, want %d", got, want)
 	}
 	if got, want := uiMock.inputCursor[len(uiMock.inputCursor)-1], 3; got != want {
 		t.Fatalf("widget cursor = %d, want %d", got, want)
 	}
 
-	s.InputSetCursor(len("café"))
+	s.setInputCursor(len("café"))
 	if got, want := uiMock.inputCursor[len(uiMock.inputCursor)-1], 4; got != want {
 		t.Fatalf("widget cursor after multibyte text = %d, want %d", got, want)
 	}
@@ -153,8 +153,8 @@ func TestAppliedDraftSupersedesQueuedTypingWithoutNotifyingAgain(t *testing.T) {
 	// The UI had already queued typing before it received the script's edit,
 	// which then replaced that typing on screen. Observers never see it.
 	s.handleUIEvent(ui.InputChangedMsg{Text: "older typing", Cursor: 12})
-	if s.GetInput() != "script edit" || s.InputGetCursor() != 3 {
-		t.Fatalf("mirror = %q at %d", s.GetInput(), s.InputGetCursor())
+	if s.currentInput != "script edit" || s.currentCursor != 3 {
+		t.Fatalf("mirror = %q at %d", s.currentInput, s.currentCursor)
 	}
 	assertSessionLua(t, s.engine, `assert(table.concat(changes, "|") == "script edit")`)
 
@@ -173,12 +173,12 @@ func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 	assertSessionLua(t, s.engine, `rune.input.set("go ")`)
 	// The UI reports a cursor move made after applying only the first edit.
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 9, Rev: 1})
-	if s.GetInput() != "go " || s.InputGetCursor() != 3 {
-		t.Fatalf("mirror = %q at %d, want %q at 3", s.GetInput(), s.InputGetCursor(), "go ")
+	if s.currentInput != "go " || s.currentCursor != 3 {
+		t.Fatalf("mirror = %q at %d, want %q at 3", s.currentInput, s.currentCursor, "go ")
 	}
 	assertSessionLua(t, s.engine, `rune.input.set(rune.input.get() .. "east")`)
-	if s.GetInput() != "go east" {
-		t.Fatalf("third edit built on %q", s.GetInput())
+	if s.currentInput != "go east" {
+		t.Fatalf("third edit built on %q", s.currentInput)
 	}
 }
 

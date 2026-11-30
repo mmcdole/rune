@@ -103,7 +103,7 @@ func (m *model) render() {
 	canvas := m.canvas
 	for _, leaf := range plan.leaves {
 		if !leaf.content.Empty() {
-			drawStyled(canvas, leaf.widget.View(), leaf.content)
+			drawStyled(canvas, leaf.widget.view(), leaf.content)
 		}
 	}
 
@@ -121,7 +121,7 @@ func (m *model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 		if leaf.node.Type != ui.LayoutTypePane || leaf.edges&borderTop == 0 {
 			continue
 		}
-		title := leaf.widget.(namedPane).Title()
+		title := leaf.widget.(*pane).title()
 		if leaf.node.Title != nil {
 			title = *leaf.node.Title
 		}
@@ -136,19 +136,19 @@ func (m *model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 			right--
 		}
 		title = " " + runetext.VisualizeTerminalControls(title, false) + " "
-		drawLabel(canvas, plan.borders, m.styles.PaneHeader.Render(title), left, right, leaf.outer.Min.Y)
+		drawLabel(canvas, plan.borders, m.styles.paneHeader.Render(title), left, right, leaf.outer.Min.Y)
 	}
 	for _, leaf := range plan.leaves {
 		if leaf.widget != m.input || leaf.content.Empty() {
 			continue
 		}
-		for _, label := range m.input.Labels() {
-			if (label.Position.Y < 0 && leaf.edges&borderTop == 0) ||
-				(label.Position.Y >= leaf.content.Dy() && leaf.edges&borderBottom == 0) {
+		for _, lbl := range m.input.labels() {
+			if (lbl.position.Y < 0 && leaf.edges&borderTop == 0) ||
+				(lbl.position.Y >= leaf.content.Dy() && leaf.edges&borderBottom == 0) {
 				continue
 			}
-			position := label.Position.Add(leaf.content.Min)
-			drawLabel(canvas, plan.borders, label.Text, position.X, leaf.outer.Max.X, position.Y)
+			position := lbl.position.Add(leaf.content.Min)
+			drawLabel(canvas, plan.borders, lbl.text, position.X, leaf.outer.Max.X, position.Y)
 		}
 	}
 }

@@ -83,7 +83,7 @@ The full test suite is the backend conformance contract:
   and remain interruptible. A bare `while true do end` loop is not interruptible.
 - `debug.getinfo` levels differ around tail calls (LuaJIT implements
   real 5.1 tail-call elimination); core scripts use
-  `rune.caller_source`, which tolerates both.
+  `rune._caller_source`, which tolerates both.
 - The `#` of a table with an embedded nil is implementation-defined;
   core scripts preserve explicit argument counts instead of relying
   on it.

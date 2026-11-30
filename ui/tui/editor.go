@@ -13,7 +13,7 @@ import (
 // header and footer labels.
 const maxDraftBodyRows = 8
 
-// editor is the lossless rune buffer behind Input, presented either as the
+// editor is the lossless rune buffer behind inputField, presented either as the
 // command line or as the multiline draft editor, which also shows physical
 // structure (LF or TAB). Cursor positions are rune offsets, as in the Rune
 // input API.
@@ -32,37 +32,33 @@ type editor struct {
 
 func newEditor(text string, cursor int) *editor {
 	c := &editor{goalCol: -1}
-	c.Set(text, cursor)
+	c.set(text, cursor)
 	return c
 }
 
-func (c *editor) Value() string {
+func (c *editor) value() string {
 	return string(c.text)
 }
 
-func (c *editor) Position() int {
-	return c.cursor
-}
-
-func (c *editor) Set(text string, cursor int) {
+func (c *editor) set(text string, cursor int) {
 	c.text = []rune(input.NormalizeDraftText(text))
 	c.invalidate()
-	c.SetCursor(cursor)
+	c.setCursor(cursor)
 	c.goalCol = -1
 	c.topRow = 0
 	c.leftCol = 0
 }
 
-func (c *editor) SetCursor(cursor int) {
+func (c *editor) setCursor(cursor int) {
 	c.cursor = min(max(cursor, 0), len(c.text))
 	c.goalCol = -1
 }
 
-func (c *editor) CursorEnd() {
-	c.SetCursor(len(c.text))
+func (c *editor) cursorEnd() {
+	c.setCursor(len(c.text))
 }
 
-func (c *editor) Insert(text string) {
+func (c *editor) insert(text string) {
 	runes := []rune(input.NormalizeDraftText(text))
 	if len(runes) == 0 {
 		return
@@ -88,108 +84,17 @@ func (c *editor) deleteRange(start, end int) {
 	c.goalCol = -1
 }
 
-func (c *editor) Backspace() { c.deleteRange(max(0, c.cursor-1), c.cursor) }
-func (c *editor) Delete()    { c.deleteRange(c.cursor, min(len(c.text), c.cursor+1)) }
+func (c *editor) wordLeft()       { c.setCursor(wordLeft(c.text, c.cursor)) }
+func (c *editor) wordRight()      { c.setCursor(wordRight(c.text, c.cursor)) }
+func (c *editor) deleteWordBack() { c.deleteRange(wordLeft(c.text, c.cursor), c.cursor) }
 
-func (c *editor) Left() {
-	if c.cursor > 0 {
-		c.cursor--
-	}
-	c.goalCol = -1
-}
-
-func (c *editor) Right() {
-	if c.cursor < len(c.text) {
-		c.cursor++
-	}
-	c.goalCol = -1
-}
-
-func (c *editor) LineStart() {
-	c.cursor = lineStart(c.text, c.cursor)
-	c.goalCol = -1
-}
-
-func (c *editor) LineEnd() {
-	c.cursor = lineEnd(c.text, c.cursor)
-	c.goalCol = -1
-}
-
-func (c *editor) DocStart() {
-	c.cursor = 0
-	c.goalCol = -1
-}
-
-// lineStart returns the start of the physical line holding pos.
-func lineStart(text []rune, pos int) int {
-	for pos > 0 && text[pos-1] != '\n' {
-		pos--
-	}
-	return pos
-}
-
-// lineEnd returns the end of the physical line holding pos, before its newline.
-func lineEnd(text []rune, pos int) int {
-	for pos < len(text) && text[pos] != '\n' {
-		pos++
-	}
-	return pos
-}
-
-// wordLeft returns the start of the word at or before pos, skipping any
-// whitespace immediately to its left first.
-func wordLeft(text []rune, pos int) int {
-	for pos > 0 && unicode.IsSpace(text[pos-1]) {
-		pos--
-	}
-	for pos > 0 && !unicode.IsSpace(text[pos-1]) {
-		pos--
-	}
-	return pos
-}
-
-// wordRight returns the start of the next word after pos.
-func wordRight(text []rune, pos int) int {
-	for pos < len(text) && !unicode.IsSpace(text[pos]) {
-		pos++
-	}
-	for pos < len(text) && unicode.IsSpace(text[pos]) {
-		pos++
-	}
-	return pos
-}
-
-func (c *editor) WordLeft() {
-	c.cursor = wordLeft(c.text, c.cursor)
-	c.goalCol = -1
-}
-
-func (c *editor) WordRight() {
-	c.cursor = wordRight(c.text, c.cursor)
-	c.goalCol = -1
-}
-
-func (c *editor) DeleteWordBack()    { c.deleteRange(wordLeft(c.text, c.cursor), c.cursor) }
-func (c *editor) DeleteWordForward() { c.deleteRange(c.cursor, wordRight(c.text, c.cursor)) }
-func (c *editor) DeleteToLineStart() { c.deleteRange(lineStart(c.text, c.cursor), c.cursor) }
-
-func (c *editor) DeleteToLineEnd() {
-	end := lineEnd(c.text, c.cursor)
-	if end == c.cursor && end < len(c.text) {
-		// Match terminal editing behavior: at EOL, Ctrl+K joins the next
-		// physical line instead of becoming a no-op.
-		end++
-	}
-	c.deleteRange(c.cursor, end)
-}
-
-// Update applies keys that have local editing meaning. The controller handles
+// update applies keys that have local editing meaning. The controller handles
 // configured input actions first. Escape, Ctrl+C, and Ctrl+E remain available
 // for cancellation and Lua bindings. The command line leaves Tab and vertical
 // movement unhandled so completion and history keep them.
-func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bool {
+func (c *editor) update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bool {
 	if msg.Text != "" {
-		c.Insert(msg.Text)
+		c.insert(msg.Text)
 		return true
 	}
 	if multiline {
@@ -197,7 +102,7 @@ func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 		// command line, completion and history keep them.
 		switch {
 		case matchesKey(msg, tea.KeyTab, 0):
-			c.Insert("\t")
+			c.insert("\t")
 			return true
 		case matchesKey(msg, tea.KeyUp, 0), matchesKey(msg, 'p', tea.ModCtrl):
 			c.moveVertical(-1, widgetWidth)
@@ -219,56 +124,62 @@ func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 		// Enter has no editing meaning unless handled by a configured action.
 		return false
 	case matchesKey(msg, tea.KeyLeft, 0), matchesKey(msg, 'b', tea.ModCtrl):
-		c.Left()
+		c.setCursor(c.cursor - 1)
 		return true
 	case matchesKey(msg, tea.KeyLeft, tea.ModAlt),
 		matchesKey(msg, tea.KeyLeft, tea.ModCtrl),
 		matchesKey(msg, 'b', tea.ModAlt):
-		c.WordLeft()
+		c.wordLeft()
 		return true
 	case matchesKey(msg, tea.KeyRight, 0), matchesKey(msg, 'f', tea.ModCtrl):
-		c.Right()
+		c.setCursor(c.cursor + 1)
 		return true
 	case matchesKey(msg, tea.KeyRight, tea.ModAlt),
 		matchesKey(msg, tea.KeyRight, tea.ModCtrl),
 		matchesKey(msg, 'f', tea.ModAlt):
-		c.WordRight()
+		c.wordRight()
 		return true
 	case matchesKey(msg, tea.KeyHome, 0), matchesKey(msg, 'a', tea.ModCtrl):
-		c.LineStart()
+		c.setCursor(lineStart(c.text, c.cursor))
 		return true
 	case matchesKey(msg, tea.KeyEnd, 0):
-		c.LineEnd()
+		c.setCursor(lineEnd(c.text, c.cursor))
 		return true
 	case matchesKey(msg, tea.KeyHome, tea.ModCtrl):
-		c.DocStart()
+		c.setCursor(0)
 		return true
 	case matchesKey(msg, tea.KeyEnd, tea.ModCtrl):
-		c.CursorEnd()
+		c.cursorEnd()
 		return true
 	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift),
 		matchesKey(msg, 'h', tea.ModCtrl):
-		c.Backspace()
+		c.deleteRange(max(0, c.cursor-1), c.cursor)
 		return true
 	case matchesKey(msg, tea.KeyBackspace, tea.ModAlt),
 		matchesKey(msg, tea.KeyBackspace, tea.ModCtrl),
 		matchesKey(msg, 'h', tea.ModCtrl|tea.ModAlt),
 		matchesKey(msg, 'w', tea.ModCtrl):
-		c.DeleteWordBack()
+		c.deleteWordBack()
 		return true
 	case matchesKey(msg, tea.KeyDelete, 0), matchesKey(msg, 'd', tea.ModCtrl):
-		c.Delete()
+		c.deleteRange(c.cursor, min(len(c.text), c.cursor+1))
 		return true
 	case matchesKey(msg, tea.KeyDelete, tea.ModAlt),
 		matchesKey(msg, tea.KeyDelete, tea.ModCtrl),
 		matchesKey(msg, 'd', tea.ModAlt):
-		c.DeleteWordForward()
+		c.deleteRange(c.cursor, wordRight(c.text, c.cursor))
 		return true
 	case matchesKey(msg, 'u', tea.ModCtrl):
-		c.DeleteToLineStart()
+		c.deleteRange(lineStart(c.text, c.cursor), c.cursor)
 		return true
 	case matchesKey(msg, 'k', tea.ModCtrl):
-		c.DeleteToLineEnd()
+		end := lineEnd(c.text, c.cursor)
+		if end == c.cursor && end < len(c.text) {
+			// Match terminal editing behavior: at EOL, Ctrl+K joins the next
+			// physical line instead of becoming a no-op.
+			end++
+		}
+		c.deleteRange(c.cursor, end)
 		return true
 	}
 
@@ -299,13 +210,6 @@ func (c *editor) moveVertical(delta, widgetWidth int) {
 		}
 	}
 	c.cursor = best.offset
-}
-
-func absInt(value int) int {
-	if value < 0 {
-		return -value
-	}
-	return value
 }
 
 // layout shares the same shaped text across measurement, rendering, and
@@ -347,4 +251,50 @@ func (c *editor) measureRows(width int) int {
 		return min(len(c.cached.rows), maxDraftBodyRows)
 	}
 	return min(len(buildEditorLayout(c.text, width, c.lines(), maxDraftBodyRows).rows), maxDraftBodyRows)
+}
+
+// lineStart returns the start of the physical line holding pos.
+func lineStart(text []rune, pos int) int {
+	for pos > 0 && text[pos-1] != '\n' {
+		pos--
+	}
+	return pos
+}
+
+// lineEnd returns the end of the physical line holding pos, before its newline.
+func lineEnd(text []rune, pos int) int {
+	for pos < len(text) && text[pos] != '\n' {
+		pos++
+	}
+	return pos
+}
+
+// wordLeft returns the start of the word at or before pos, skipping any
+// whitespace immediately to its left first.
+func wordLeft(text []rune, pos int) int {
+	for pos > 0 && unicode.IsSpace(text[pos-1]) {
+		pos--
+	}
+	for pos > 0 && !unicode.IsSpace(text[pos-1]) {
+		pos--
+	}
+	return pos
+}
+
+// wordRight returns the start of the next word after pos.
+func wordRight(text []rune, pos int) int {
+	for pos < len(text) && !unicode.IsSpace(text[pos]) {
+		pos++
+	}
+	for pos < len(text) && unicode.IsSpace(text[pos]) {
+		pos++
+	}
+	return pos
+}
+
+func absInt(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
 }

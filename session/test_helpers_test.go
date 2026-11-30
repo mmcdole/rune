@@ -33,8 +33,17 @@ func userInput(s *Session, text string) {
 	submitTestSubmission(s, input.Command(text))
 }
 
+func serverWire(s *Session, wire []byte) {
+	batch := s.net.(*mockNetwork).parser.Receive(wire)
+	s.handleInbound(network.Inbound{
+		Kind:         network.InboundBatch,
+		ConnectionID: s.connectionID,
+		Batch:        batch,
+	})
+}
+
 func serverData(s *Session, data string) {
-	serverBatch(s, network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte(data)})
+	serverWire(s, []byte(data))
 }
 
 func completeLine(s *Session, line string) {
@@ -42,27 +51,15 @@ func completeLine(s *Session, line string) {
 }
 
 func serverGA(s *Session) {
-	serverBatch(s, network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA})
+	serverWire(s, []byte{bIAC, bGA})
 }
 
 func serverEOR(s *Session) {
-	serverBatch(s, network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdEOR})
-}
-
-func serverBatch(s *Session, events ...network.TelnetEvent) {
-	s.handleInbound(network.Inbound{
-		Kind:         network.InboundBatch,
-		ConnectionID: s.connectionID,
-		Batch:        network.EventBatch{Events: events},
-	})
+	serverWire(s, []byte{bIAC, bEOR})
 }
 
 func serverNegotiatesGMCP(s *Session) {
-	serverBatch(s, network.TelnetEvent{
-		Kind:    network.TelnetEventNegotiation,
-		Command: network.CmdWILL,
-		Option:  network.OptGMCP,
-	})
+	serverWire(s, []byte{bIAC, bWILL, optGMCP})
 }
 
 func contains(list []string, substr string) bool {
@@ -77,7 +74,7 @@ func contains(list []string, substr string) bool {
 // reloadNow requests a reload and applies it as the event loop would after
 // the current event.
 func reloadNow(s *Session) {
-	s.Reload()
+	s.requestReload()
 	s.applyPendingReload()
 }
 

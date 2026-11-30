@@ -28,9 +28,9 @@ func TestRenderSnapshots(t *testing.T) {
 			case "draft_editor":
 				m.Update(setInputMsg{text: "say hello\n\t界 e\u0301 👩‍💻\nlook"})
 			case "picker":
-				m.Update(showPickerMsg{options: ui.PickerOptions{Title: "History", Items: []ui.PickerItem{{Text: "look north"}, {Text: "say hello"}}}})
+				m.Update(showPickerMsg{Title: "History", Items: []ui.PickerItem{{Text: "look north"}, {Text: "say hello"}}})
 			case "search":
-				m.Update(showSearchMsg{options: ui.SearchOptions{Query: "dragon"}})
+				m.Update(showSearchMsg{Query: "dragon"})
 			case "scrolled":
 				m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 10})
 				m.Update(printLineMsg("new output while reading history"))

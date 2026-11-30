@@ -137,8 +137,8 @@ func TestReentryFailureUsesActiveFrame(t *testing.T) {
 		rune.hooks.on("error", function(message)
 			rune.send_raw("reported:" .. message)
 		end, {priority = 1})
-		local call = rune.hooks.call
-		rune.hooks.call = function(event, ...)
+		local call = rune.hooks._call
+		rune.hooks._call = function(event, ...)
 			if event == "connecting" then
 				error("nested hook failure")
 			end

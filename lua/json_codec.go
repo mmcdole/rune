@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mmcdole/rune/script"
 )
 
 const (
@@ -74,6 +76,98 @@ func validJSONNumber(n float64) error {
 	return nil
 }
 
+// encodeScriptJSON converts a script value into a Go tree and encodes it
+// with the compatible JSON policy used by rune.store and rune.gmcp.
+func encodeScriptJSON(v script.Value) (string, error) {
+	gv, err := decodeScriptTree(v, map[uintptr]bool{}, jsonMaxDepth, 0)
+	if err != nil {
+		return "", err
+	}
+	return encodeJSON(gv, compatibleJSON)
+}
+
+// decodeScriptTree converts a script value (and nested tables) into Go trees:
+// sequences with keys exactly 1..n become []any, all-string-keyed tables become
+// map[string]any, and empty tables become empty maps. Mixed keys, holes,
+// non-scalar leaves, cycles, or nesting beyond maxDepth are errors.
+func decodeScriptTree(v script.Value, seen map[uintptr]bool, maxDepth, depth int) (any, error) {
+	if depth > maxDepth {
+		return nil, fmt.Errorf("value nested deeper than %d levels", maxDepth)
+	}
+	switch v.Kind() {
+	case script.KindNil:
+		return nil, nil
+	case script.KindBool:
+		return v.Bool(), nil
+	case script.KindNumber:
+		return v.Num(), nil
+	case script.KindString:
+		return v.Str(), nil
+	case script.KindTable:
+		t := v.Table()
+		if seen[t.Id()] {
+			return nil, fmt.Errorf("value contains a reference cycle")
+		}
+		seen[t.Id()] = true
+		defer delete(seen, t.Id())
+		n := t.Len()
+		numeric, total := 0, 0
+		numOK := true
+		var strKeys []string
+		var strVals []script.Value
+		var walkErr error
+		t.Each(func(k, val script.Value) bool {
+			total++
+			switch k.Kind() {
+			case script.KindNumber:
+				f := k.Num()
+				if f != float64(int64(f)) || f < 1 || f > float64(n) {
+					numOK = false
+				}
+				numeric++
+			case script.KindString:
+				strKeys = append(strKeys, k.Str())
+				strVals = append(strVals, val)
+			default:
+				walkErr = fmt.Errorf("cannot encode table key of type %s", k.Kind())
+				return false
+			}
+			return true
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		if total == 0 {
+			return map[string]any{}, nil
+		}
+		if numeric == total && numOK && numeric == n {
+			arr := make([]any, n)
+			for i := 1; i <= n; i++ {
+				gv, err := decodeScriptTree(t.Index(i), seen, maxDepth, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				arr[i-1] = gv
+			}
+			return arr, nil
+		}
+		if numeric > 0 {
+			return nil, fmt.Errorf("table mixes array and string keys (or the array has holes)")
+		}
+		obj := make(map[string]any, total)
+		for i, k := range strKeys {
+			gv, err := decodeScriptTree(strVals[i], seen, maxDepth, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			obj[k] = gv
+		}
+		return obj, nil
+	default:
+		return nil, fmt.Errorf("cannot encode a %s", v.Kind())
+	}
+}
+
 func encodeJSON(value any, policy jsonPolicy) (string, error) {
 	w := jsonWriter{policy: policy}
 	if err := w.value(value, 0, "$"); err != nil {
@@ -87,26 +181,37 @@ func (w *jsonWriter) value(v any, depth int, path string) error {
 	if w.policy.maxNodes > 0 && w.nodes > w.policy.maxNodes {
 		return fmt.Errorf("%s: JSON exceeds %d values", path, w.policy.maxNodes)
 	}
-	scalar := func() error {
-		switch n := v.(type) {
-		case float64:
-			if w.policy.strict {
-				if err := validJSONNumber(n); err != nil {
-					return err
-				}
-			}
-		case string:
-			return w.quoted(n)
-		}
-		b, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		return w.append(string(b))
-	}
 	switch value := v.(type) {
-	case nil, bool, string, float64:
-		if err := scalar(); err != nil {
+	case nil:
+		if err := w.append("null"); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		return nil
+	case bool:
+		lit := "false"
+		if value {
+			lit = "true"
+		}
+		if err := w.append(lit); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		return nil
+	case string:
+		if err := w.quoted(value); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		return nil
+	case float64:
+		if w.policy.strict {
+			if err := validJSONNumber(value); err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+		}
+		b, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if err := w.append(string(b)); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		return nil

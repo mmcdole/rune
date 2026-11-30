@@ -72,7 +72,7 @@ func TestContainedPickerBordersUseColumnBoundary(t *testing.T) {
 			t.Run(fmt.Sprintf("inline=%t/gap=%d", inline, gap), func(t *testing.T) {
 				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 				setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), gap))
-				m.Update(showPickerMsg{options: ui.PickerOptions{Title: "Aliases", Inline: inline, Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}}})
+				m.Update(showPickerMsg{Title: "Aliases", Inline: inline, Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				rows := strings.Split(ansi.Strip(m.View().Content), "\n")
 				// Results share one separator with the query field below them.
@@ -118,9 +118,9 @@ func TestInputResultsWithoutLeftNeighborHaveNoLeftWall(t *testing.T) {
 			{Type: ui.LayoutTypePane, Name: "sidebar"},
 		}})
 		if mode == "search" {
-			m.Update(showSearchMsg{options: ui.SearchOptions{Query: "north"}})
+			m.Update(showSearchMsg{Query: "north"})
 		} else {
-			m.Update(showPickerMsg{options: ui.PickerOptions{Title: "History", Inline: mode == "inline", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}}})
+			m.Update(showPickerMsg{Title: "History", Inline: mode == "inline", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
 		}
 		input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 		rows := strings.Split(ansi.Strip(m.View().Content), "\n")
@@ -155,9 +155,9 @@ func TestContainedInputModesPreserveLabelsAndCursor(t *testing.T) {
 				case "draft_editor":
 					m.Update(setInputMsg{text: "first\nsecond"})
 				case "picker":
-					m.Update(showPickerMsg{options: ui.PickerOptions{Title: "Aliases", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}}})
+					m.Update(showPickerMsg{Title: "Aliases", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
 				case "search":
-					m.Update(showSearchMsg{options: ui.SearchOptions{Query: "query"}})
+					m.Update(showSearchMsg{Query: "query"})
 				}
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				if input.content.Empty() {
@@ -190,20 +190,8 @@ func TestContainedInputModesPreserveLabelsAndCursor(t *testing.T) {
 	}
 }
 
-type countedPane struct {
-	namedPane
-	applications int
-}
-
-func (p *countedPane) SetSize(width, height int) {
-	p.applications++
-	p.namedPane.SetSize(width, height)
-}
-
 func TestUpdateAppliesGeometryOnce(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
-	probe := &countedPane{namedPane: m.pane("probe")}
-	m.panes["probe"] = probe
 	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
 		{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
 		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
@@ -212,15 +200,15 @@ func TestUpdateAppliesGeometryOnce(t *testing.T) {
 	for _, msg := range []tea.Msg{
 		tea.WindowSizeMsg{Width: 90, Height: 30},
 		updateBarsMsg{"status": {Left: "changed status"}},
-		showSearchMsg{options: ui.SearchOptions{Query: "test"}},
+		showSearchMsg{Query: "test"},
 		tea.KeyPressMsg{Code: tea.KeyEsc},
 		setInputMsg{text: "first\nsecond"},
 	} {
-		probe.applications = 0
+		before := m.layouts
 		m.Update(msg)
 		m.View()
-		if probe.applications != 1 {
-			t.Fatalf("%T applied geometry %d times", msg, probe.applications)
+		if got := m.layouts - before; got != 1 {
+			t.Fatalf("%T applied geometry %d times", msg, got)
 		}
 	}
 }
@@ -285,13 +273,13 @@ func TestResolveAndViewDoNotResizeWidgets(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
 	m.Update(setInputMsg{text: strings.Repeat("a\nb\n", 12)})
 	before := m.layoutPlan
-	live, count := m.output.Live(), m.output.NewLineCount()
+	live, count := m.output.live, m.output.newLines
 	for range 3 {
 		m.resolveLayout()
 		m.View()
 	}
 	if before.leaves[0] != m.layoutPlan.leaves[0] || before.output != m.layoutPlan.output ||
-		live != m.output.Live() || count != m.output.NewLineCount() {
+		live != m.output.live || count != m.output.newLines {
 		t.Fatal("measurement or rendering changed applied geometry/navigation")
 	}
 }
@@ -360,9 +348,9 @@ func TestOutputTitleDefaultsToEmpty(t *testing.T) {
 					}
 				}
 				check()
-				m.output.Write(strings.Repeat("line\n", 30))
-				m.output.ScrollToTop()
-				m.output.Write("new line")
+				m.output.write(strings.Repeat("line\n", 30))
+				m.output.scrollToTop()
+				m.output.write("new line")
 				check()
 			})
 		}
@@ -392,7 +380,7 @@ func BenchmarkLayoutFrame(b *testing.B) {
 	m.layout = normalized(ui.LayoutTree{Root: staggeredLayout()})
 	m.applyLayout()
 	for _, name := range []string{"map", "chat", "targets", "stats", "group", ui.OutputPaneName} {
-		m.pane(name).Write(strings.Repeat("sample text\n", 30))
+		m.pane(name).write(strings.Repeat("sample text\n", 30))
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -405,10 +393,10 @@ func BenchmarkLayoutFrame(b *testing.B) {
 
 func TestSearchToDraftEditorUsesFinalGeometry(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
-	m.Update(showSearchMsg{options: ui.SearchOptions{Query: "missing"}})
+	m.Update(showSearchMsg{Query: "missing"})
 	m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
 	leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
-	if got, want := leaf.content.Dy(), m.input.MeasureHeight(leaf.content.Dx(), ui.MaxLayoutCells); got != want {
+	if got, want := leaf.content.Dy(), m.input.measureHeight(leaf.content.Dx(), ui.MaxLayoutCells); got != want {
 		t.Fatalf("search -> draft editor allocated height %d, preferred %d", got, want)
 	}
 }
@@ -482,7 +470,7 @@ func TestNestedInputSurvivesConstrainedGeometryInEveryMode(t *testing.T) {
 				case "draft_editor":
 					m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
 				case "search":
-					m.Update(showSearchMsg{options: ui.SearchOptions{Query: "query"}})
+					m.Update(showSearchMsg{Query: "query"})
 				}
 				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 				if input.content.Empty() || !input.content.In(image.Rect(0, 0, width, height)) {

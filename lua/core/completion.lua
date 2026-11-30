@@ -3,16 +3,14 @@
 -- plus the "/" command picker and the Ctrl+T alias picker.
 --
 -- Pure Lua; the input widget is Go's (rune._input). The status bar
--- (statusbar.lua) shows the match list from rune.completion.state.
+-- (statusbar.lua) shows the match list from rune._completion.
 --
 -- API (internal):
---   rune.completion.state   -- matches, index, and cycling state
+--   rune._completion   -- matches, index, and cycling state
 --
 -- Notes:
 --   Remembers up to 5000 words of three or more letters, newest first.
 --   Lines typed while the server hides input (passwords) are never read.
-
-rune.completion = {}
 
 -- Configuration
 local MAX_WORDS = 5000
@@ -73,7 +71,7 @@ local function cache_find(prefix)
            and lower_word ~= lower_prefix then
             local entry = cache[lower_word]
             if entry then
-                matches[#matches + 1] = { word = entry.word, order = entry.order }
+                matches[#matches + 1] = entry
             end
         end
     end
@@ -100,7 +98,7 @@ local completion_state = {
 }
 
 -- Export state for status bar to read
-rune.completion.state = completion_state
+rune._completion = completion_state
 
 local function completion_reset()
     completion_state.matches = {}

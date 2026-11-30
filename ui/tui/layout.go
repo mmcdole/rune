@@ -7,13 +7,13 @@ import (
 )
 
 // layoutWidget supplies content measurements and renders at the allocated size.
-// All widgets exclude outside borders from measurement, sizing, and View.
+// All widgets exclude outside borders from measurement, sizing, and view.
 // The input owns only the separator inside its picker/search content.
 type layoutWidget interface {
-	MinimumSize() image.Point
-	SetSize(width, height int)
-	MeasureHeight(width, limit int) int
-	View() string
+	minimumSize() image.Point
+	setSize(width, height int)
+	measureHeight(width, limit int) int
+	view() string
 }
 
 type splitAxis uint8
@@ -89,15 +89,16 @@ func (m *model) applyLayout() {
 	if !m.initialized {
 		return
 	}
+	m.layouts++
 	plan := m.resolveLayout()
 	if width, height := plan.output.Dx(), plan.output.Dy(); width > 0 && height > 0 {
-		m.output.SetSize(width, height)
+		m.output.setSize(width, height)
 	} else {
-		m.output.SetFallbackSize(m.width, m.height)
+		m.output.setFallbackSize(m.width, m.height)
 	}
 	for _, leaf := range plan.leaves {
 		if !leaf.content.Empty() && leaf.widget != m.output {
-			leaf.widget.SetSize(leaf.content.Dx(), leaf.content.Dy())
+			leaf.widget.setSize(leaf.content.Dx(), leaf.content.Dy())
 		}
 	}
 	m.layoutPlan = plan
@@ -135,7 +136,7 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		resolved.edges = containerBorders(node, resolved.children)
 		// A hard cap can force descendants to drop borders. Do not promise that
 		// capped container's boundary to a neighbor before the fallback runs.
-		if maximum := nodeMaximum(node); resolved.hasInput && maximum > 0 && maximum < m.intrinsicMinimum(resolved, parentAxis) {
+		if maximum := nodeMaximum(node); resolved.hasInput && maximum > 0 && maximum < intrinsicMinimum(resolved, parentAxis) {
 			resolved.edges = 0
 		}
 		return resolved
@@ -147,7 +148,7 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		if parentAxis == axisVertical && node.Size.Kind == ui.LayoutSizeCells {
 			height = node.Size.Value
 		} else {
-			height = 2 + m.input.MeasureHeight(max(1, availableWidth), ui.MaxLayoutCells-2)
+			height = 2 + m.input.measureHeight(max(1, availableWidth), ui.MaxLayoutCells-2)
 		}
 		if parentAxis == axisVertical {
 			if maximum := nodeMaximum(node); maximum > 0 {
@@ -157,19 +158,19 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		resolved.widget, resolved.hasInput = m.input, true
 		resolved.edges = m.input.outerBorders(availableWidth, height)
 	case ui.LayoutTypeSeparator:
-		resolved.widget = newSeparator(node.SeparatorChar, m.styles.PaneBorder)
+		resolved.widget = newSeparator(node.SeparatorChar, m.styles.paneBorder)
 	case ui.LayoutTypePane:
 		// First placement creates an empty named buffer, so it remains a
 		// visible pane even before any text is written to it.
 		resolved.widget = m.pane(node.Name)
 		resolved.edges = paneBorders(node.Border)
 	case ui.LayoutTypeBar:
-		bar := m.bars[node.Name]
+		b := m.bars[node.Name]
 		// Missing and empty bars collapse even when assigned a fixed track.
-		if bar == nil || bar.MeasureHeight(availableWidth, 1) == 0 {
+		if b == nil || b.measureHeight(availableWidth, 1) == 0 {
 			return nil
 		}
-		resolved.widget = bar
+		resolved.widget = b
 	default:
 		return nil
 	}

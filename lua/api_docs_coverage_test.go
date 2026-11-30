@@ -13,22 +13,6 @@ import (
 // the embedded Lua core and asserts it is mentioned somewhere in those
 // reference pages, so a new public function cannot ship undocumented.
 
-// Internal surfaces, deliberately undocumented. Documenting one of these
-// would turn an implementation detail into a compatibility promise.
-var undocumentedInternal = map[string]bool{
-	"rune.guarded_call":        true,
-	"rune.caller_source":       true,
-	"rune.substitute_captures": true,
-	"rune.registry.new":        true,
-	"rune.command.dispatch":    true,
-	"rune.alias.process":       true,
-	"rune.hooks.call":          true,
-}
-
-var undocumentedPrefixes = []string{
-	"rune.completion.",
-}
-
 // The per-registry management suite is documented once, as the shared
 // registry contract on reference/api/index.md (#managing), rather than
 // enumerated on every namespace page.
@@ -46,14 +30,6 @@ var sharedContractSuffixes = map[string]bool{
 }
 
 func isInternalName(name string) bool {
-	if undocumentedInternal[name] {
-		return true
-	}
-	for _, p := range undocumentedPrefixes {
-		if strings.HasPrefix(name, p) {
-			return true
-		}
-	}
 	for _, seg := range strings.Split(name, ".") {
 		if strings.HasPrefix(seg, "_") {
 			return true

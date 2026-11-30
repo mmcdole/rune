@@ -49,65 +49,6 @@ func NewBubbleTeaUI() *BubbleTeaUI {
 	}
 }
 
-func keypadModeSequence(enabled bool) string {
-	if enabled {
-		return ansi.KeypadApplicationMode
-	}
-	return ansi.KeypadNumericMode
-}
-
-func (b *BubbleTeaUI) writeKeypadMode(enabled bool) error {
-	_, err := io.WriteString(b.output, keypadModeSequence(enabled))
-	return err
-}
-
-func (b *BubbleTeaUI) updateKeypadMode(enabled bool) bool {
-	b.keypadMu.Lock()
-	defer b.keypadMu.Unlock()
-	changed := !b.keypadConfigured || b.keypadEnabled != enabled
-	b.keypadConfigured = true
-	b.keypadEnabled = enabled
-	return changed
-}
-
-func (b *BubbleTeaUI) keypadMode() bool {
-	b.keypadMu.Lock()
-	defer b.keypadMu.Unlock()
-	return b.keypadEnabled
-}
-
-// send queues a message for delivery to the Bubble Tea program.
-// Blocks until message is queued - never drops messages.
-// For a MUD client, dropping server output is unacceptable.
-func (b *BubbleTeaUI) send(msg tea.Msg) {
-	select {
-	case <-b.done:
-		return
-	case b.msgQueue <- msg:
-	}
-}
-
-// Print appends server lines and Lua output to scrollback.
-func (b *BubbleTeaUI) Print(text string) {
-	b.send(printLineMsg(text))
-}
-
-// Echo appends an already-styled local echo to scrollback. Styling is Lua
-// policy (the "echo" hook); this adapter only delivers it for presentation.
-func (b *BubbleTeaUI) Echo(line string) {
-	b.send(printLineMsg(line))
-}
-
-// SetPrompt replaces the prompt overlay.
-func (b *BubbleTeaUI) SetPrompt(text string) {
-	b.send(setPromptMsg(text))
-}
-
-// CommitPrompt moves the prompt overlay to scrollback in one update.
-func (b *BubbleTeaUI) CommitPrompt(text string) {
-	b.send(commitPromptMsg(text))
-}
-
 // Run starts the TUI and blocks until exit.
 func (b *BubbleTeaUI) Run() (err error) {
 	select {
@@ -116,9 +57,9 @@ func (b *BubbleTeaUI) Run() (err error) {
 	default:
 	}
 
-	model := newModel(b.events)
-	model.renderInterval = defaultRenderInterval
-	program := tea.NewProgram(model, tea.WithOutput(b.output), tea.WithFPS(flushFPS))
+	m := newModel(b.events)
+	m.renderInterval = defaultRenderInterval
+	program := tea.NewProgram(m, tea.WithOutput(b.output), tea.WithFPS(flushFPS))
 	b.program = program
 	close(b.programReady)
 
@@ -166,22 +107,66 @@ func (b *BubbleTeaUI) Quit() {
 	})
 }
 
+// Events returns the ordered stream of user actions and UI state changes.
+func (b *BubbleTeaUI) Events() <-chan ui.UIEvent {
+	return b.events
+}
+
+// Print appends server lines and Lua output to scrollback.
+func (b *BubbleTeaUI) Print(text string) {
+	b.send(printLineMsg(text))
+}
+
+// Echo appends an already-styled local echo to scrollback. Styling is Lua
+// policy (the "echo" hook); this adapter only delivers it for presentation.
+func (b *BubbleTeaUI) Echo(line string) {
+	b.send(printLineMsg(line))
+}
+
+// SetPrompt replaces the prompt overlay.
+func (b *BubbleTeaUI) SetPrompt(text string) {
+	b.send(setPromptMsg(text))
+}
+
+// CommitPrompt moves the prompt overlay to scrollback in one update.
+func (b *BubbleTeaUI) CommitPrompt(text string) {
+	b.send(commitPromptMsg(text))
+}
+
+// SetInput sets the input line content.
+func (b *BubbleTeaUI) SetInput(text string, rev uint64) {
+	b.send(setInputMsg{text: text, rev: rev})
+}
+
+// SetInputSubmission restores input text with an explicit interpretation.
+func (b *BubbleTeaUI) SetInputSubmission(submission input.Submission, rev uint64) {
+	b.send(setInputSubmissionMsg{submission: submission, rev: rev})
+}
+
+// InputSetCursor sets the widget cursor to a zero-based rune offset.
+func (b *BubbleTeaUI) InputSetCursor(pos int, rev uint64) {
+	b.send(inputSetCursorMsg{pos: pos, rev: rev})
+}
+
 // WritePane writes a line to a named pane.
 func (b *BubbleTeaUI) WritePane(name, text string) {
-	b.send(paneWriteMsg{Name: name, Text: text})
+	b.send(paneWriteMsg{name: name, text: text})
 }
 
 // ReplacePane empties a named pane and writes text as one update.
 func (b *BubbleTeaUI) ReplacePane(name, text string) {
-	b.send(paneReplaceMsg{Name: name, Text: text})
+	b.send(paneReplaceMsg{name: name, text: text})
 }
 
 // ClearPane clears the contents of a named pane.
 func (b *BubbleTeaUI) ClearPane(name string) {
-	b.send(paneClearMsg{Name: name})
+	b.send(paneClearMsg{name: name})
 }
 
-// --- Push-based messages from Session to UI ---
+// ScrollPane moves a named pane's scroll position.
+func (b *BubbleTeaUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {
+	b.send(paneScrollMsg{name: name, op: op, lines: lines})
+}
 
 // UpdateBars sends rendered bar content from Session to UI.
 func (b *BubbleTeaUI) UpdateBars(content map[string]ui.BarContent) {
@@ -209,34 +194,17 @@ func (b *BubbleTeaUI) UpdateConfig(cfg ui.Config) {
 
 // ShowPicker displays a picker overlay with items.
 func (b *BubbleTeaUI) ShowPicker(opts ui.PickerOptions) {
-	b.send(showPickerMsg{options: opts})
+	b.send(showPickerMsg(opts))
 }
 
 // ShowSearch opens the scrollback-search overlay.
 func (b *BubbleTeaUI) ShowSearch(opts ui.SearchOptions) {
-	b.send(showSearchMsg{options: opts})
+	b.send(showSearchMsg(opts))
 }
 
 // SetClipboard asks the terminal to set the system clipboard.
 func (b *BubbleTeaUI) SetClipboard(text string) {
 	b.send(setClipboardMsg(text))
-}
-
-// SetInput sets the input line content.
-func (b *BubbleTeaUI) SetInput(text string, rev uint64) {
-	b.send(setInputMsg{text: text, rev: rev})
-}
-
-// SetInputSubmission restores input text with an explicit interpretation.
-func (b *BubbleTeaUI) SetInputSubmission(submission input.Submission, rev uint64) {
-	b.send(setInputSubmissionMsg{submission: submission, rev: rev})
-}
-
-// --- Input Primitives for Lua ---
-
-// InputSetCursor sets the widget cursor to a zero-based rune offset.
-func (b *BubbleTeaUI) InputSetCursor(pos int, rev uint64) {
-	b.send(inputSetCursorMsg{pos: pos, rev: rev})
 }
 
 // OpenEditor opens $EDITOR with the given initial text.
@@ -302,24 +270,48 @@ func (b *BubbleTeaUI) OpenEditor(initial string) (string, bool) {
 	return normalizeEditorText(string(content)), true
 }
 
+// send queues a message for delivery to the Bubble Tea program.
+// Blocks until message is queued - never drops messages.
+// For a MUD client, dropping server output is unacceptable.
+func (b *BubbleTeaUI) send(msg tea.Msg) {
+	select {
+	case <-b.done:
+		return
+	case b.msgQueue <- msg:
+	}
+}
+
+func keypadModeSequence(enabled bool) string {
+	if enabled {
+		return ansi.KeypadApplicationMode
+	}
+	return ansi.KeypadNumericMode
+}
+
+func (b *BubbleTeaUI) writeKeypadMode(enabled bool) error {
+	_, err := io.WriteString(b.output, keypadModeSequence(enabled))
+	return err
+}
+
+func (b *BubbleTeaUI) updateKeypadMode(enabled bool) bool {
+	b.keypadMu.Lock()
+	defer b.keypadMu.Unlock()
+	changed := !b.keypadConfigured || b.keypadEnabled != enabled
+	b.keypadConfigured = true
+	b.keypadEnabled = enabled
+	return changed
+}
+
+func (b *BubbleTeaUI) keypadMode() bool {
+	b.keypadMu.Lock()
+	defer b.keypadMu.Unlock()
+	return b.keypadEnabled
+}
+
 // normalizeEditorText converts platform newlines and removes exactly one
 // trailing LF, which text editors conventionally use as the file terminator.
 // All user-authored indentation, trailing spaces, tabs, and additional blank
 // lines remain intact.
 func normalizeEditorText(content string) string {
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	content = strings.ReplaceAll(content, "\r", "\n")
-	return strings.TrimSuffix(content, "\n")
-}
-
-// --- Pane Scrolling Primitives for Lua ---
-
-// ScrollPane moves a named pane's scroll position.
-func (b *BubbleTeaUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {
-	b.send(paneScrollMsg{name: name, op: op, lines: lines})
-}
-
-// Events returns the ordered stream of user actions and UI state changes.
-func (b *BubbleTeaUI) Events() <-chan ui.UIEvent {
-	return b.events
+	return strings.TrimSuffix(input.NormalizeDraftText(content), "\n")
 }

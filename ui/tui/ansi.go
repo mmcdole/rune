@@ -4,7 +4,14 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mmcdole/rune/text"
 )
+
+// colRange is a half-open range of visible columns within a row.
+type colRange struct {
+	start, end int
+}
 
 // splitLines splits text into lines, treating lone CR and CRLF as
 // line breaks.
@@ -39,7 +46,7 @@ func wrapLine(line string, width int) []string {
 	return carrySGR(rows)
 }
 
-// rowCount returns how many rows WrapLine splits line into, without
+// rowCount returns how many rows wrapLine splits line into, without
 // building them when the line fits.
 func rowCount(line string, width int) int {
 	if fits(line, width) {
@@ -54,32 +61,32 @@ func fits(line string, width int) bool {
 	return width < 1 || len(line) <= width || ansi.StringWidth(line) <= width
 }
 
-// wrapSpans reports the visible columns each of a line's WrapLine rows
+// wrapSpans reports the visible columns each of a line's wrapLine rows
 // covers, so callers can map line columns to rows. Break spaces the
 // wrapper drops fall between spans; carried SGR prefixes are zero-width.
 func wrapSpans(line string, rows []string) []colRange {
 	if len(rows) == 1 {
-		return []colRange{{Start: 0, End: ansi.StringWidth(line)}}
+		return []colRange{{start: 0, end: ansi.StringWidth(line)}}
 	}
 	plain := ansi.Strip(line)
 	spans := make([]colRange, 0, len(rows))
 	pos, col := 0, 0
 	for _, row := range rows {
-		text := ansi.Strip(row)
+		rowText := ansi.Strip(row)
 		skip := pos
-		for skip < len(plain) && plain[skip] == ' ' && !strings.HasPrefix(plain[skip:], text) {
+		for skip < len(plain) && plain[skip] == ' ' && !strings.HasPrefix(plain[skip:], rowText) {
 			skip++
 		}
-		if strings.HasPrefix(plain[skip:], text) {
+		if strings.HasPrefix(plain[skip:], rowText) {
 			col += ansi.StringWidth(plain[pos:skip])
-			pos = skip + len(text)
+			pos = skip + len(rowText)
 		} else {
 			// wrapCells replaced an oversized grapheme; columns still
 			// advance by the row's rendered width.
-			pos = min(len(plain), pos+len(text))
+			pos = min(len(plain), pos+len(rowText))
 		}
-		w := ansi.StringWidth(text)
-		spans = append(spans, colRange{Start: col, End: col + w})
+		w := ansi.StringWidth(rowText)
+		spans = append(spans, colRange{start: col, end: col + w})
 		col += w
 	}
 	return spans
@@ -132,7 +139,7 @@ func wrapCells(s string, width int) []string {
 		}
 		s = s[n:]
 		if cells > width {
-			token, cells = "�", 1
+			token, cells = "\ufffd", 1
 		}
 		if cells > 0 && column+cells > width {
 			rows = append(rows, row.String())
@@ -181,4 +188,41 @@ func clipRow(s string, width int) string {
 		return s
 	}
 	return ansi.Truncate(s, width, "")
+}
+
+// highlightRange re-styles the visible columns [startCol, endCol) of an
+// SGR-bearing row: the ambient style is reset before the highlighted
+// text and restored after it. render receives the stripped match text.
+//
+// ansi.Cut with a left edge > 0 re-emits the SGR sequences seen before
+// the cut point, so the suffix restores the row's ambient style without
+// a hand-rolled SGR state machine. (CutWc in the pinned x/ansi
+// truncates the right edge twice; stay on the grapheme-based Cut.)
+// Columns must be measured with ansi.StringWidth, the same method Cut
+// slices by, or wide runes misalign the splice.
+func highlightRange(row string, startCol, endCol int, render func(string) string) string {
+	width := ansi.StringWidth(row)
+	if startCol < 0 {
+		startCol = 0
+	}
+	if endCol > width {
+		endCol = width
+	}
+	if startCol >= endCol {
+		return row
+	}
+	prefix := ansi.Cut(row, 0, startCol)
+	mid := text.StripANSI(ansi.Cut(row, startCol, endCol))
+	suffix := ansi.Cut(row, endCol, width)
+	return prefix + "\x1b[0m" + render(mid) + suffix
+}
+
+// highlightRanges applies highlightRange to each of several sorted,
+// non-overlapping ranges, splicing rightmost-first so earlier column
+// offsets stay valid as the string grows.
+func highlightRanges(row string, ranges []colRange, render func(string) string) string {
+	for i := len(ranges) - 1; i >= 0; i-- {
+		row = highlightRange(row, ranges[i].start, ranges[i].end, render)
+	}
+	return row
 }

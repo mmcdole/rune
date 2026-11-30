@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-
-	"github.com/mmcdole/rune/network"
 )
 
 // GMCP handler routing and window-size NAWS reporting are covered end-to-end
@@ -52,17 +50,13 @@ func TestGMCPBatchEffectsStayInWireOrderAcrossLuaCallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	doGMCP := []byte{network.CmdIAC, network.CmdDO, network.OptGMCP}
-	dontGMCP := []byte{network.CmdIAC, network.CmdDONT, network.OptGMCP}
-	serverBatch(s,
-		network.TelnetEvent{Kind: network.TelnetEventSendFrame, Data: doGMCP},
-		network.TelnetEvent{Kind: network.TelnetEventNegotiation, Command: network.CmdWILL, Option: network.OptGMCP},
-		network.TelnetEvent{Kind: network.TelnetEventSubnegotiation, Option: network.OptGMCP, Data: []byte(`Char.Vitals {"hp":10}`)},
-		network.TelnetEvent{Kind: network.TelnetEventSendFrame, Data: dontGMCP},
-		network.TelnetEvent{Kind: network.TelnetEventNegotiation, Command: network.CmdWONT, Option: network.OptGMCP},
-	)
+	doGMCP := []byte{bIAC, bDO, optGMCP}
+	dontGMCP := []byte{bIAC, bDONT, optGMCP}
+	wire := append([]byte{bIAC, bWILL, optGMCP, bIAC, bSB, optGMCP}, []byte(`Char.Vitals {"hp":10}`)...)
+	wire = append(wire, bIAC, bSE, bIAC, bWONT, optGMCP)
+	serverWire(s, wire)
 
-	if s.GMCPActive() {
+	if s.gmcpActive() {
 		t.Fatal("GMCP remained active after trailing WONT")
 	}
 	frames := net.drainFrames()

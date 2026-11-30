@@ -1,9 +1,8 @@
 package tui
 
 import (
-	"fmt"
 	"math"
-	"strings"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -77,7 +76,7 @@ func buildEditorLayout(content []rune, width, lineCount, rowLimit int) editorLay
 		}
 		appendGlyph := func(g editorGlyph) {
 			if g.width > contentWidth {
-				g = editorGlyph{text: "�", width: 1}
+				g = editorGlyph{text: "\ufffd", width: 1}
 			}
 			if col > 0 && col+g.width > contentWidth {
 				newContinuation()
@@ -166,133 +165,9 @@ func (l editorLayout) withCursor(cursor int) editorLayout {
 }
 
 func draftGutterSize(lineCount, width int) int {
-	digits := lenInt(lineCount)
-	size := digits + 3 // number + space + marker + space
+	size := len(strconv.Itoa(lineCount)) + 3 // number + space + marker + space
 	if width-size < 1 {
 		return 0
 	}
 	return size
-}
-
-func lenInt(n int) int {
-	if n < 10 {
-		return 1
-	}
-	digits := 0
-	for n > 0 {
-		n /= 10
-		digits++
-	}
-	return digits
-}
-
-func (i *inputField) draftTopRow(layout editorLayout, bodyHeight int) int {
-	return visibleStart(i.editor.topRow, layout.cursorRow, bodyHeight, len(layout.rows))
-}
-
-func (i *inputField) draftRows(bodyHeight int) []string {
-	layout := i.editor.layout(i.width)
-	top := i.draftTopRow(layout, bodyHeight)
-
-	rows := make([]string, 0, bodyHeight)
-
-	for n := 0; n < bodyHeight; n++ {
-		rowIndex := top + n
-		if rowIndex >= len(layout.rows) {
-			rows = append(rows, strings.Repeat(" ", max(0, i.width)))
-			continue
-		}
-		rows = append(rows, i.renderDraftRow(layout, rowIndex))
-	}
-
-	return rows
-}
-
-func (i *inputField) renderDraftRow(layout editorLayout, rowIndex int) string {
-	row := layout.rows[rowIndex]
-	var b strings.Builder
-
-	if layout.gutterSize > 0 {
-		digits := layout.gutterSize - 3
-		if row.continuation {
-			b.WriteString(i.styles.Muted.Render(strings.Repeat(" ", digits) + " ↳ "))
-		} else {
-			b.WriteString(i.styles.Muted.Render(fmt.Sprintf("%*d │ ", digits, row.line+1)))
-		}
-	}
-	cursorCol := -1
-	if rowIndex == layout.cursorRow {
-		cursorCol = layout.cursorCol
-	}
-	i.writeGlyphs(&b, row, cursorCol, 0, math.MaxInt32)
-	return i.padRow(b.String())
-}
-
-// lineRow renders the command line: a prompt, then a horizontal window over
-// the text that always contains the cursor.
-func (i *inputField) lineRow() string {
-	prompt := i.prompt()
-	layout := i.editor.layout(unwrapped)
-	left := i.lineLeftCol(layout)
-	var b strings.Builder
-	b.WriteString(i.styles.InputText.Render(prompt))
-	i.writeGlyphs(&b, layout.rows[0], layout.cursorCol, left, left+i.width-len(prompt))
-	return i.padRow(b.String())
-}
-
-func (i *inputField) prompt() string {
-	if i.width < 3 {
-		return ""
-	}
-	return "> "
-}
-
-// lineLeftCol keeps the remembered window unless the cursor would leave it,
-// and never leaves blank columns after the end of the text.
-func (i *inputField) lineLeftCol(layout editorLayout) int {
-	avail := max(1, i.width-len(i.prompt()))
-	end := layout.rows[0].points[len(layout.rows[0].points)-1].col
-	return visibleStart(i.editor.leftCol, layout.cursorCol, avail, end+1)
-}
-
-// writeGlyphs draws the glyphs wholly inside columns [from, to), with the
-// cursor (if cursorCol >= 0) as a block. Selection replaces the cursor.
-// Consecutive glyphs share one styled run.
-func (i *inputField) writeGlyphs(b *strings.Builder, row editorRow, cursorCol, from, to int) {
-	text := i.styles.InputText
-	if i.selected {
-		text = i.styles.InputSelected
-		cursorCol = -1
-	}
-	var run strings.Builder
-	flush := func() {
-		if run.Len() > 0 {
-			b.WriteString(text.Render(run.String()))
-			run.Reset()
-		}
-	}
-	col := 0
-	for _, glyph := range row.glyphs {
-		if col >= from && col+glyph.width <= to {
-			if col == cursorCol {
-				flush()
-				b.WriteString(i.styles.InputCursor.Render(glyph.text))
-				cursorCol = -1
-			} else {
-				run.WriteString(glyph.text)
-			}
-		}
-		col += glyph.width
-	}
-	flush()
-	if cursorCol >= 0 {
-		b.WriteString(i.styles.InputCursor.Render(" "))
-	}
-}
-
-func (i *inputField) padRow(view string) string {
-	if padding := i.width - ansi.StringWidth(view); padding > 0 {
-		view += strings.Repeat(" ", padding)
-	}
-	return clipRow(view, i.width)
 }

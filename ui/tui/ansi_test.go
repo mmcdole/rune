@@ -132,10 +132,10 @@ func TestWrapSpans(t *testing.T) {
 				t.Fatalf("WrapSpans(%q, %d) = %v, want %v", tt.line, tt.width, got, tt.want)
 			}
 			// Each span cut from the line holds the same visible text as
-			// the WrapLine row it describes.
+			// the wrapLine row it describes.
 			rows := wrapLine(tt.line, tt.width)
 			for i, span := range got {
-				cut := ansi.Strip(ansi.Cut(tt.line, span.Start, span.End))
+				cut := ansi.Strip(ansi.Cut(tt.line, span.start, span.end))
 				if want := ansi.Strip(rows[i]); cut != want {
 					t.Errorf("span %d cuts %q, row is %q", i, cut, want)
 				}

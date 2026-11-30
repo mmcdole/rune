@@ -20,8 +20,8 @@ func (s *Session) resetConnectionState() {
 	s.engine.DiscardSpans()
 }
 
-// Connect starts a dial without blocking the Session loop.
-func (s *Session) Connect(addr string) {
+// connect starts a dial without blocking the Session loop.
+func (s *Session) connect(addr string) {
 	// The connecting hook runs against the existing connection, so it may
 	// still send on it before the socket is retired.
 	connectionID := s.connectionID
@@ -69,8 +69,7 @@ func (s *Session) handleConnectFinished(event connectFinished) {
 	}
 }
 
-// Disconnect implements lua.Host.
-func (s *Session) Disconnect() {
+func (s *Session) disconnect() {
 	// The disconnecting hook runs against the live connection, so it may
 	// still send farewells on it.
 	connectionID := s.connectionID
@@ -80,12 +79,6 @@ func (s *Session) Disconnect() {
 	}
 
 	s.net.Disconnect()
-	s.finishDisconnect()
-}
-
-// handleConnectionClosed observes a closure already handled by the transport.
-// There is no live connection for a disconnecting hook to send on.
-func (s *Session) handleConnectionClosed() {
 	s.finishDisconnect()
 }
 
@@ -100,8 +93,7 @@ func (s *Session) finishDisconnect() {
 	s.engine.NotifyDisconnected()
 }
 
-// Send implements lua.Host.
-func (s *Session) Send(data string) error {
+func (s *Session) send(data string) error {
 	err := s.net.SendLine(s.connectionID, data)
 	if err != nil {
 		return err
@@ -114,8 +106,7 @@ func (s *Session) Send(data string) error {
 	return nil
 }
 
-// GMCPSend implements lua.Host.
-func (s *Session) GMCPSend(pkg, data string) error {
+func (s *Session) gmcpSend(pkg, data string) error {
 	frame, err := s.protocol.GMCPFrame(pkg, data)
 	if err != nil {
 		return err
@@ -123,7 +114,6 @@ func (s *Session) GMCPSend(pkg, data string) error {
 	return s.net.SendFrame(s.connectionID, frame)
 }
 
-// GMCPActive implements lua.Host.
-func (s *Session) GMCPActive() bool {
+func (s *Session) gmcpActive() bool {
 	return s.protocol.GMCPActive()
 }

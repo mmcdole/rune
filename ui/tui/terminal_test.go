@@ -74,25 +74,25 @@ func TestKeyboardEnhancementsFollowNumpadConfig(t *testing.T) {
 }
 
 // TestMouseWheelScrollsOutputWindow verifies wheel events scroll the output
-// output window - the reason the terminal mouse is captured at all.
+// window - the reason the terminal mouse is captured at all.
 func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	m := newTestModel(t)
 	next, _ := m.Update(updateConfigMsg{Mouse: true})
 	m = next.(*model)
 
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("expected output window to start at bottom")
 	}
-	liveBottom := m.output.SaveScroll().BottomSeq
+	liveBottom := m.output.saveScroll().bottomSeq
 
 	wheelUp := tea.MouseWheelMsg{Button: tea.MouseWheelUp}
 	next, _ = m.Update(wheelUp)
 	m = next.(*model)
 
-	if m.output.Live() {
+	if m.output.live {
 		t.Fatal("wheel up did not scroll the output window")
 	}
-	if got := liveBottom - m.output.SaveScroll().BottomSeq; got != wheelScrollLines {
+	if got := liveBottom - m.output.saveScroll().bottomSeq; got != wheelScrollLines {
 		t.Fatalf("wheel up scrolled %d lines, want %d", got, wheelScrollLines)
 	}
 
@@ -101,7 +101,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	next, _ = m.Update(wheelDown)
 	m = next.(*model)
 
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("wheel down did not scroll back to bottom")
 	}
 }
@@ -117,7 +117,7 @@ func TestMouseNonWheelEventsIgnored(t *testing.T) {
 	next, _ = m.Update(click)
 	m = next.(*model)
 
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("non-wheel mouse event moved the output window")
 	}
 }

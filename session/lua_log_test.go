@@ -16,7 +16,7 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 
 	path := filepath.Join(s.config.ConfigDir, "session.log")
 	userInput(s, "/log start "+path)
-	if _, active := s.LogStatus(); !active {
+	if _, active := s.logStatus(); !active {
 		t.Fatal("log not active after /log start")
 	}
 
@@ -30,7 +30,7 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 	userInput(s, "kill rat")
 	userInput(s, "/log stop")
 
-	if _, active := s.LogStatus(); active {
+	if _, active := s.logStatus(); active {
 		t.Fatal("log still active after /log stop")
 	}
 
@@ -64,7 +64,7 @@ func TestLogDefaultPathUnderConfigDir(t *testing.T) {
 	s, _, _ := newTestSession(t)
 
 	userInput(s, "/log start")
-	path, active := s.LogStatus()
+	path, active := s.logStatus()
 	if !active {
 		t.Fatal("log not active after /log start")
 	}
@@ -87,7 +87,7 @@ func TestLogSurvivesReload(t *testing.T) {
 
 	reloadNow(s)
 
-	if got, active := s.LogStatus(); !active || got != path {
+	if got, active := s.logStatus(); !active || got != path {
 		t.Fatalf("log did not survive reload: path=%q active=%v", got, active)
 	}
 
@@ -116,15 +116,15 @@ func TestLogStartTildePaths(t *testing.T) {
 		{"~user/session.log", filepath.Join(cwd, "~user", "session.log")},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			got, err := s.LogStart(tc.path)
+			got, err := s.logStart(tc.path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.LogStop()
+			defer s.logStop()
 			if got != tc.want {
-				t.Fatalf("LogStart(%q) = %q, want %q", tc.path, got, tc.want)
+				t.Fatalf("logStart(%q) = %q, want %q", tc.path, got, tc.want)
 			}
-			s.LogWrite("test line")
+			s.logWrite("test line")
 			content, err := os.ReadFile(tc.want)
 			if err != nil {
 				t.Fatal(err)

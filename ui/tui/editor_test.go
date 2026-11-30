@@ -14,52 +14,52 @@ import (
 func TestDraftEditorNormalizesNewlinesAndPreservesWhitespace(t *testing.T) {
 	in := newTestInput(80)
 	original := "  first;  \r\n\tsecond\r\n\r\nlast  "
-	in.OpenDraftEditor(original, len([]rune(original)))
+	in.openDraftEditor(original, len([]rune(original)))
 
 	want := "  first;  \n\tsecond\n\nlast  "
-	if got := in.Value(); got != want {
-		t.Fatalf("Value = %q, want %q", got, want)
+	if got := in.value(); got != want {
+		t.Fatalf("value = %q, want %q", got, want)
 	}
-	if !in.DraftEditorActive() {
+	if !in.draft {
 		t.Fatal("structured whitespace must activate the draft editor")
 	}
-	if got, wantCursor := in.Position(), len([]rune(want)); got != wantCursor {
-		t.Fatalf("Position = %d, want %d", got, wantCursor)
+	if got, wantCursor := in.position(), len([]rune(want)); got != wantCursor {
+		t.Fatalf("position = %d, want %d", got, wantCursor)
 	}
 }
 
 func TestDraftEditorPasteSplicesAtNormalInputCursor(t *testing.T) {
 	in := newTestInput(80)
-	in.SetValue("prepost")
-	in.SetCursor(3)
-	in.InsertPaste("  a;\r\n\tb  ")
+	in.setValue("prepost")
+	in.setCursor(3)
+	in.insertPaste("  a;\r\n\tb  ")
 
 	want := "pre  a;\n\tb  post"
-	if got := in.Value(); got != want {
-		t.Fatalf("Value = %q, want %q", got, want)
+	if got := in.value(); got != want {
+		t.Fatalf("value = %q, want %q", got, want)
 	}
-	if got, wantCursor := in.Position(), len([]rune("pre  a;\n\tb  ")); got != wantCursor {
-		t.Fatalf("Position = %d, want %d", got, wantCursor)
+	if got, wantCursor := in.position(), len([]rune("pre  a;\n\tb  ")); got != wantCursor {
+		t.Fatalf("position = %d, want %d", got, wantCursor)
 	}
 }
 
 func TestPlainPasteKeepsNormalInputAndLabels(t *testing.T) {
 	in := newTestInput(40)
-	in.SetValue("sa")
-	in.CursorEnd()
-	beforeHeight := in.MeasureHeight(in.width, 1<<14)
-	in.InsertPaste("y hello")
+	in.setValue("sa")
+	in.cursorEnd()
+	beforeHeight := in.measureHeight(in.width, 1<<14)
+	in.insertPaste("y hello")
 
-	if in.DraftEditorActive() {
+	if in.draft {
 		t.Fatal("plain one-line paste should stay on the command line")
 	}
-	if got := in.Value(); got != "say hello" {
-		t.Fatalf("Value = %q, want %q", got, "say hello")
+	if got := in.value(); got != "say hello" {
+		t.Fatalf("value = %q, want %q", got, "say hello")
 	}
-	if got := in.MeasureHeight(in.width, 1<<14); got != beforeHeight || got != 1 {
-		t.Fatalf("normal measured height = %d, want unchanged height 3", got)
+	if got := in.measureHeight(in.width, 1<<14); got != beforeHeight || got != 1 {
+		t.Fatalf("normal measured height = %d, want unchanged height 1", got)
 	}
-	view := in.View() + inputLabels(in)
+	view := in.view() + inputLabels(in)
 	if strings.Contains(view, "VERBATIM") || strings.Contains(view, "COMMAND") || strings.Contains(view, "Ctrl+Enter") {
 		t.Fatalf("normal input gained draft editor artifacts: %q", view)
 	}
@@ -67,23 +67,23 @@ func TestPlainPasteKeepsNormalInputAndLabels(t *testing.T) {
 
 func TestSingleLineTabPasteUsesDraftEditorAndRetainsTab(t *testing.T) {
 	in := newTestInput(40)
-	in.InsertPaste("left\tright")
-	in.SetSize(40, in.MeasureHeight(40, 100))
+	in.insertPaste("left\tright")
+	in.setSize(40, in.measureHeight(40, 100))
 
-	if !in.DraftEditorActive() {
+	if !in.draft {
 		t.Fatal("a tab needs the draft editor to stay visible")
 	}
-	if got := in.Value(); got != "left\tright" {
-		t.Fatalf("Value = %q, want a retained tab", got)
+	if got := in.value(); got != "left\tright" {
+		t.Fatalf("value = %q, want a retained tab", got)
 	}
 	if !strings.Contains(inputLabels(in), "VERBATIM · 1 line") {
-		t.Fatalf("single-line structured draft lacks status: %q", in.View())
+		t.Fatalf("single-line structured draft lacks status: %q", in.view())
 	}
 }
 
 func TestDraftEditorLocalKeySemantics(t *testing.T) {
 	in := newTestInput(50)
-	in.OpenDraftEditor("one\ntwo", len([]rune("one\ntwo")))
+	in.openDraftEditor("one\ntwo", len([]rune("one\ntwo")))
 
 	for _, msg := range []tea.KeyPressMsg{
 		{Code: 'j', Mod: tea.ModCtrl},
@@ -91,44 +91,44 @@ func TestDraftEditorLocalKeySemantics(t *testing.T) {
 		{Code: tea.KeyEnter, Mod: tea.ModShift},
 		{Code: tea.KeyKpEnter, Mod: tea.ModCtrl},
 	} {
-		if in.HandleKey(msg) {
+		if in.handleKey(msg) {
 			t.Fatal("newline actions belong to the controller")
 		}
 	}
 
-	if in.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) {
+	if in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) {
 		t.Fatal("plain Enter belongs to the submit controller")
 	}
-	if in.HandleKey(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
+	if in.handleKey(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
 		t.Fatal("keypad Enter belongs to the submit controller")
 	}
-	if got := in.Value(); got != "one\ntwo" {
+	if got := in.value(); got != "one\ntwo" {
 		t.Fatalf("plain Enter mutated draft: %q", got)
 	}
-	if in.HandleKey(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}) {
+	if in.handleKey(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}) {
 		t.Fatal("Ctrl+E must remain available to the external editor binding")
 	}
-	if in.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}) {
+	if in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Enter should remain available as an Lua binding")
 	}
-	if got := in.Value(); got != "one\ntwo" {
-		t.Fatalf("after Alt+Enter Value = %q", got)
+	if got := in.value(); got != "one\ntwo" {
+		t.Fatalf("after Alt+Enter value = %q", got)
 	}
 }
 
 func TestDraftEditorStaysVerbatimAfterLastStructureDeleted(t *testing.T) {
 	in := newTestInput(40)
-	in.OpenDraftEditor("north\neast", len([]rune("north\n")))
-	in.SetSize(40, in.MeasureHeight(40, 100))
+	in.openDraftEditor("north\neast", len([]rune("north\n")))
+	in.setSize(40, in.measureHeight(40, 100))
 
-	if !in.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
+	if !in.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Fatal("Backspace should be handled locally")
 	}
-	if !in.DraftEditorActive() {
+	if !in.draft {
 		t.Fatal("deleting the only newline silently exited verbatim mode")
 	}
-	if got := in.Value(); got != "northeast" {
-		t.Fatalf("Value = %q, want joined verbatim input", got)
+	if got := in.value(); got != "northeast" {
+		t.Fatalf("value = %q, want joined verbatim input", got)
 	}
 	if plain := inputLabels(in); !strings.Contains(plain, "VERBATIM · 1 line") {
 		t.Fatalf("sticky verbatim status missing: %q", plain)
@@ -140,37 +140,37 @@ func TestSetValueAdmitsAndKeepsVerbatimSticky(t *testing.T) {
 
 	// A command-mode input becomes verbatim when a replacement contains
 	// physical structure.
-	in.SetValue("one\ntwo")
-	if !in.DraftEditorActive() {
-		t.Fatal("multiline SetValue did not enter verbatim mode")
+	in.setValue("one\ntwo")
+	if !in.draft {
+		t.Fatal("multiline setValue did not enter verbatim mode")
 	}
 
 	// Once admitted, a non-empty plain replacement cannot silently change
 	// submission semantics.
-	in.SetValue("one;two")
-	if !in.DraftEditorActive() || in.Value() != "one;two" {
-		t.Fatalf("plain draft editor result changed mode/value: draft editor active=%v value=%q", in.DraftEditorActive(), in.Value())
+	in.setValue("one;two")
+	if !in.draft || in.value() != "one;two" {
+		t.Fatalf("plain draft editor result changed mode/value: draft editor active=%v value=%q", in.draft, in.value())
 	}
 
 	// Empty is the explicit reset back to ordinary command input.
-	in.SetValue("")
-	if in.DraftEditorActive() || in.Value() != "" {
-		t.Fatalf("clearing input did not cancel draft editor: draft editor active=%v value=%q", in.DraftEditorActive(), in.Value())
+	in.setValue("")
+	if in.draft || in.value() != "" {
+		t.Fatalf("clearing input did not cancel draft editor: draft editor active=%v value=%q", in.draft, in.value())
 	}
 
 	// Terminal controls also require verbatim admission even without LF/TAB.
-	in.SetValue("safe\x1b[31m")
-	if !in.DraftEditorActive() || in.Value() != "safe\x1b[31m" {
-		t.Fatalf("control SetValue was not admitted verbatim: draft editor active=%v value=%q", in.DraftEditorActive(), in.Value())
+	in.setValue("safe\x1b[31m")
+	if !in.draft || in.value() != "safe\x1b[31m" {
+		t.Fatalf("control setValue was not admitted verbatim: draft editor active=%v value=%q", in.draft, in.value())
 	}
 }
 
 func TestDraftEditorRenderExpandsTabsWithoutMutatingDraft(t *testing.T) {
 	in := newTestInput(50)
-	in.OpenDraftEditor("a\tb\n\tindent", len([]rune("a\tb\n\tindent")))
-	in.SetSize(in.width, in.MeasureHeight(in.width, ui.MaxLayoutCells))
+	in.openDraftEditor("a\tb\n\tindent", len([]rune("a\tb\n\tindent")))
+	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
 
-	view := in.View()
+	view := in.view()
 	plain := text.StripANSI(view)
 	if strings.Contains(view, "\t") {
 		t.Fatalf("raw tab reached renderer: %q", view)
@@ -181,7 +181,7 @@ func TestDraftEditorRenderExpandsTabsWithoutMutatingDraft(t *testing.T) {
 	if !strings.Contains(plain, "        indent") {
 		t.Fatalf("leading tab did not expand to 8 cells: %q", plain)
 	}
-	if got := in.Value(); got != "a\tb\n\tindent" {
+	if got := in.value(); got != "a\tb\n\tindent" {
 		t.Fatalf("render mutated canonical draft: %q", got)
 	}
 }
@@ -189,12 +189,12 @@ func TestDraftEditorRenderExpandsTabsWithoutMutatingDraft(t *testing.T) {
 func TestDraftEditorRenderEscapesControlSequences(t *testing.T) {
 	in := newTestInput(50)
 	raw := "safe\x1b[31mred\x00"
-	in.InsertPaste(raw)
-	if !in.DraftEditorActive() || in.Value() != raw {
-		t.Fatalf("one-line control paste was not preserved in draft editor: draft editor active=%v value=%q", in.DraftEditorActive(), in.Value())
+	in.insertPaste(raw)
+	if !in.draft || in.value() != raw {
+		t.Fatalf("one-line control paste was not preserved in draft editor: draft editor active=%v value=%q", in.draft, in.value())
 	}
 
-	view := in.View()
+	view := in.view()
 	plain := text.StripANSI(view)
 	if strings.Contains(view, "\x1b[31m") {
 		t.Fatal("pasted ANSI escape reached the terminal renderer")
@@ -206,9 +206,9 @@ func TestDraftEditorRenderEscapesControlSequences(t *testing.T) {
 
 func TestDraftEditorDistinguishesHardLinesAndSoftWraps(t *testing.T) {
 	in := newTestInput(16) // 4-cell gutter, 12-cell content
-	in.OpenDraftEditor("abcdefghijklmnop\nnext", 0)
-	in.SetSize(in.width, in.MeasureHeight(in.width, ui.MaxLayoutCells))
-	plain := text.StripANSI(in.View())
+	in.openDraftEditor("abcdefghijklmnop\nnext", 0)
+	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
+	plain := text.StripANSI(in.view())
 
 	if !strings.Contains(plain, "1 │ abcdefghijkl") {
 		t.Fatalf("first hard-line row missing: %q", plain)
@@ -228,15 +228,15 @@ func TestDraftEditorHeightCapsAndScrollsToCursor(t *testing.T) {
 		lines = append(lines, "line")
 	}
 	value := strings.Join(lines, "\n")
-	in.OpenDraftEditor(value, len([]rune(value)))
+	in.openDraftEditor(value, len([]rune(value)))
 
-	if got := in.MeasureHeight(in.width, 1<<14); got != maxDraftBodyRows {
-		t.Fatalf("PreferredHeight = %d, want capped %d", got, maxDraftBodyRows)
+	if got := in.measureHeight(in.width, 1<<14); got != maxDraftBodyRows {
+		t.Fatalf("measureHeight = %d, want capped %d", got, maxDraftBodyRows)
 	}
-	in.SetSize(80, in.MeasureHeight(in.width, 1<<14))
-	view := in.View()
+	in.setSize(80, in.measureHeight(in.width, 1<<14))
+	view := in.view()
 	if got := len(strings.Split(view, "\n")); got != maxDraftBodyRows {
-		t.Fatalf("View rows = %d, want %d", got, maxDraftBodyRows)
+		t.Fatalf("view rows = %d, want %d", got, maxDraftBodyRows)
 	}
 	if !strings.Contains(text.StripANSI(view), "20 │ line") {
 		t.Fatalf("draft editor did not scroll to the cursor's final line: %q", text.StripANSI(view))
@@ -245,11 +245,11 @@ func TestDraftEditorHeightCapsAndScrollsToCursor(t *testing.T) {
 
 func TestDraftEditorHonorsAllocatedHeight(t *testing.T) {
 	in := newTestInput(40)
-	in.OpenDraftEditor("one\ntwo\nthree\nfour", 0)
-	in.SetSize(40, 5)
+	in.openDraftEditor("one\ntwo\nthree\nfour", 0)
+	in.setSize(40, 5)
 
-	if got := len(strings.Split(in.View(), "\n")); got != 5 {
-		t.Fatalf("View rows = %d, want allocated height 5", got)
+	if got := len(strings.Split(in.view(), "\n")); got != 5 {
+		t.Fatalf("view rows = %d, want allocated height 5", got)
 	}
 }
 
@@ -272,9 +272,9 @@ func TestDraftEditorWideRunesWrapWithoutOverflow(t *testing.T) {
 	}
 
 	in := newTestInput(10)
-	in.OpenDraftEditor("abcd界x", len([]rune("abcd界x")))
-	in.SetSize(in.width, in.MeasureHeight(in.width, ui.MaxLayoutCells))
-	for n, row := range strings.Split(in.View(), "\n") {
+	in.openDraftEditor("abcd界x", len([]rune("abcd界x")))
+	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
+	for n, row := range strings.Split(in.view(), "\n") {
 		if width := ansi.StringWidth(row); width > 10 {
 			t.Fatalf("rendered row %d width = %d, exceeds terminal width 10: %q", n, width, row)
 		}
@@ -296,30 +296,30 @@ func TestDraftEditorGraphemesShareTerminalCellWidths(t *testing.T) {
 func TestDraftEditorVerticalMovementRetainsDisplayColumn(t *testing.T) {
 	c := newEditor("123456\nab\n12345", len([]rune("123456\nab\n12345")))
 	c.moveVertical(-1, 40)
-	if got, want := c.Position(), len([]rune("123456\nab")); got != want {
-		t.Fatalf("first Up Position = %d, want short-line end %d", got, want)
+	if got, want := c.cursor, len([]rune("123456\nab")); got != want {
+		t.Fatalf("first Up cursor = %d, want short-line end %d", got, want)
 	}
 	c.moveVertical(-1, 40)
-	if got, want := c.Position(), 5; got != want {
-		t.Fatalf("second Up Position = %d, want retained column %d", got, want)
+	if got, want := c.cursor, 5; got != want {
+		t.Fatalf("second Up cursor = %d, want retained column %d", got, want)
 	}
 }
 
 func TestDraftEditorAltArrowsMoveByWord(t *testing.T) {
 	in := newTestInput(40)
-	in.OpenDraftEditor("one two\nthree", len([]rune("one two\nthree")))
+	in.openDraftEditor("one two\nthree", len([]rune("one two\nthree")))
 
-	if !in.HandleKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
+	if !in.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Left should be handled locally")
 	}
-	if got, want := in.Position(), len([]rune("one two\n")); got != want {
-		t.Fatalf("Alt+Left Position = %d, want word start %d", got, want)
+	if got, want := in.position(), len([]rune("one two\n")); got != want {
+		t.Fatalf("Alt+Left position = %d, want word start %d", got, want)
 	}
-	if !in.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
+	if !in.handleKey(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Right should be handled locally")
 	}
-	if got, want := in.Position(), len([]rune("one two\nthree")); got != want {
-		t.Fatalf("Alt+Right Position = %d, want document end %d", got, want)
+	if got, want := in.position(), len([]rune("one two\nthree")); got != want {
+		t.Fatalf("Alt+Right position = %d, want document end %d", got, want)
 	}
 }
 
@@ -327,9 +327,9 @@ func TestDraftEditorTinyWidthsDoNotPanicOrLeakTabs(t *testing.T) {
 	for width := 0; width <= 8; width++ {
 		t.Run(string(rune('0'+width)), func(t *testing.T) {
 			in := newTestInput(width)
-			in.OpenDraftEditor("\t界\ntext", len([]rune("\t界\ntext")))
-			in.SetSize(width, in.MeasureHeight(width, ui.MaxLayoutCells))
-			view := in.View()
+			in.openDraftEditor("\t界\ntext", len([]rune("\t界\ntext")))
+			in.setSize(width, in.measureHeight(width, ui.MaxLayoutCells))
+			view := in.view()
 			if strings.Contains(view, "\t") {
 				t.Fatalf("width %d emitted a raw tab", width)
 			}

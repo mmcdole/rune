@@ -17,7 +17,7 @@ func addPane(t *testing.T, m *model, name string, lines ...string) {
 	t.Helper()
 	pane := m.pane(name)
 	for _, line := range lines {
-		pane.Write(line)
+		pane.write(line)
 	}
 	m.applyLayout()
 	m.render()
@@ -209,17 +209,17 @@ type measuringWidget struct {
 
 var _ layoutWidget = (*measuringWidget)(nil)
 
-func (w *measuringWidget) MinimumSize() image.Point { return image.Point{} }
+func (w *measuringWidget) minimumSize() image.Point { return image.Point{} }
 
-func (w *measuringWidget) SetSize(width, height int) { w.width, w.height = width, height }
+func (w *measuringWidget) setSize(width, height int) { w.width, w.height = width, height }
 
-func (w *measuringWidget) MeasureHeight(width, limit int) int {
+func (w *measuringWidget) measureHeight(width, limit int) int {
 	w.preferredCalls++
 	w.measuredWidth, w.measuredLimit = width, limit
 	return min(limit, w.preferred(max(1, width)))
 }
 
-func (w *measuringWidget) View() string { return w.text }
+func (w *measuringWidget) view() string { return w.text }
 
 func TestLeafPreferredMatchesBorderPlacement(t *testing.T) {
 	for _, kind := range []string{ui.LayoutTypePane, ui.LayoutTypeInput} {
@@ -776,13 +776,13 @@ func TestSearchUsesTheSameResolvedOutputRectangleAsView(t *testing.T) {
 		t.Fatalf("normal output height = %d, want 13", got)
 	}
 
-	next, _ := m.Update(showSearchMsg{options: ui.SearchOptions{}})
+	next, _ := m.Update(showSearchMsg{})
 	m = next.(*model)
 	plan := m.layoutPlan
 	if got := plan.output.Dy(); got != 10 {
 		t.Fatalf("search output height = %d, want 10", got)
 	}
-	if got := len(strings.Split(m.output.View(), "\n")); got != plan.output.Dy() {
+	if got := len(strings.Split(m.output.view(), "\n")); got != plan.output.Dy() {
 		t.Fatalf("output window height = %d, want resolved output height %d", got, plan.output.Dy())
 	}
 	assertExactBlock(t, m.View().Content, 40, 16)
@@ -1065,7 +1065,7 @@ func TestBarNameDoesNotReplaceBuiltinWidget(t *testing.T) {
 
 func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
 	m := newModel(make(chan ui.UIEvent, 16))
-	m.styles.PaneBorder = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	m.styles.paneBorder = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	m = resizeModel(t, m, 40, 12)
 
 	// Exercise a custom rule, a standalone default rule inside a row, and
@@ -1084,7 +1084,7 @@ func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
 	m = next.(*model)
 
 	rows := assertExactBlock(t, m.View().Content, m.width, m.height)
-	expected := styledCell(m.styles.PaneBorder.Render("─"))
+	expected := styledCell(m.styles.paneBorder.Render("─"))
 	for _, row := range []int{0, 1, m.height - 1} {
 		char := "─"
 		if row == 0 {

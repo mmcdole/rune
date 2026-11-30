@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestDraftEditorLayoutTracksEditsAfterMeasurement(t *testing.T) {
@@ -13,13 +15,13 @@ func TestDraftEditorLayoutTracksEditsAfterMeasurement(t *testing.T) {
 		edit func(*editor)
 		want string
 	}{
-		{"replace_same_length", func(c *editor) { c.Set("XYZ\n123", 3) }, "XYZ\n123"},
-		{"insert", func(c *editor) { c.Insert("!") }, "abc!\ndef"},
-		{"backspace", (*editor).Backspace, "ab\ndef"},
-		{"delete", (*editor).Delete, "abcdef"},
-		{"delete_word", (*editor).DeleteWordBack, "\ndef"},
-		{"delete_start", (*editor).DeleteToLineStart, "\ndef"},
-		{"delete_end", (*editor).DeleteToLineEnd, "abcdef"},
+		{"replace_same_length", func(c *editor) { c.set("XYZ\n123", 3) }, "XYZ\n123"},
+		{"insert", func(c *editor) { c.insert("!") }, "abc!\ndef"},
+		{"backspace", func(c *editor) { c.update(tea.KeyPressMsg{Code: tea.KeyBackspace}, 80, true) }, "ab\ndef"},
+		{"delete", func(c *editor) { c.update(tea.KeyPressMsg{Code: tea.KeyDelete}, 80, true) }, "abcdef"},
+		{"delete_word", (*editor).deleteWordBack, "\ndef"},
+		{"delete_start", func(c *editor) { c.update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, 80, true) }, "\ndef"},
+		{"delete_end", func(c *editor) { c.update(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}, 80, true) }, "abcdef"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newEditor("abc\ndef", 3)
@@ -63,7 +65,7 @@ func TestDraftEditorKeepsRowsDuringNavigationAndMeasurement(t *testing.T) {
 		// empty continuation rows created by tabs at narrow widths.
 		for rowIndex, row := range rows {
 			for _, point := range row.points {
-				c.SetCursor(point.offset)
+				c.setCursor(point.offset)
 				layout := c.layout(tc.width)
 				if &layout.rows[0] != &rows[0] {
 					t.Fatal("cursor movement reshaped the draft")

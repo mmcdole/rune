@@ -32,7 +32,7 @@ func (e *Engine) compileRegexp(pattern string) (*regexp.Regexp, error) {
 // internal rune._regex.* primitives.
 func (e *Engine) registerRegexFuncs() {
 	// Regex objects carry a *regexp.Regexp payload; methods resolve
-	// through the shared type table (like line.go), so a lookup on the
+	// through the shared type table (like api_core.go), so a lookup on the
 	// per-line match path resolves a function instead of allocating a
 	// closure.
 	e.vm.RegisterType("Regex", map[string]script.GoFunc{

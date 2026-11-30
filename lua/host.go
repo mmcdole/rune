@@ -8,7 +8,7 @@ import (
 )
 
 // Host provides all services the Lua engine needs from the host application.
-// In production, Session implements this interface.
+// In production, session provides it through an unexported luaHost adapter.
 type Host interface {
 	// Network
 	Send(data string) error

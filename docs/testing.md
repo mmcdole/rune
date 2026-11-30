@@ -164,7 +164,7 @@ such as `session/prompt_test.go`, `session/submission_test.go`, and
 
 ## What NOT to test
 
-One-line forwarders (`session/lua_ui.go`), interface marker methods
+One-line forwarders (`session/host.go`), interface marker methods
 (`ui/messages.go`), `config.Dir`-class trivia. Tests of configuration
 precedence or atomic message delivery protect real contracts and are not
 mere forwarder tests. Coverage percentage is a diagnostic, not a target.

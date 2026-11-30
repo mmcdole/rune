@@ -53,17 +53,16 @@ type Engine struct {
 	funcs   []script.GoFunc    // trampoline targets, addressed by upvalue
 	ownMeta map[uintptr]string // lua_topointer of our type metatables -> type name
 
-	// The watchdog: one goroutine and one timer for the state's life
-	// (startWatchdog). SetDeadline only records the deadline and resets
-	// the timer, so a Lua entry costs no goroutine, channel or thread
-	// wakeup. watchMu guards the deadline and the hook between the
-	// session goroutine and the watchdog's.
+	// The watchdog: no goroutine until a deadline is armed. SetDeadline
+	// records the deadline and moves one timer; a disarm leaves it running,
+	// and watchdogFired checks watchDeadline and watchState under watchMu,
+	// so a stale fire does nothing and a fire for a later deadline re-arms
+	// for what is left.
 	watchMu       sync.Mutex
+	watchState    *C.lua_State
 	watchDeadline time.Time
 	watchHooked   bool
 	watchTimer    *time.Timer
-	watchStop     chan struct{}
-	watchDone     chan struct{}
 }
 
 // engines resolves callbacks back to their Engine. Unsynchronized:
@@ -89,7 +88,11 @@ func (e *Engine) Init() error {
 	}
 	C.luaL_openlibs(l)
 	e.l = l
-	e.startWatchdog(l)
+	e.watchMu.Lock()
+	e.watchState = l
+	e.watchDeadline = time.Time{}
+	e.watchHooked = false
+	e.watchMu.Unlock()
 	e.funcs = nil
 	e.ownMeta = map[uintptr]string{}
 	engines[l] = e
@@ -113,7 +116,14 @@ func (e *Engine) closeState() {
 	if e.l == nil {
 		return
 	}
-	e.stopWatchdog()
+	e.watchMu.Lock()
+	e.watchDeadline = time.Time{}
+	e.watchState = nil
+	e.watchHooked = false
+	if e.watchTimer != nil {
+		e.watchTimer.Stop()
+	}
+	e.watchMu.Unlock()
 	C.lua_close(e.l) // __gc releases Obj payload handles during close
 	delete(engines, e.l)
 	e.l = nil
@@ -139,20 +149,17 @@ func (e *Engine) RegisterType(name string, methods map[string]script.GoFunc) {
 func (e *Engine) pushModuleTable(path string, create bool) bool {
 	C.lua_pushvalue(e.l, C.LUA_GLOBALSINDEX)
 	for _, part := range strings.Split(path, ".") {
-		cp := C.CString(part)
-		C.lua_getfield(e.l, -1, cp)
+		e.getFieldRaw(-1, part)
 		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
 			if !create {
-				C.free(unsafe.Pointer(cp))
 				e.pop(2)
 				return false
 			}
 			e.pop(1)
 			C.lua_createtable(e.l, 0, 0)
 			C.lua_pushvalue(e.l, -1)
-			C.lua_setfield(e.l, -3, cp)
+			e.setFieldRaw(-3, part)
 		}
-		C.free(unsafe.Pointer(cp))
 		C.lua_remove(e.l, -2) // drop the parent
 	}
 	return true
@@ -263,7 +270,7 @@ func (e *Engine) CallModule(module, fn string, nret int, args ...any) ([]script.
 	found, err := e.CallModuleScoped(module, fn, nret, args, func(vals []script.Value) error {
 		results = make([]script.Result, len(vals))
 		for i, v := range vals {
-			results[i] = materialize(v)
+			results[i] = v.Result()
 		}
 		return nil
 	})
@@ -350,11 +357,11 @@ func (e *Engine) pcall(nargs, nret int) error {
 // deadline expires. A JIT-compiled loop that never exits its trace may
 // not observe it — the standard LuaJIT embedding tradeoff.
 //
-// One goroutine per state waits on one timer. SetDeadline records the
-// deadline and moves the timer; a disarm leaves the timer running; when
-// it fires the goroutine looks at the deadline under watchMu, so a stale
-// fire (the entry it was armed for has finished) does nothing, and one
-// for a later deadline re-arms the timer for what's left.
+// SetDeadline records the deadline and moves one lazy AfterFunc timer;
+// a disarm leaves it running, and watchdogFired checks watchDeadline and
+// watchState under watchMu, so a stale fire (the entry it was armed for
+// has finished or the state closed) does nothing, and one for a later
+// deadline re-arms the timer for what is left.
 // ---------------------------------------------------------------------------
 
 func (e *Engine) SetDeadline(t time.Time) error {
@@ -369,55 +376,29 @@ func (e *Engine) SetDeadline(t time.Time) error {
 	}
 	e.watchDeadline = t
 	if !t.IsZero() {
-		e.watchTimer.Reset(time.Until(t))
+		if e.watchTimer == nil {
+			e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
+		} else {
+			e.watchTimer.Reset(time.Until(t))
+		}
 	}
 	return nil
 }
 
-func (e *Engine) startWatchdog(l *C.lua_State) {
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	timer := time.NewTimer(time.Hour)
-	timer.Stop()
+// watchdogFired runs on the timer's goroutine.
+func (e *Engine) watchdogFired() {
 	e.watchMu.Lock()
-	e.watchDeadline, e.watchHooked, e.watchTimer = time.Time{}, false, timer
-	e.watchMu.Unlock()
-	e.watchStop, e.watchDone = stop, done
-	go func() {
-		defer close(done)
-		defer timer.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-timer.C:
-			}
-			e.watchMu.Lock()
-			if d := e.watchDeadline; !d.IsZero() && !e.watchHooked {
-				if left := time.Until(d); left > 0 {
-					timer.Reset(left)
-				} else {
-					C.rune_sethook_interrupt(l)
-					e.watchHooked = true
-				}
-			}
-			e.watchMu.Unlock()
-		}
-	}()
-}
-
-// stopWatchdog ends the state's watchdog goroutine (before lua_close:
-// it holds the state pointer).
-func (e *Engine) stopWatchdog() {
-	if e.watchStop != nil {
-		close(e.watchStop)
-		<-e.watchDone
-		e.watchStop = nil
-		e.watchDone = nil
+	defer e.watchMu.Unlock()
+	d := e.watchDeadline
+	if d.IsZero() || e.watchState == nil || e.watchHooked {
+		return
 	}
-	e.watchMu.Lock()
-	e.watchDeadline, e.watchHooked = time.Time{}, false
-	e.watchMu.Unlock()
+	if left := time.Until(d); left > 0 {
+		e.watchTimer.Reset(left)
+		return
+	}
+	C.rune_sethook_interrupt(e.watchState)
+	e.watchHooked = true
 }
 
 // ---------------------------------------------------------------------------
@@ -448,6 +429,16 @@ func (e *Engine) getFieldRaw(idx int, name string) {
 	}
 	e.pushString(name)
 	C.lua_rawget(e.l, C.int(idx))
+}
+
+// setFieldRaw pops the top value and sets t[name] = value with raw access.
+func (e *Engine) setFieldRaw(idx int, name string) {
+	if idx < 0 {
+		idx = int(C.lua_gettop(e.l)) + idx + 1
+	}
+	e.pushString(name)
+	C.lua_insert(e.l, -2)
+	C.lua_rawset(e.l, C.int(idx))
 }
 
 func (e *Engine) getGlobal(name string) {
@@ -545,19 +536,4 @@ func (e *Engine) pushTree(v any) error {
 		return fmt.Errorf("script: unsupported tree leaf %T", v)
 	}
 	return nil
-}
-
-func materialize(v script.Value) script.Result {
-	switch v.Kind() {
-	case script.KindNil:
-		return script.Result{Kind: script.KindNil}
-	case script.KindBool:
-		return script.Result{Kind: script.KindBool, Bool: v.Bool()}
-	case script.KindNumber:
-		return script.Result{Kind: script.KindNumber, Num: v.Num()}
-	case script.KindString:
-		return script.Result{Kind: script.KindString, Str: v.Str()}
-	default:
-		return script.Result{Kind: v.Kind()}
-	}
 }

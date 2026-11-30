@@ -18,20 +18,20 @@ type commitPromptMsg string
 
 // paneWriteMsg appends a line to a named pane.
 type paneWriteMsg struct {
-	Name string
-	Text string
+	name string
+	text string
 }
 
-// paneReplaceMsg empties a named pane and writes Text in one update, so a
+// paneReplaceMsg empties a named pane and writes text in one update, so a
 // redrawn status pane never renders an intermediate empty frame.
 type paneReplaceMsg struct {
-	Name string
-	Text string
+	name string
+	text string
 }
 
 // paneClearMsg clears the contents of a named pane.
 type paneClearMsg struct {
-	Name string
+	name string
 }
 
 // updateBindsMsg replaces the UI snapshot used for action routing and hints.
@@ -80,7 +80,7 @@ type paneScrollMsg struct {
 }
 
 // showPickerMsg opens a picker on the model goroutine.
-type showPickerMsg struct{ options ui.PickerOptions }
+type showPickerMsg ui.PickerOptions
 
 // showSearchMsg opens search on the model goroutine.
-type showSearchMsg struct{ options ui.SearchOptions }
+type showSearchMsg ui.SearchOptions

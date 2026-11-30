@@ -12,24 +12,24 @@ func TestParserHandlesSplitDoNegotiation(t *testing.T) {
 	parser := NewParser()
 
 	// First chunk ends mid-command: IAC DO (missing option) - should emit nothing.
-	events := parser.Receive([]byte{CmdIAC, CmdDO})
+	events := parser.receive([]byte{cmdIAC, cmdDO})
 	if len(events) != 0 {
 		t.Fatalf("expected no events yet, got %v", events)
 	}
 
 	// Second chunk provides the option byte; we should reply WILL SGA.
-	events = parser.Receive([]byte{OptSGA})
+	events = parser.receive([]byte{optSGA})
 	var reply []byte
 	for _, ev := range events {
-		if ev.Kind == TelnetEventSendFrame {
-			reply = ev.Data
+		if ev.kind == telnetEventSendFrame {
+			reply = ev.data
 			break
 		}
 	}
 	if reply == nil {
 		t.Fatalf("expected a negotiation reply, got none")
 	}
-	expected := []byte{CmdIAC, CmdWILL, OptSGA}
+	expected := []byte{cmdIAC, cmdWILL, optSGA}
 	if !bytes.Equal(reply, expected) {
 		t.Fatalf("unexpected reply: want %v got %v", expected, reply)
 	}
@@ -45,37 +45,37 @@ func TestDefaultCompatibilityNegotiationPolicy(t *testing.T) {
 	}{
 		{
 			name:       "accept server options",
-			command:    CmdWILL,
-			options:    []byte{OptMCCP2, OptGMCP, OptEcho, OptSGA, OptEOR},
-			reply:      CmdDO,
+			command:    cmdWILL,
+			options:    []byte{optMCCP2, optGMCP, optEcho, optSGA, optEOR},
+			reply:      cmdDO,
 			eventCount: 2,
 		},
 		{
 			name:       "accept client options",
-			command:    CmdDO,
-			options:    []byte{OptTTYPE, OptNAWS, OptCharset, OptNewEnviron},
-			reply:      CmdWILL,
+			command:    cmdDO,
+			options:    []byte{optTTYPE, optNAWS, optCharset, optNewEnviron},
+			reply:      cmdWILL,
 			eventCount: 2,
 		},
 		{
 			name:       "refuse unimplemented server options",
-			command:    CmdWILL,
-			options:    []byte{OptMCCP3, OptMSSP, OptZMP, OptLinemode},
-			reply:      CmdDONT,
+			command:    cmdWILL,
+			options:    []byte{optMCCP3, optMSSP, optZMP, optLinemode},
+			reply:      cmdDONT,
 			eventCount: 1,
 		},
 		{
 			name:       "refuse unimplemented client options",
-			command:    CmdDO,
-			options:    []byte{OptMCCP3, OptMSSP, OptZMP, OptLinemode},
-			reply:      CmdWONT,
+			command:    cmdDO,
+			options:    []byte{optMCCP3, optMSSP, optZMP, optLinemode},
+			reply:      cmdWONT,
 			eventCount: 1,
 		},
 		{
 			name:       "refuse unsupported direction",
-			command:    CmdDO,
-			options:    []byte{OptEcho, OptEOR},
-			reply:      CmdWONT,
+			command:    cmdDO,
+			options:    []byte{optEcho, optEOR},
+			reply:      cmdWONT,
 			eventCount: 1,
 		},
 	}
@@ -84,23 +84,23 @@ func TestDefaultCompatibilityNegotiationPolicy(t *testing.T) {
 		t.Run(group.name, func(t *testing.T) {
 			for _, option := range group.options {
 				parser := NewParser()
-				events := parser.Receive([]byte{CmdIAC, group.command, option})
+				events := parser.receive([]byte{cmdIAC, group.command, option})
 				if len(events) != group.eventCount {
 					t.Fatalf("option %d produced %d events, want %d: %+v", option, len(events), group.eventCount, events)
 				}
-				want := []byte{CmdIAC, group.reply, option}
+				want := []byte{cmdIAC, group.reply, option}
 				assertReply(t, events, want, group.name, option)
 			}
 		})
 	}
 }
 
-func assertReply(t *testing.T, events []TelnetEvent, want []byte, cmd string, opt byte) {
+func assertReply(t *testing.T, events []telnetEvent, want []byte, cmd string, opt byte) {
 	t.Helper()
 	for _, ev := range events {
-		if ev.Kind == TelnetEventSendFrame {
-			if !bytes.Equal(ev.Data, want) {
-				t.Errorf("%s %d: want reply %v, got %v", cmd, opt, want, ev.Data)
+		if ev.kind == telnetEventSendFrame {
+			if !bytes.Equal(ev.data, want) {
+				t.Errorf("%s %d: want reply %v, got %v", cmd, opt, want, ev.data)
 			}
 			return
 		}
@@ -111,15 +111,15 @@ func assertReply(t *testing.T, events []TelnetEvent, want []byte, cmd string, op
 func TestParserStopsAtMCCPActivation(t *testing.T) {
 	for _, remainder := range [][]byte{[]byte("compressed bytes"), {}} {
 		table := compatibilityTable{}
-		table[OptMCCP2] = compatibilityEntry{Remote: true, RemoteState: true}
+		table[optMCCP2] = compatibilityEntry{Remote: true, RemoteState: true}
 		parser := newParser(table)
-		wire := append(subnegFrame(OptMCCP2, nil), remainder...)
+		wire := append(subnegFrame(optMCCP2, nil), remainder...)
 
-		events := parser.Receive(wire)
+		events := parser.receive(wire)
 		if len(events) != 1 {
 			t.Fatalf("remainder %q: events = %+v, want one activation", remainder, events)
 		}
-		if event := events[0]; event.Kind != TelnetEventCompressStart || !bytes.Equal(event.Data, remainder) {
+		if event := events[0]; event.kind != telnetEventCompressStart || !bytes.Equal(event.data, remainder) {
 			t.Fatalf("activation event = %+v, want remainder %q", event, remainder)
 		}
 	}
@@ -129,13 +129,13 @@ func TestParserStopsAtMCCPActivation(t *testing.T) {
 // swallow the plaintext that follows it: MCCP3 (client->server compression)
 // stays refused outright, and MCCP2 splits the stream only once negotiated.
 func TestUnsolicitedMCCPSubnegotiationDoesNotSwallowFollowingText(t *testing.T) {
-	for _, opt := range []byte{OptMCCP2, OptMCCP3} {
+	for _, opt := range []byte{optMCCP2, optMCCP3} {
 		parser := NewParser()
 		wire := append(subnegFrame(opt, nil), []byte("plain text")...)
 
-		events := parser.Receive(wire)
-		if len(events) != 1 || events[0].Kind != TelnetEventData ||
-			string(events[0].Data) != "plain text" {
+		events := parser.receive(wire)
+		if len(events) != 1 || events[0].kind != telnetEventData ||
+			string(events[0].data) != "plain text" {
 			t.Fatalf("option %d: events = %+v, want only the plaintext data", opt, events)
 		}
 	}
@@ -143,12 +143,12 @@ func TestUnsolicitedMCCPSubnegotiationDoesNotSwallowFollowingText(t *testing.T) 
 
 func TestSubnegSeparateReceives(t *testing.T) {
 	table := compatibilityTable{}
-	table[OptGMCP] = compatibilityEntry{Local: true, LocalState: true}
+	table[optGMCP] = compatibilityEntry{Local: true, LocalState: true}
 	parser := newParser(table)
 
 	// Receive start of subnegotiation
-	events := parser.Receive(append(
-		[]byte{CmdIAC, CmdSB, OptGMCP},
+	events := parser.receive(append(
+		[]byte{cmdIAC, cmdSB, optGMCP},
 		[]byte("Option.Data { some: json, data: in, here: ! }")...,
 	))
 	if len(events) != 0 {
@@ -156,54 +156,54 @@ func TestSubnegSeparateReceives(t *testing.T) {
 	}
 
 	// Receive more data
-	events = parser.Receive([]byte("More.Data { some: json, data: in, here: ! }"))
+	events = parser.receive([]byte("More.Data { some: json, data: in, here: ! }"))
 	if len(events) != 0 {
 		t.Errorf("Expected 0 events for still incomplete subneg, got %d", len(events))
 	}
 
 	// Complete first subneg and start second
-	events = parser.Receive(append(
-		append([]byte{CmdIAC, CmdSE}, CmdIAC, CmdSB, OptGMCP),
+	events = parser.receive(append(
+		append([]byte{cmdIAC, cmdSE}, cmdIAC, cmdSB, optGMCP),
 		[]byte("Option.Data { some: json, data: in, here: ! }")...,
 	))
-	if len(events) != 1 || events[0].Kind != TelnetEventSubnegotiation {
+	if len(events) != 1 || events[0].kind != telnetEventSubnegotiation {
 		t.Errorf("Expected 1 Subnegotiation event, got %d events", len(events))
 	}
 
 	// Complete second subneg
-	events = parser.Receive(append(
+	events = parser.receive(append(
 		[]byte("More.Data { some: json, data: in, here: ! }"),
-		CmdIAC, CmdSE,
+		cmdIAC, cmdSE,
 	))
-	if len(events) != 1 || events[0].Kind != TelnetEventSubnegotiation {
+	if len(events) != 1 || events[0].kind != telnetEventSubnegotiation {
 		t.Errorf("Expected 1 Subnegotiation event, got %d events", len(events))
 	}
 }
 
 func TestSubnegotiationTreatsBareSEAsPayload(t *testing.T) {
 	table := compatibilityTable{}
-	table[OptGMCP] = compatibilityEntry{Local: true, LocalState: true}
+	table[optGMCP] = compatibilityEntry{Local: true, LocalState: true}
 	parser := newParser(table)
 
 	// A bare SE byte is data; only the two-byte IAC SE sequence ends the frame.
 	waveEmoji := []byte{0xF0, 0x9F, 0x91, 0x8B}
 	gmcpMsg := append(append(
-		[]byte{CmdIAC, CmdSB, OptGMCP},
+		[]byte{cmdIAC, cmdSB, optGMCP},
 		waveEmoji...,
-	), CmdIAC, CmdSE)
+	), cmdIAC, cmdSE)
 
-	events := parser.Receive(gmcpMsg)
+	events := parser.receive(gmcpMsg)
 	if len(events) != 1 {
 		t.Fatalf("Expected 1 event, got %d", len(events))
 	}
-	if events[0].Kind != TelnetEventSubnegotiation {
-		t.Errorf("Expected Subnegotiation, got %v", events[0].Kind)
+	if events[0].kind != telnetEventSubnegotiation {
+		t.Errorf("Expected Subnegotiation, got %v", events[0].kind)
 	}
-	if events[0].Option != OptGMCP {
-		t.Errorf("Expected GMCP option, got %d", events[0].Option)
+	if events[0].option != optGMCP {
+		t.Errorf("Expected GMCP option, got %d", events[0].option)
 	}
-	if !bytes.Equal(events[0].Data, waveEmoji) {
-		t.Errorf("Expected wave emoji bytes, got %v", events[0].Data)
+	if !bytes.Equal(events[0].data, waveEmoji) {
+		t.Errorf("Expected wave emoji bytes, got %v", events[0].data)
 	}
 }
 
@@ -212,16 +212,16 @@ func TestSubnegotiationTreatsBareSEAsPayload(t *testing.T) {
 // escape is split across reads.
 func TestSubnegotiationEscapedIACBeforeSE(t *testing.T) {
 	table := compatibilityTable{}
-	table[OptGMCP] = compatibilityEntry{Local: true, LocalState: true}
-	wire := []byte{CmdIAC, CmdSB, OptGMCP, 'a', CmdIAC, CmdIAC, CmdSE, 'b', CmdIAC, CmdSE, 'c'}
+	table[optGMCP] = compatibilityEntry{Local: true, LocalState: true}
+	wire := []byte{cmdIAC, cmdSB, optGMCP, 'a', cmdIAC, cmdIAC, cmdSE, 'b', cmdIAC, cmdSE, 'c'}
 
 	for split := range len(wire) + 1 {
 		parser := newParser(table)
-		events := append(parser.Receive(wire[:split]), parser.Receive(wire[split:])...)
+		events := append(parser.receive(wire[:split]), parser.receive(wire[split:])...)
 		if len(events) != 2 ||
-			events[0].Kind != TelnetEventSubnegotiation ||
-			!bytes.Equal(events[0].Data, []byte{'a', CmdIAC, CmdSE, 'b'}) ||
-			events[1].Kind != TelnetEventData || string(events[1].Data) != "c" {
+			events[0].kind != telnetEventSubnegotiation ||
+			!bytes.Equal(events[0].data, []byte{'a', cmdIAC, cmdSE, 'b'}) ||
+			events[1].kind != telnetEventData || string(events[1].data) != "c" {
 			t.Fatalf("split %d: events = %+v", split, events)
 		}
 	}
@@ -231,13 +231,13 @@ func TestSubnegotiationEscapedIACBeforeSE(t *testing.T) {
 // without buffering, and none of its payload becomes game text.
 func TestOversizedSubnegotiationIsDiscarded(t *testing.T) {
 	table := compatibilityTable{}
-	table[OptGMCP] = compatibilityEntry{Local: true, LocalState: true}
+	table[optGMCP] = compatibilityEntry{Local: true, LocalState: true}
 	parser := newParser(table)
 
-	parser.Receive([]byte{CmdIAC, CmdSB, OptGMCP})
+	parser.receive([]byte{cmdIAC, cmdSB, optGMCP})
 	chunk := bytes.Repeat([]byte("x"), 4096)
 	for range maxSubnegotiation/len(chunk) + 2 {
-		if events := parser.Receive(chunk); len(events) != 0 {
+		if events := parser.receive(chunk); len(events) != 0 {
 			t.Fatalf("oversized subnegotiation produced events %+v", events)
 		}
 	}
@@ -245,8 +245,8 @@ func TestOversizedSubnegotiationIsDiscarded(t *testing.T) {
 		t.Fatalf("parser still buffers %d bytes past the cap", len(parser.buffer))
 	}
 
-	events := parser.Receive(append([]byte("tail"), append([]byte{CmdIAC, CmdSE}, "You are back.\r\n"...)...))
-	if len(events) != 1 || events[0].Kind != TelnetEventData || string(events[0].Data) != "You are back.\r\n" {
+	events := parser.receive(append([]byte("tail"), append([]byte{cmdIAC, cmdSE}, "You are back.\r\n"...)...))
+	if len(events) != 1 || events[0].kind != telnetEventData || string(events[0].data) != "You are back.\r\n" {
 		t.Fatalf("events after discard = %+v", events)
 	}
 }
@@ -259,20 +259,20 @@ func TestIACEscaping(t *testing.T) {
 	}{
 		{
 			name: "telnet-shaped data",
-			data: []byte{CmdIAC, CmdSB, OptGMCP, CmdIAC, 205, 202, CmdIAC, CmdSE},
+			data: []byte{cmdIAC, cmdSB, optGMCP, cmdIAC, 205, 202, cmdIAC, cmdSE},
 			escaped: []byte{
-				CmdIAC, CmdIAC, CmdSB, OptGMCP, CmdIAC, CmdIAC, 205, 202, CmdIAC, CmdIAC, CmdSE,
+				cmdIAC, cmdIAC, cmdSB, optGMCP, cmdIAC, cmdIAC, 205, 202, cmdIAC, cmdIAC, cmdSE,
 			},
 		},
 		{
 			name:    "adjacent IAC before data",
-			data:    []byte{CmdIAC, CmdIAC, 228},
-			escaped: []byte{CmdIAC, CmdIAC, CmdIAC, CmdIAC, 228},
+			data:    []byte{cmdIAC, cmdIAC, 228},
+			escaped: []byte{cmdIAC, cmdIAC, cmdIAC, cmdIAC, 228},
 		},
 		{
 			name:    "adjacent IAC after data",
-			data:    []byte{228, CmdIAC, CmdIAC},
-			escaped: []byte{228, CmdIAC, CmdIAC, CmdIAC, CmdIAC},
+			data:    []byte{228, cmdIAC, cmdIAC},
+			escaped: []byte{228, cmdIAC, cmdIAC, cmdIAC, cmdIAC},
 		},
 	}
 
@@ -300,14 +300,14 @@ func TestParserHandlesMalformedStreams(t *testing.T) {
 		{
 			name: "IAC option in unfinished subnegotiation",
 			entries: map[byte]compatibilityEntry{
-				CmdIAC: {Local: true, LocalState: true},
+				cmdIAC: {Local: true, LocalState: true},
 			},
-			wire: []byte{CmdIAC, CmdSB, CmdIAC, CmdSE},
+			wire: []byte{cmdIAC, cmdSB, cmdIAC, cmdSE},
 		},
 		{
 			name: "repeated escaped IAC before truncated command",
 			entries: map[byte]compatibilityEntry{
-				CmdIAC: {Remote: true, LocalState: true, RemoteState: true},
+				cmdIAC: {Remote: true, LocalState: true, RemoteState: true},
 			},
 			wire: []byte{255, 255, 255, 255, 255, 254, 255, 0},
 		},
@@ -326,7 +326,7 @@ func TestParserHandlesMalformedStreams(t *testing.T) {
 		{
 			name: "DO IAC option",
 			entries: map[byte]compatibilityEntry{
-				CmdIAC: {Remote: true, LocalState: true, RemoteState: true},
+				cmdIAC: {Remote: true, LocalState: true, RemoteState: true},
 			},
 			wire: []byte{255, 253, 255},
 		},
@@ -338,34 +338,34 @@ func TestParserHandlesMalformedStreams(t *testing.T) {
 			for option, entry := range tt.entries {
 				table[option] = entry
 			}
-			newParser(table).Receive(tt.wire)
+			newParser(table).receive(tt.wire)
 		})
 	}
 }
 
 func TestNegotiationWILL(t *testing.T) {
 	parser := newParser(compatibilityTable{})
-	parser.options.supportRemote(OptEcho)
+	parser.options.supportRemote(optEcho)
 
 	// Receive WILL ECHO - should respond with DO ECHO
-	events := parser.Receive([]byte{CmdIAC, CmdWILL, OptEcho})
+	events := parser.receive([]byte{cmdIAC, cmdWILL, optEcho})
 
 	// Should get SendFrame (DO) and Negotiation event
 	if len(events) != 2 {
 		t.Fatalf("Expected 2 events, got %d: %+v", len(events), events)
 	}
-	if events[0].Kind != TelnetEventSendFrame {
-		t.Errorf("First event should be SendFrame, got %v", events[0].Kind)
+	if events[0].kind != telnetEventSendFrame {
+		t.Errorf("First event should be SendFrame, got %v", events[0].kind)
 	}
-	if !bytes.Equal(events[0].Data, []byte{CmdIAC, CmdDO, OptEcho}) {
-		t.Errorf("Expected IAC DO ECHO, got %v", events[0].Data)
+	if !bytes.Equal(events[0].data, []byte{cmdIAC, cmdDO, optEcho}) {
+		t.Errorf("Expected IAC DO ECHO, got %v", events[0].data)
 	}
-	if events[1].Kind != TelnetEventNegotiation {
-		t.Errorf("Second event should be Negotiation, got %v", events[1].Kind)
+	if events[1].kind != telnetEventNegotiation {
+		t.Errorf("Second event should be Negotiation, got %v", events[1].kind)
 	}
 
 	// Check state
-	entry := parser.options[OptEcho]
+	entry := parser.options[optEcho]
 	if !entry.RemoteState {
 		t.Error("RemoteState should be true after WILL")
 	}
@@ -373,20 +373,20 @@ func TestNegotiationWILL(t *testing.T) {
 
 func TestNegotiationDO(t *testing.T) {
 	parser := newParser(compatibilityTable{})
-	parser.options.supportLocal(OptNAWS)
+	parser.options.supportLocal(optNAWS)
 
 	// Receive DO NAWS - should respond with WILL NAWS
-	events := parser.Receive([]byte{CmdIAC, CmdDO, OptNAWS})
+	events := parser.receive([]byte{cmdIAC, cmdDO, optNAWS})
 
 	if len(events) != 2 {
 		t.Fatalf("Expected 2 events, got %d: %+v", len(events), events)
 	}
-	if !bytes.Equal(events[0].Data, []byte{CmdIAC, CmdWILL, OptNAWS}) {
-		t.Errorf("Expected IAC WILL NAWS, got %v", events[0].Data)
+	if !bytes.Equal(events[0].data, []byte{cmdIAC, cmdWILL, optNAWS}) {
+		t.Errorf("Expected IAC WILL NAWS, got %v", events[0].data)
 	}
 
 	// Check state
-	entry := parser.options[OptNAWS]
+	entry := parser.options[optNAWS]
 	if !entry.LocalState {
 		t.Error("LocalState should be true after accepted DO")
 	}
@@ -403,28 +403,28 @@ func TestDoubleIACInData(t *testing.T) {
 	}{
 		{
 			name: "middle of data",
-			wire: append(append([]byte("Hello"), CmdIAC, CmdIAC), []byte("World")...),
-			want: append(append([]byte("Hello"), CmdIAC), []byte("World")...),
+			wire: append(append([]byte("Hello"), cmdIAC, cmdIAC), []byte("World")...),
+			want: append(append([]byte("Hello"), cmdIAC), []byte("World")...),
 		},
 		{
 			name: "three byte input is not negotiation",
-			wire: []byte{CmdIAC, CmdIAC, OptEcho},
-			want: []byte{CmdIAC, OptEcho},
+			wire: []byte{cmdIAC, cmdIAC, optEcho},
+			want: []byte{cmdIAC, optEcho},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			parser := newParser(compatibilityTable{})
-			events := parser.Receive(tt.wire)
+			events := parser.receive(tt.wire)
 			if len(events) != 1 {
 				t.Fatalf("events = %+v, want one data event", events)
 			}
-			if events[0].Kind != TelnetEventData {
-				t.Fatalf("event kind = %v, want Data", events[0].Kind)
+			if events[0].kind != telnetEventData {
+				t.Fatalf("event kind = %v, want Data", events[0].kind)
 			}
-			if !bytes.Equal(events[0].Data, tt.want) {
-				t.Errorf("data = %v, want %v", events[0].Data, tt.want)
+			if !bytes.Equal(events[0].data, tt.want) {
+				t.Errorf("data = %v, want %v", events[0].data, tt.want)
 			}
 		})
 	}
@@ -433,21 +433,21 @@ func TestDoubleIACInData(t *testing.T) {
 func TestDoubleIACSplitAcrossReceives(t *testing.T) {
 	parser := newParser(compatibilityTable{})
 
-	events := parser.Receive(append([]byte("Hello"), CmdIAC))
-	if len(events) != 1 || events[0].Kind != TelnetEventData || string(events[0].Data) != "Hello" {
+	events := parser.receive(append([]byte("Hello"), cmdIAC))
+	if len(events) != 1 || events[0].kind != telnetEventData || string(events[0].data) != "Hello" {
 		t.Fatalf("first receive events = %+v, want data Hello", events)
 	}
 
-	events = parser.Receive(append([]byte{CmdIAC}, []byte("World")...))
-	want := append([]byte{CmdIAC}, []byte("World")...)
+	events = parser.receive(append([]byte{cmdIAC}, []byte("World")...))
+	want := append([]byte{cmdIAC}, []byte("World")...)
 	if len(events) != 1 {
 		t.Fatalf("second receive events = %+v, want one data event", events)
 	}
-	if events[0].Kind != TelnetEventData {
-		t.Fatalf("event kind = %v, want Data", events[0].Kind)
+	if events[0].kind != telnetEventData {
+		t.Fatalf("event kind = %v, want Data", events[0].kind)
 	}
-	if !bytes.Equal(events[0].Data, want) {
-		t.Errorf("data = %v, want %v", events[0].Data, want)
+	if !bytes.Equal(events[0].data, want) {
+		t.Errorf("data = %v, want %v", events[0].data, want)
 	}
 }
 
@@ -455,36 +455,36 @@ func TestIncompleteIAC(t *testing.T) {
 	parser := newParser(compatibilityTable{})
 
 	// Just IAC alone - should buffer and wait for more
-	events := parser.Receive([]byte{CmdIAC})
+	events := parser.receive([]byte{cmdIAC})
 	if len(events) != 0 {
 		t.Errorf("Expected 0 events for lone IAC, got %d", len(events))
 	}
 
 	// Complete with GA
-	events = parser.Receive([]byte{CmdGA})
+	events = parser.receive([]byte{cmdGA})
 	if len(events) != 1 {
 		t.Fatalf("Expected 1 event, got %d", len(events))
 	}
-	if events[0].Kind != TelnetEventIAC {
-		t.Errorf("Expected IAC event, got %v", events[0].Kind)
+	if events[0].kind != telnetEventIAC {
+		t.Errorf("Expected IAC event, got %v", events[0].kind)
 	}
-	if events[0].Command != CmdGA {
-		t.Errorf("Expected GA command, got %d", events[0].Command)
+	if events[0].command != cmdGA {
+		t.Errorf("Expected GA command, got %d", events[0].command)
 	}
 }
 
 func TestNOPCommand(t *testing.T) {
 	parser := newParser(compatibilityTable{})
 
-	events := parser.Receive([]byte{CmdIAC, CmdNOP})
+	events := parser.receive([]byte{cmdIAC, cmdNOP})
 	if len(events) != 1 {
 		t.Fatalf("Expected 1 event, got %d", len(events))
 	}
-	if events[0].Kind != TelnetEventIAC {
-		t.Errorf("Expected IAC event, got %v", events[0].Kind)
+	if events[0].kind != telnetEventIAC {
+		t.Errorf("Expected IAC event, got %v", events[0].kind)
 	}
-	if events[0].Command != CmdNOP {
-		t.Errorf("Expected NOP command, got %d", events[0].Command)
+	if events[0].command != cmdNOP {
+		t.Errorf("Expected NOP command, got %d", events[0].command)
 	}
 }
 
@@ -492,11 +492,11 @@ func TestStandaloneIACCommandsPreserveFollowingData(t *testing.T) {
 	tests := []struct {
 		name    string
 		command byte
-		want    []TelnetEvent
+		want    []telnetEvent
 	}{
-		{"DM", CmdDM, []TelnetEvent{{Kind: TelnetEventIAC, Command: CmdDM}}},
-		{"AYT", CmdAYT, []TelnetEvent{{Kind: TelnetEventIAC, Command: CmdAYT}}},
-		{"stray SE", CmdSE, nil},
+		{"DM", cmdDM, []telnetEvent{{kind: telnetEventIAC, command: cmdDM}}},
+		{"AYT", cmdAYT, []telnetEvent{{kind: telnetEventIAC, command: cmdAYT}}},
+		{"stray SE", cmdSE, nil},
 	}
 
 	for _, tt := range tests {
@@ -507,23 +507,23 @@ func TestStandaloneIACCommandsPreserveFollowingData(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				parser := NewParser()
-				first := []byte{CmdIAC, tt.command}
+				first := []byte{cmdIAC, tt.command}
 				if !split {
 					first = append(first, 'X')
 				}
-				got := parser.Receive(first)
+				got := parser.receive(first)
 				want := tt.want
 				if !split {
-					want = append(append([]TelnetEvent(nil), want...), TelnetEvent{Kind: TelnetEventData, Data: []byte{'X'}})
+					want = append(append([]telnetEvent(nil), want...), telnetEvent{kind: telnetEventData, data: []byte{'X'}})
 				}
 				if !reflect.DeepEqual(got, want) {
-					t.Fatalf("first Receive() = %+v, want %+v", got, want)
+					t.Fatalf("first receive() = %+v, want %+v", got, want)
 				}
 				if split {
-					got = parser.Receive([]byte{'X'})
-					want = []TelnetEvent{{Kind: TelnetEventData, Data: []byte{'X'}}}
+					got = parser.receive([]byte{'X'})
+					want = []telnetEvent{{kind: telnetEventData, data: []byte{'X'}}}
 					if !reflect.DeepEqual(got, want) {
-						t.Fatalf("second Receive() = %+v, want %+v", got, want)
+						t.Fatalf("second receive() = %+v, want %+v", got, want)
 					}
 				}
 			})

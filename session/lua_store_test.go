@@ -94,7 +94,7 @@ func TestFailedStoreSaveRemovesTempFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(s.storePath, "occupied"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.StoreSet("k", `"v"`); err == nil {
+	if err := s.storeSet("k", `"v"`); err == nil {
 		t.Fatal("save onto a directory succeeded")
 	}
 	entries, err := os.ReadDir(filepath.Dir(s.storePath))

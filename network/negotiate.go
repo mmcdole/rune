@@ -40,9 +40,9 @@ const (
 func subnegFrame(option byte, payload []byte) []byte {
 	escaped := escapeIAC(payload)
 	buf := make([]byte, 0, len(escaped)+5)
-	buf = append(buf, CmdIAC, CmdSB, option)
+	buf = append(buf, cmdIAC, cmdSB, option)
 	buf = append(buf, escaped...)
-	buf = append(buf, CmdIAC, CmdSE)
+	buf = append(buf, cmdIAC, cmdSE)
 	return buf
 }
 
@@ -87,12 +87,12 @@ func clientName() string {
 // onNegotiation reacts to option state changes that require an
 // immediate client subnegotiation. Returns the frame to write, or nil.
 func (h *handshake) onNegotiation(cmd, opt byte) []byte {
-	if opt == OptNAWS {
+	if opt == optNAWS {
 		switch cmd {
-		case CmdDO:
+		case cmdDO:
 			h.nawsActive = true
 			return h.nawsFrame()
-		case CmdDONT:
+		case cmdDONT:
 			h.nawsActive = false
 		}
 	}
@@ -103,11 +103,11 @@ func (h *handshake) onNegotiation(cmd, opt byte) []byte {
 // Returns the frame to write, or nil when there is nothing to answer.
 func (h *handshake) onSubnegotiation(opt byte, data []byte) []byte {
 	switch opt {
-	case OptTTYPE:
+	case optTTYPE:
 		return h.ttypeReply(data)
-	case OptCharset:
+	case optCharset:
 		return charsetReply(data)
-	case OptNewEnviron:
+	case optNewEnviron:
 		return h.environReply(data)
 	}
 	return nil
@@ -133,13 +133,13 @@ func (h *handshake) nawsFrame() []byte {
 		ht = 24
 	}
 	payload := []byte{byte(w >> 8), byte(w), byte(ht >> 8), byte(ht)}
-	return subnegFrame(OptNAWS, payload)
+	return subnegFrame(optNAWS, payload)
 }
 
 // ttypeReply answers TTYPE SEND per the MTTS cycle:
 // client name, then terminal type, then "MTTS <bits>" (repeated).
 func (h *handshake) ttypeReply(data []byte) []byte {
-	if len(data) < 1 || data[0] != CmdSEND {
+	if len(data) < 1 || data[0] != cmdSEND {
 		return nil
 	}
 
@@ -156,8 +156,8 @@ func (h *handshake) ttypeReply(data []byte) []byte {
 		h.ttypeIndex++
 	}
 
-	payload := append([]byte{CmdIS}, []byte(answer)...)
-	return subnegFrame(OptTTYPE, payload)
+	payload := append([]byte{cmdIS}, []byte(answer)...)
+	return subnegFrame(optTTYPE, payload)
 }
 
 // charsetReply answers a CHARSET REQUEST: ACCEPTED UTF-8 when offered,
@@ -174,22 +174,22 @@ func charsetReply(data []byte) []byte {
 	if bytes.HasPrefix(rest, []byte("[TTABLE]")) {
 		rest = rest[len("[TTABLE]"):]
 		if len(rest) < 1 {
-			return subnegFrame(OptCharset, []byte{charsetRejected})
+			return subnegFrame(optCharset, []byte{charsetRejected})
 		}
 		rest = rest[1:] // version byte
 	}
 	if len(rest) < 2 {
-		return subnegFrame(OptCharset, []byte{charsetRejected})
+		return subnegFrame(optCharset, []byte{charsetRejected})
 	}
 
 	sep := rest[0]
 	for _, cs := range bytes.Split(rest[1:], []byte{sep}) {
 		if strings.EqualFold(string(cs), "UTF-8") {
 			payload := append([]byte{charsetAccepted}, []byte("UTF-8")...)
-			return subnegFrame(OptCharset, payload)
+			return subnegFrame(optCharset, payload)
 		}
 	}
-	return subnegFrame(OptCharset, []byte{charsetRejected})
+	return subnegFrame(optCharset, []byte{charsetRejected})
 }
 
 // environValue returns the MNES value for a variable, or ok=false for
@@ -245,7 +245,7 @@ func (h *handshake) environReply(data []byte) []byte {
 		}
 	}
 
-	return subnegFrame(OptNewEnviron, payload)
+	return subnegFrame(optNewEnviron, payload)
 }
 
 type environName struct {
@@ -272,20 +272,24 @@ func environEscape(s string) []byte {
 // request, honoring ESC-quoted bytes.
 func parseEnvironNames(data []byte) []environName {
 	var names []environName
-	var current *environName
+	var kind byte
+	var buf []byte
+	active := false
 
 	flush := func() {
-		if current != nil && current.name != "" {
-			names = append(names, *current)
+		if active && len(buf) > 0 {
+			names = append(names, environName{kind: kind, name: string(buf)})
 		}
-		current = nil
+		active = false
+		buf = buf[:0]
 	}
 
 	for i := 0; i < len(data); i++ {
 		switch data[i] {
 		case environVAR, environUSERVAR:
 			flush()
-			current = &environName{kind: data[i]}
+			kind = data[i]
+			active = true
 		case environESC:
 			// ESC quotes the next byte unconditionally - a lexical
 			// rule, like telnet's IAC IAC. A quoted byte outside any
@@ -293,13 +297,13 @@ func parseEnvironNames(data []byte) []environName {
 			// leaves that case undefined).
 			if i+1 < len(data) {
 				i++
-				if current != nil {
-					current.name += string(data[i])
+				if active {
+					buf = append(buf, data[i])
 				}
 			}
 		default:
-			if current != nil {
-				current.name += string(data[i])
+			if active {
+				buf = append(buf, data[i])
 			}
 		}
 	}
