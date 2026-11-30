@@ -167,15 +167,25 @@ end
 
 -- Dispatch
 
--- Run an alias action protected, with quarantine: an action failing
--- repeatedly is disabled like any hook/trigger/timer action.
--- Returns the action's result, or nil on failure.
-local function run_action(data, arg, ctx)
-    local ok, result = registry:call(data, arg, ctx)
-    if ok then
-        return result
+-- Run a matched alias. A function action is called protected (quarantined
+-- after repeated failures) with arg and a ctx whose `field` holds arg; a
+-- string action yields `expansion`. A once alias is removed. Returns true and
+-- the result: a replacement command, or nil when the command was consumed.
+local function fire(data, input, arg, field, expansion)
+    local result = expansion
+    if type(data.action) == "function" then
+        local ctx = { line = input, name = data.name, group = data.group, type = "alias" }
+        ctx[field] = arg
+        local ok, value = registry:call(data, arg, ctx)
+        result = nil
+        if ok then
+            result = value
+        end
     end
-    return nil
+    if data.once then
+        data._handle:remove()
+    end
+    return true, result
 end
 
 -- Process input through aliases
@@ -208,30 +218,11 @@ function rune.alias.process(input)
     if winner then
         local args_start = input:find("%S", winner_end + 1)
         local args = args_start and input:sub(args_start) or ""
-        local result = nil
-
-        if type(winner.action) == "function" then
-            local ctx = {
-                line = input,
-                name = winner.name,
-                group = winner.group,
-                type = "alias",
-                args = args,
-            }
-            result = run_action(winner, args, ctx)
-        elseif type(winner.action) == "string" then
-            if args and args ~= "" then
-                result = winner.action .. " " .. args
-            else
-                result = winner.action
-            end
+        local expansion
+        if type(winner.action) == "string" then
+            expansion = args ~= "" and (winner.action .. " " .. args) or winner.action
         end
-
-        if winner.once then
-            winner._handle:remove()
-        end
-
-        return true, result
+        return fire(winner, input, args, "args", expansion)
     end
 
     -- Then try regex aliases (priority order) - uses Go regexp
@@ -239,26 +230,11 @@ function rune.alias.process(input)
         if not data.is_exact and registry:active(data) then
             local matches = rune.regex.match(data.pattern, input)
             if matches then
-                local result = nil
-
-                if type(data.action) == "function" then
-                    local ctx = {
-                        line = input,
-                        name = data.name,
-                        group = data.group,
-                        type = "alias",
-                        matches = matches,
-                    }
-                    result = run_action(data, matches, ctx)
-                elseif type(data.action) == "string" then
-                    result = rune.substitute_captures(data.action, matches)
+                local expansion
+                if type(data.action) == "string" then
+                    expansion = rune.substitute_captures(data.action, matches)
                 end
-
-                if data.once then
-                    data._handle:remove()
-                end
-
-                return true, result
+                return fire(data, input, matches, "matches", expansion)
             end
         end
     end
