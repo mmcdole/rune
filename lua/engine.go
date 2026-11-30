@@ -28,9 +28,11 @@ type Engine struct {
 	vm   script.Engine
 	host Host
 
-	// pickerNextID survives Init, so a picker left open across /reload can
-	// never settle a callback registered by the rebuilt VM.
+	// Callback ids survive Init, so a picker left open or a request still in
+	// flight across /reload can never settle a callback registered by the
+	// rebuilt VM.
 	pickerNextID int
+	httpNextID   int
 
 	// Layout tree, normalized to the canonical representation by
 	// rune._ui.layout before it is published to the UI.

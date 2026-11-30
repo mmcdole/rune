@@ -162,7 +162,7 @@ func TestConfigSetPublishesRuntimeChangesAndOneFinalReloadSnapshot(t *testing.T)
 	}
 
 	// Reload without an init.lua reverts to defaults.
-	s.handleInternalEvent(reloadRequested{})
+	reloadNow(s)
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || pushes[0].KeepInput || pushes[0].Numpad || pushes[0].Mouse {
 		t.Fatalf("default reload pushes = %+v, want exactly one final false snapshot", pushes)
 	}
@@ -184,7 +184,7 @@ rune.hooks.on("ready", function() rune.config.set("keep_input", true) end)
 	if err := os.WriteFile(initPath, []byte(initLua), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.handleInternalEvent(reloadRequested{})
+	reloadNow(s)
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || !pushes[0].KeepInput || !pushes[0].Numpad || !pushes[0].Mouse {
 		t.Fatalf("configured reload pushes = %+v, want exactly one final true snapshot", pushes)
 	}

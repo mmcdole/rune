@@ -85,8 +85,7 @@ func TestLogSurvivesReload(t *testing.T) {
 	path := filepath.Join(s.config.ConfigDir, "reload.log")
 	userInput(s, "/log start "+path)
 
-	s.Reload()
-	awaitInternalEvent(t, s)
+	reloadNow(s)
 
 	if got, active := s.LogStatus(); !active || got != path {
 		t.Fatalf("log did not survive reload: path=%q active=%v", got, active)

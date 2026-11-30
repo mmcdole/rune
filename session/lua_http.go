@@ -24,7 +24,6 @@ const (
 // goroutine under the watchdog. Session shutdown cancels both the request and
 // any wait to publish its result, then waits for the worker to exit.
 func (s *Session) HTTPRequest(id int, req lua.HTTPRequest) {
-	luaGeneration := s.luaGeneration
 	backgroundCtx := s.backgroundCtx
 	s.backgroundWork.Go(func() {
 		resp, err := doHTTPRequest(backgroundCtx, req)
@@ -33,18 +32,14 @@ func (s *Session) HTTPRequest(id int, req lua.HTTPRequest) {
 			errMsg = err.Error()
 		}
 		s.postInternalEvent(backgroundCtx, httpFinished{
-			luaGeneration: luaGeneration,
-			callbackID:    id,
-			response:      resp,
-			errorText:     errMsg,
+			callbackID: id,
+			response:   resp,
+			errorText:  errMsg,
 		})
 	})
 }
 
 func (s *Session) handleHTTPFinished(event httpFinished) {
-	if event.luaGeneration != s.luaGeneration {
-		return
-	}
 	s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
 }
 

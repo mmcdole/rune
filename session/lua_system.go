@@ -12,23 +12,25 @@ func (s *Session) Quit() {
 	s.ui.Quit()
 }
 
-// Reload implements lua.Host.
-// Must be deferred because it destroys the currently executing Lua state.
-// The send is non-blocking by necessity: Reload runs ON the session
-// goroutine (called from inside a Lua dispatch), so blocking on the
-// internal-event channel here would deadlock the loop that drains it.
-// Scripts are told about the reload only once it is queued, so a full
-// queue never leaves them prepared for a reload that will not happen.
+// Reload implements lua.Host. It runs inside a Lua dispatch, which the
+// rebuild would destroy, so it only marks the reload pending; the event loop
+// applies it once the current event finishes. Several requests in one event
+// rebuild once.
 func (s *Session) Reload() {
-	select {
-	case s.internalEvents <- reloadRequested{}:
-		s.engine.NotifyReloading()
-	default:
-		s.ui.Print(text.Red("Reload Failed: event queue full"))
+	if s.reloadPending {
+		return
 	}
+	s.reloadPending = true
+	s.engine.NotifyReloading()
 }
 
-func (s *Session) handleReloadRequested() {
+// applyPendingReload rebuilds the VM as its own presentation transaction.
+func (s *Session) applyPendingReload() {
+	if !s.reloadPending {
+		return
+	}
+	defer s.flushPresentation()
+	s.reloadPending = false
 	if err := s.boot(); err != nil {
 		s.ui.Print(text.Red(fmt.Sprintf("Reload Failed: %v", err)))
 	} else {

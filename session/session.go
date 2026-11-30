@@ -51,9 +51,8 @@ type Session struct {
 	connectTarget string // CLI connect target; consumed on first boot only
 
 	// Lua runtime
-	engine        *lua.Engine
-	luaGeneration uint64
-	sessionStore  map[string]string // Reload-surviving state; see lua_session.go
+	engine       *lua.Engine
+	sessionStore map[string]string // Reload-surviving state; see lua_session.go
 
 	// Event sources and background-work lifetime
 	// internalEvents carries typed outcomes from Session-owned asynchronous
@@ -64,6 +63,7 @@ type Session struct {
 	barTicker      *time.Ticker
 	// One stale flag per UI snapshot, set during an event and cleared by
 	// flushPresentation when it publishes that snapshot.
+	reloadPending        bool // set by Reload; applied after the current event
 	configDirty          bool
 	uiConfig             ui.Config // the settings the UI has; zero matches its start state
 	bindsDirty           bool
@@ -191,8 +191,11 @@ func (s *Session) Run(ctx context.Context) error {
 // lane: during a server flood the inbound lane is always ready, and a fair
 // select would make every keystroke and submitted command wait behind output
 // batches. UI events arrive at human rate, so they cannot starve the network.
+// A reload requested during an event runs before the next one.
 func (s *Session) processEvents(ctx context.Context) {
 	for {
+		s.applyPendingReload()
+
 		select {
 		case event := <-s.ui.Events():
 			s.handleUIEvent(event)
@@ -496,7 +499,6 @@ func (s *Session) startup() error {
 
 // initLua initializes the Lua VM and sets up config.
 func (s *Session) initLua() error {
-	s.luaGeneration++
 	if err := s.engine.Init(); err != nil {
 		return err
 	}

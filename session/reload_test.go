@@ -8,8 +8,8 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// Reload must be deferred through the event queue - it tears down the
-// VM that is executing the /reload command - and must leave a working
+// Reload must be deferred until the current event finishes - it tears down
+// the VM that is executing the /reload command - and must leave a working
 // scripting environment behind.
 func TestReloadIsDeferredAndRebuildsVM(t *testing.T) {
 	s, net, uiMock := newTestSession(t)
@@ -23,13 +23,11 @@ func TestReloadIsDeferredAndRebuildsVM(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reload is queued, not executed inline.
-	select {
-	case event := <-s.internalEvents:
-		s.handleInternalEvent(event)
-	default:
-		t.Fatal("reload did not queue an internal event")
+	// Reload is pending, not executed inline.
+	if !s.reloadPending {
+		t.Fatal("reload did not mark itself pending")
 	}
+	s.applyPendingReload()
 
 	if printed := uiMock.drainPrinted(); !contains(printed, "Scripts reloaded") {
 		t.Errorf("expected reload completion notice, got %v", printed)
@@ -60,7 +58,7 @@ func TestReloadRestoresDimensionsWithoutSyntheticResize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.handleReloadRequested()
+	reloadNow(s)
 
 	assertSessionLua(t, s.engine, `
 		assert(width_at_load == 100 and height_at_load == 30,

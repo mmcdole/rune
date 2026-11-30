@@ -81,11 +81,13 @@ The `Session` struct runs the main application event loop.
 | `net.Inbound()` | One owned `network.EventBatch` or disconnect, tagged with its connection ID (`network.Inbound`) | `handleInbound` |
 | `timerEvents` | Due Lua timers | `engine.OnTimer` |
 | `barTicker` | 250ms bar update tick | `pushBarUpdates` |
-| `internalEvents` | Typed results and deferred work owned by Session (`connectFinished`, `httpFinished`, `reloadRequested`) | `handleInternalEvent` |
+| `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) | `handleInternalEvent` |
 
 Session-owned background work publishes inert data through `internalEvents`; it
 never sends closures that hide later state mutations. Session applies those
-results on its event loop like every other event. Each lane is FIFO. Pending UI
+results on its event loop like every other event. `/reload` is not a lane: it
+runs inside a Lua dispatch it would destroy, so it marks the reload pending and
+the loop rebuilds the VM before taking the next event. Each lane is FIFO. Pending UI
 events are handled before any other lane, so keystrokes and submissions never
 wait behind a server flood; ordering among the other lanes is undefined. The single UI lane also preserves order among all
 accepted UI events: for example, a draft change cannot be observed after the
@@ -399,9 +401,9 @@ Work entering Session is data, not a callback into hidden code. The UI publishes
 `UIEvent` values and Session-owned workers publish `internalEvent` completion
 values. The Session loop interprets both and serializes every application-state
 or Lua mutation. Dial and HTTP work share the Session's Run context, so stopping
-the Session also stops producers waiting to publish a result. HTTP completions
-carry the Lua generation that created their callback; a result from before
-`/reload` cannot claim a reused callback ID in the rebuilt VM.
+the Session also stops producers waiting to publish a result. Engine assigns
+HTTP and picker callback IDs that never repeat across `/reload`, so a result
+from before a reload matches no callback in the rebuilt VM.
 
 ## 6. Directory Structure
 

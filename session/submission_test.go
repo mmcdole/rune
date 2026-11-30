@@ -356,12 +356,10 @@ func TestReloadWaitsUntilSubmissionFinishes(t *testing.T) {
 	if got := net.drainSent(); !slices.Equal(got, []string{"old"}) {
 		t.Fatalf("sent before reload %q", got)
 	}
-	select {
-	case event := <-s.internalEvents:
-		s.handleInternalEvent(event)
-	default:
-		t.Fatal("reload was not queued")
+	if !s.reloadPending {
+		t.Fatal("reload was not requested")
 	}
+	s.applyPendingReload()
 	submitTestSubmission(s, input.Command("probe"))
 	if got := net.drainSent(); !slices.Equal(got, []string{"probe"}) {
 		t.Fatalf("sent after reload %q", got)

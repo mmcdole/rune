@@ -60,8 +60,7 @@ func TestCLITargetNotRepeatedOnReload(t *testing.T) {
 	s, net, _ := bootWithTarget(t, t.TempDir(), "mud.example.com:4000")
 	awaitInternalEvent(t, s)
 
-	s.Reload()
-	awaitInternalEvent(t, s)
+	reloadNow(s)
 
 	if dialed := net.dialed(); len(dialed) != 1 {
 		t.Fatalf("reload redialed: %v", dialed)

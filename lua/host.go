@@ -96,9 +96,9 @@ type Host interface {
 
 	// HTTP: perform req off the session goroutine and deliver the
 	// outcome back on it via Engine.OnHTTPResult with the same id.
-	// The id -> callback mapping is Lua state (lua/core/http.lua),
-	// so pending callbacks die with the VM on /reload; a late result
-	// for a stale id is dropped there.
+	// Engine assigns ids that never repeat across /reload, and the id ->
+	// callback mapping is Lua state (lua/core/http.lua), so a late result
+	// from an earlier VM matches no callback and is dropped there.
 	HTTPRequest(id int, req HTTPRequest)
 
 	// State

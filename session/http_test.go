@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mmcdole/rune/lua"
 )
 
 func TestHTTPRoundTrip(t *testing.T) {
@@ -100,10 +99,15 @@ func TestHTTPStatusCodesAreNotErrors(t *testing.T) {
 	}
 }
 
-func TestHTTPResultFromPreviousLuaGenerationCannotClaimReusedCallbackID(t *testing.T) {
+func TestHTTPResultFromBeforeReloadCannotClaimNewCallback(t *testing.T) {
 	s, _, _ := newTestSession(t)
-	oldGeneration := s.luaGeneration
-	s.handleReloadRequested()
+	// The old VM's request fails fast; its result arrives after /reload.
+	if err := s.engine.DoString("old request", `
+		rune.http.get("http://127.0.0.1:1/", function() end)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	reloadNow(s)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -114,24 +118,20 @@ func TestHTTPResultFromPreviousLuaGenerationCannotClaimReusedCallbackID(t *testi
 	}))
 	defer srv.Close()
 
-	if err := s.engine.DoString("new generation request", `
-		rune.http.get("`+srv.URL+`", function(resp)
-			rune.session.set("http_result", resp.body)
+	if err := s.engine.DoString("new request", `
+		rune.http.get("`+srv.URL+`", function(resp, err)
+			rune.session.set("http_result", resp and resp.body or err)
 		end)
 	`); err != nil {
 		t.Fatal(err)
 	}
 	<-started
 
-	// HTTP callback IDs restart when Lua reloads. A late completion from the
-	// old VM must not claim the new VM's callback with the same numeric ID.
-	s.handleInternalEvent(httpFinished{
-		luaGeneration: oldGeneration,
-		callbackID:    1,
-		response:      &lua.HTTPResponse{Status: 200, Body: "stale response"},
-	})
+	// Callback ids never repeat across /reload, so the old VM's late result
+	// matches nothing in the new VM.
+	awaitInternalEvent(t, s)
 	if value, ok := s.SessionGet("http_result"); ok {
-		t.Fatalf("stale HTTP result invoked new callback: %q", value)
+		t.Fatalf("result from before reload invoked the new callback: %q", value)
 	}
 
 	close(release)
