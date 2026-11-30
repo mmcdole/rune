@@ -220,3 +220,25 @@ func TestFailingBarIsQuarantined(t *testing.T) {
 		t.Errorf("re-registered bar did not render, got %v", content)
 	}
 }
+
+// TestQuarantineNotifiesRegistryListeners: disabling an entry by quarantine
+// must notify the registry's listeners like any other disable, so the UI's
+// bind snapshot (and trigger matcher flags) stop treating it as enabled.
+func TestQuarantineNotifiesRegistryListeners(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	if err := engine.DoString("setup", `rune.bind("f5", function() error("broken") end)`); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainSnapshotChanges()
+	for range 3 {
+		engine.HandleKeyBind("f5")
+	}
+	if binds, _, _ := host.DrainSnapshotChanges(); binds != 1 {
+		t.Fatalf("quarantine sent %d bind change notifications, want 1", binds)
+	}
+	if engine.GetBindings()["f5"].Enabled {
+		t.Fatal("quarantined bind still enabled in the bind snapshot")
+	}
+}

@@ -39,3 +39,20 @@ func TestRunawayTriggerIsQuarantined(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestRunawayQuarantineNotifiesRegistryListeners: the watchdog path disables
+// through the registry too, so listeners hear about it.
+func TestRunawayQuarantineNotifiesRegistryListeners(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	engine.CallTimeout = 50 * time.Millisecond
+
+	if err := engine.DoString("runaway.lua", `rune.bind("f5", function() `+runawayLoop(engine)+` end)`); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainSnapshotChanges()
+	engine.HandleKeyBind("f5")
+	if binds, _, _ := host.DrainSnapshotChanges(); binds != 1 {
+		t.Fatalf("runaway quarantine sent %d bind change notifications, want 1", binds)
+	}
+}
