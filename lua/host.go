@@ -102,14 +102,10 @@ type Host interface {
 	HTTPRequest(id int, req HTTPRequest)
 
 	// State
-	// OnConfigChange applies one complete, validated configuration
-	// generation. It is separate from the snapshot notifications below so
-	// changing a setting cannot trigger Lua re-entry to rebuild binds or bars.
-	OnConfigChange(Config)
-	// The remaining notifications mark one UI snapshot stale. The host
-	// republishes each stale snapshot once, after the current event, so
-	// several changes from one callback publish once and never re-enter Lua
-	// mid-callback.
+	// Each notification marks one UI snapshot stale. The host republishes
+	// each stale snapshot once, after the current event, so several changes
+	// from one callback publish once and never re-enter Lua mid-callback.
+	OnConfigChange() // a setting changed; Engine.Config has the new values
 	OnBindsChange()  // a bind or its enabled state changed
 	OnLayoutChange() // the layout tree or a placement's visibility changed
 	OnBarsChange()   // a bar, or state its renderer reads, changed

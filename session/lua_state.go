@@ -2,19 +2,12 @@ package session
 
 import (
 	"github.com/mmcdole/rune/input"
-	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/ui"
 )
 
-// OnConfigChange implements lua.Host. Configuration publication is a
-// typed, one-way boundary: it publishes immediately and never re-enters Lua
-// or marks other snapshots stale.
-func (s *Session) OnConfigChange(config lua.Config) {
-	s.ui.UpdateConfig(ui.Config{
-		KeepInput: config.KeepInput,
-		Numpad:    config.Numpad,
-		Mouse:     config.Mouse,
-	})
+// OnConfigChange implements lua.Host.
+func (s *Session) OnConfigChange() {
+	s.configDirty = true
 }
 
 // OnBindsChange implements lua.Host.
@@ -45,6 +38,10 @@ func (s *Session) publishClientState() {
 // before its push: a bar renderer that marks a snapshot stale again leaves
 // that change for the next event instead of looping here.
 func (s *Session) flushPresentation() {
+	if s.configDirty {
+		s.configDirty = false
+		s.pushConfig()
+	}
 	if s.bindsDirty {
 		s.bindsDirty = false
 		s.pushBinds()
@@ -57,6 +54,19 @@ func (s *Session) flushPresentation() {
 		s.barsDirty = false
 		s.pushBars()
 	}
+}
+
+// pushConfig publishes the UI-facing settings when they differ from what the
+// UI has. Settings only Session reads, such as the command separator, never
+// reach the UI.
+func (s *Session) pushConfig() {
+	config := s.engine.Config()
+	next := ui.Config{KeepInput: config.KeepInput, Numpad: config.Numpad, Mouse: config.Mouse}
+	if next == s.uiConfig {
+		return
+	}
+	s.uiConfig = next
+	s.ui.UpdateConfig(next)
 }
 
 // pushBinds publishes the bind snapshot, falling back to Go's recovery

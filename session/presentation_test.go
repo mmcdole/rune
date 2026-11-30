@@ -120,58 +120,49 @@ func TestConfigSetPublishesRuntimeChangesAndOneFinalReloadSnapshot(t *testing.T)
 		t.Fatal("mouse must default off")
 	}
 
-	assertSessionLua(t, s.engine, `rune.config.set("keep_input", true)`)
-	if !uiMock.pushedConfig().KeepInput {
-		t.Fatal("keep_input=true did not reach the UI")
+	// Config publishes at the end of the event that changed it.
+	set := func(code string) {
+		t.Helper()
+		assertSessionLua(t, s.engine, code)
+		s.flushPresentation()
 	}
-	assertSessionLua(t, s.engine, `assert(rune.config.get("keep_input") == true)`)
+
+	set(`rune.config.set("keep_input", true)`)
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || !pushes[0].KeepInput {
 		t.Fatalf("runtime config pushes = %+v, want one keep_input=true", pushes)
 	}
-
-	assertSessionLua(t, s.engine, `rune.config.set("numpad", true)`)
-	if !uiMock.pushedConfig().Numpad {
-		t.Fatal("numpad=true did not reach the UI")
-	}
+	set(`rune.config.set("numpad", true)`)
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || !pushes[0].Numpad {
 		t.Fatalf("runtime config pushes = %+v, want one numpad=true", pushes)
 	}
-
-	assertSessionLua(t, s.engine, `rune.config.set("mouse", true)`)
-	if !uiMock.pushedConfig().Mouse {
-		t.Fatal("mouse=true did not reach the UI")
-	}
+	set(`rune.config.set("mouse", true)`)
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || !pushes[0].Mouse {
 		t.Fatalf("runtime config pushes = %+v, want one mouse=true", pushes)
 	}
 
-	// Parser settings use the same config publication path. Each update must
-	// retain the current UI-facing values.
-	assertSessionLua(t, s.engine, `
+	// Several changes in one event publish once.
+	set(`
+		rune.config.set("numpad", false)
+		rune.config.set("numpad", true)
+		rune.config.set("keep_input", false)
+	`)
+	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || pushes[0].KeepInput || !pushes[0].Numpad {
+		t.Fatalf("batched config pushes = %+v, want one final snapshot", pushes)
+	}
+	set(`rune.config.set("keep_input", true)`)
+	uiMock.drainConfigPushes()
+
+	// Parser settings are Session's alone; the UI's settings did not change.
+	set(`
 		rune.config.set("command_separator", "|")
 		rune.config.set("history_character", "^")
 	`)
-	pushes := uiMock.drainConfigPushes()
-	if len(pushes) != 2 {
-		t.Fatalf("parser config pushes = %+v, want exactly two snapshots", pushes)
-	}
-	for i, push := range pushes {
-		if !push.KeepInput || !push.Numpad || !push.Mouse {
-			t.Fatalf("parser config push %d reset UI config: %+v", i, push)
-		}
+	if pushes := uiMock.drainConfigPushes(); len(pushes) != 0 {
+		t.Fatalf("parser config pushes = %+v, want none", pushes)
 	}
 
 	// Reload without an init.lua reverts to defaults.
-	s.handleReloadRequested()
-	if uiMock.pushedConfig().KeepInput {
-		t.Fatal("reload did not reset keep_input to its default")
-	}
-	if uiMock.pushedConfig().Numpad {
-		t.Fatal("reload did not reset numpad to its default")
-	}
-	if uiMock.pushedConfig().Mouse {
-		t.Fatal("reload did not reset mouse to its default")
-	}
+	s.handleInternalEvent(reloadRequested{})
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || pushes[0].KeepInput || pushes[0].Numpad || pushes[0].Mouse {
 		t.Fatalf("default reload pushes = %+v, want exactly one final false snapshot", pushes)
 	}
@@ -180,37 +171,26 @@ func TestConfigSetPublishesRuntimeChangesAndOneFinalReloadSnapshot(t *testing.T)
 		assert(rune.config.get("history_character") == "!")
 	`)
 
-	// Reload with an init.lua reapplies one final snapshot of all configured values.
+	// Reload with an init.lua and a ready hook publishes one final snapshot
+	// of everything they set.
 	initPath := filepath.Join(s.config.ConfigDir, "init.lua")
 	initLua := `
 rune.config.set("command_separator", "||")
 rune.config.set("history_character", "?")
-rune.config.set("keep_input", true)
 rune.config.set("numpad", true)
 rune.config.set("mouse", true)
+rune.hooks.on("ready", function() rune.config.set("keep_input", true) end)
 `
 	if err := os.WriteFile(initPath, []byte(initLua), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.handleReloadRequested()
-	if !uiMock.pushedConfig().KeepInput {
-		t.Fatal("reload did not reapply keep_input from init.lua")
-	}
-	if !uiMock.pushedConfig().Numpad {
-		t.Fatal("reload did not reapply numpad from init.lua")
-	}
-	if !uiMock.pushedConfig().Mouse {
-		t.Fatal("reload did not reapply mouse from init.lua")
-	}
+	s.handleInternalEvent(reloadRequested{})
 	if pushes := uiMock.drainConfigPushes(); len(pushes) != 1 || !pushes[0].KeepInput || !pushes[0].Numpad || !pushes[0].Mouse {
 		t.Fatalf("configured reload pushes = %+v, want exactly one final true snapshot", pushes)
 	}
 	assertSessionLua(t, s.engine, `
 		assert(rune.config.get("command_separator") == "||")
 		assert(rune.config.get("history_character") == "?")
-		assert(rune.config.get("keep_input") == true)
-		assert(rune.config.get("numpad") == true)
-		assert(rune.config.get("mouse") == true)
 	`)
 }
 

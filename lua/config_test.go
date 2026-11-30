@@ -70,7 +70,6 @@ func TestConfigHistoryCharacterAcceptsCharacterOrEmpty(t *testing.T) {
 func TestConfigRejectsInvalidHistoryCharacterWithoutMutation(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 
 	if err := engine.DoString("reject invalid history character", `
@@ -95,16 +94,17 @@ func TestConfigRejectsInvalidHistoryCharacterWithoutMutation(t *testing.T) {
 		t.Fatalf("validate history character before mutation: %v", err)
 	}
 
-	want := []Config{{CommandSeparator: ";", HistoryCharacter: "?", KeepInput: false}}
-	if got := host.DrainConfigChanges(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("history character publications = %+v, want %+v", got, want)
+	if got := host.DrainConfigChanges(); got != 1 {
+		t.Fatalf("history character change notifications = %d, want 1", got)
+	}
+	if got := engine.Config().HistoryCharacter; got != "?" {
+		t.Fatalf("history character = %q, want %q", got, "?")
 	}
 }
 
 func TestConfigUnchangedHistoryCharacterDoesNotPublish(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 
 	if err := engine.DoString("keep history character", `
@@ -112,8 +112,8 @@ func TestConfigUnchangedHistoryCharacterDoesNotPublish(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("keep history character: %v", err)
 	}
-	if got := host.DrainConfigChanges(); len(got) != 0 {
-		t.Fatalf("unchanged history character published config: %+v", got)
+	if got := host.DrainConfigChanges(); got != 0 {
+		t.Fatalf("unchanged history character notified %d changes", got)
 	}
 }
 
@@ -144,59 +144,9 @@ func TestConfigRejectsNonStringCommandSeparatorWithoutCoercion(t *testing.T) {
 	}
 }
 
-func TestConfigBootPublishesOneFinalTypedConfig(t *testing.T) {
+func TestConfigChangeNotifiesOnlyWhenValueChanges(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-
-	if err := engine.DoString("staged config", `
-		rune.config.set("command_separator", "|")
-		rune.config.set("history_character", "^")
-		rune.config.set("keep_input", true)
-		rune.config.set("numpad", true)
-		rune.config.set("mouse", true)
-	`); err != nil {
-		t.Fatalf("stage config during boot: %v", err)
-	}
-	if got := host.DrainConfigChanges(); len(got) != 0 {
-		t.Fatalf("config published before boot commit: %+v", got)
-	}
-
-	engine.CommitConfig()
-	engine.CommitConfig()
-
-	want := []Config{{CommandSeparator: "|", HistoryCharacter: "^", KeepInput: true, Numpad: true, Mouse: true}}
-	if got := host.DrainConfigChanges(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("committed config publications = %+v, want %+v", got, want)
-	}
-}
-
-func TestReadyHookParticipatesInStagedConfig(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-
-	if err := engine.DoString("ready config", `
-		rune.hooks.on("ready", function()
-			rune.config.set("keep_input", true)
-		end)
-	`); err != nil {
-		t.Fatal(err)
-	}
-	engine.NotifyReady()
-	if got := host.DrainConfigChanges(); len(got) != 0 {
-		t.Fatalf("ready hook published staged config early: %+v", got)
-	}
-
-	engine.CommitConfig()
-	want := []Config{{CommandSeparator: ";", HistoryCharacter: "!", KeepInput: true}}
-	if got := host.DrainConfigChanges(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("ready config publication = %+v, want %+v", got, want)
-	}
-}
-
-func TestConfigRuntimeChangePublishesTypedConfigImmediately(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 	host.DrainSnapshotChanges()
 
@@ -207,19 +157,20 @@ func TestConfigRuntimeChangePublishesTypedConfigImmediately(t *testing.T) {
 		t.Fatalf("change runtime config: %v", err)
 	}
 
-	want := []Config{{CommandSeparator: ";", HistoryCharacter: "!", KeepInput: true}}
-	if got := host.DrainConfigChanges(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("runtime config publications = %+v, want %+v", got, want)
+	if got := host.DrainConfigChanges(); got != 1 {
+		t.Fatalf("config change notifications = %d, want 1", got)
+	}
+	if want := (Config{CommandSeparator: ";", HistoryCharacter: "!", KeepInput: true}); engine.Config() != want {
+		t.Fatalf("config = %+v, want %+v", engine.Config(), want)
 	}
 	if binds, layout, bars := host.DrainSnapshotChanges(); binds+layout+bars != 0 {
 		t.Fatalf("config update marked snapshots stale: binds=%d layout=%d bars=%d", binds, layout, bars)
 	}
 }
 
-func TestConfigNumpadRuntimeChangePublishesImmediately(t *testing.T) {
+func TestConfigNumpadChangeNotifies(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 
 	if err := engine.DoString("enable numpad", `
@@ -228,16 +179,14 @@ func TestConfigNumpadRuntimeChangePublishesImmediately(t *testing.T) {
 		t.Fatalf("change numpad config: %v", err)
 	}
 
-	want := []Config{{CommandSeparator: ";", HistoryCharacter: "!", Numpad: true}}
-	if got := host.DrainConfigChanges(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("numpad config publications = %+v, want %+v", got, want)
+	if got := host.DrainConfigChanges(); got != 1 || !engine.Config().Numpad {
+		t.Fatalf("numpad change: notifications = %d, config = %+v", got, engine.Config())
 	}
 }
 
-func TestConfigMouseRuntimeChangePublishesImmediately(t *testing.T) {
+func TestConfigMouseChangeNotifies(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 
 	if err := engine.DoString("enable mouse", `
@@ -246,16 +195,14 @@ func TestConfigMouseRuntimeChangePublishesImmediately(t *testing.T) {
 		t.Fatalf("change mouse config: %v", err)
 	}
 
-	want := []Config{{CommandSeparator: ";", HistoryCharacter: "!", Mouse: true}}
-	if got := host.DrainConfigChanges(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("mouse config publications = %+v, want %+v", got, want)
+	if got := host.DrainConfigChanges(); got != 1 || !engine.Config().Mouse {
+		t.Fatalf("mouse change: notifications = %d, config = %+v", got, engine.Config())
 	}
 }
 
 func TestSnapshotChangesDoNotRepublishConfig(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 
 	if err := engine.DoString("snapshot changes", `
@@ -267,15 +214,14 @@ func TestSnapshotChangesDoNotRepublishConfig(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if got := host.DrainConfigChanges(); len(got) != 0 {
-		t.Fatalf("snapshot change republished config: %+v", got)
+	if got := host.DrainConfigChanges(); got != 0 {
+		t.Fatalf("snapshot change notified %d config changes", got)
 	}
 }
 
 func TestConfigRejectsWrongTypeWithoutMutation(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	engine.CommitConfig()
 	host.DrainConfigChanges()
 
 	if err := engine.DoString("reject wrong config type", `
@@ -298,8 +244,8 @@ func TestConfigRejectsWrongTypeWithoutMutation(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("validate config type before mutation: %v", err)
 	}
-	if got := host.DrainConfigChanges(); len(got) != 0 {
-		t.Fatalf("invalid config value published a change: %+v", got)
+	if got := host.DrainConfigChanges(); got != 0 {
+		t.Fatalf("invalid config value notified %d changes", got)
 	}
 }
 

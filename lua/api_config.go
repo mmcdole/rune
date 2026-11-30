@@ -100,21 +100,13 @@ func (e *Engine) registerConfigFuncs() {
 			default:
 				return c.Errorf("unknown config key %q", key)
 			}
-			if e.config != before && !e.configStaging {
-				e.host.OnConfigChange(e.config)
+			if e.config != before {
+				e.host.OnConfigChange()
 			}
 			return nil
 		},
 	}, nil)
 }
 
-// CommitConfig publishes the final typed configuration staged during Init
-// exactly once. Subsequent changes are published immediately by
-// rune.config.set.
-func (e *Engine) CommitConfig() {
-	if !e.configStaging {
-		return
-	}
-	e.configStaging = false
-	e.host.OnConfigChange(e.config)
-}
+// Config returns the current typed configuration.
+func (e *Engine) Config() Config { return e.config }
