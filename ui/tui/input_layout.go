@@ -65,6 +65,33 @@ func (i *inputField) layout(width, height int) inputLayout {
 	return p
 }
 
+// outerBorders reports which of its top and bottom borders the input keeps at
+// an outer size. Borders give way before content as the allocation shrinks,
+// so layout always leaves an editable row; the thresholds track layout's.
+func (i *inputField) outerBorders(width, height int) borderEdges {
+	if width <= 0 || height <= 0 {
+		return 0
+	}
+	top, bottom := height >= 3, height >= 2
+	if i.DraftEditorActive() {
+		top, bottom = height >= 2, height >= 3
+	}
+	if i.PickerActive() || i.SearchActive() {
+		top, bottom = height >= 5, height >= 3
+		if i.PickerInline() && i.DraftEditorActive() {
+			bottom = height >= 4
+		}
+	}
+	var edges borderEdges
+	if top {
+		edges |= borderTop
+	}
+	if bottom {
+		edges |= borderBottom
+	}
+	return edges
+}
+
 // SeparatorRow is the internal rule between results and editable content.
 // Outside borders are not part of the widget's allocated content rectangle.
 func (i *inputField) SeparatorRow(width, height int) int {

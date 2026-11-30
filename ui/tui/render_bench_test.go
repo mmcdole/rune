@@ -224,7 +224,7 @@ func BenchmarkRenderInputBorders(b *testing.B) {
 			m := autoLayoutFixture("input_beside_pane", 1000)
 			b.ReportAllocs()
 			for b.Loop() {
-				m.inputBorders(width, 10)
+				m.input.outerBorders(width, 10)
 			}
 		})
 	}
