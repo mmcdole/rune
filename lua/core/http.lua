@@ -21,7 +21,6 @@
 rune.http = {}
 
 local pending = {}
-local next_id = 0
 
 local function start(method, url, body, opts, callback)
     if type(url) ~= "string" or url == "" then
@@ -41,17 +40,16 @@ local function start(method, url, body, opts, callback)
         error("rune.http: opts.timeout must be a number (seconds)", 3)
     end
 
-    next_id = next_id + 1
-    if callback then
-        pending[next_id] = callback
-    end
-    rune._http.request(next_id, {
+    local id = rune._http.request({
         method = method,
         url = url,
         body = body,
         headers = opts.headers,
         timeout = opts.timeout,
     })
+    if callback then
+        pending[id] = callback
+    end
 end
 
 -- rune.http.get(url, opts?, callback?)

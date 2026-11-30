@@ -40,8 +40,7 @@ func TestGMCPStateSurvivesReloadMidConnection(t *testing.T) {
 		`rune.gmcp.subscribe("Room")`,
 		`rune.echo("RELOAD-GMCP-UP=" .. tostring(rune.gmcp.is_enabled()))`,
 	}, "\n"))
-	s.Reload()
-	awaitInternalEvent(t, s)
+	reloadNow(s)
 
 	// is_enabled() must stay truthful in the reloaded VM.
 	if printed := uiMock.drainPrinted(); !contains(printed, "RELOAD-GMCP-UP=true") {

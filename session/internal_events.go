@@ -22,17 +22,12 @@ type connectFinished struct {
 func (connectFinished) isInternalEvent() {}
 
 type httpFinished struct {
-	luaGeneration uint64
-	callbackID    int
-	response      *lua.HTTPResponse
-	errorText     string
+	callbackID int
+	response   *lua.HTTPResponse
+	errorText  string
 }
 
 func (httpFinished) isInternalEvent() {}
-
-type reloadRequested struct{}
-
-func (reloadRequested) isInternalEvent() {}
 
 func (s *Session) handleInternalEvent(event internalEvent) {
 	defer s.flushPresentation()
@@ -41,8 +36,6 @@ func (s *Session) handleInternalEvent(event internalEvent) {
 		s.handleConnectFinished(event)
 	case httpFinished:
 		s.handleHTTPFinished(event)
-	case reloadRequested:
-		s.handleReloadRequested()
 	}
 }
 

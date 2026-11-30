@@ -88,8 +88,7 @@ func TestReloadWithBrokenScriptKeepsClientAlive(t *testing.T) {
 		[]byte("syntax error here ((("), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.Reload()
-	awaitInternalEvent(t, s)
+	reloadNow(s)
 
 	printed := uiMock.drainPrinted()
 	if !contains(printed, "[Script Error] init.lua") {

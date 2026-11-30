@@ -74,6 +74,13 @@ func contains(list []string, substr string) bool {
 	return false
 }
 
+// reloadNow requests a reload and applies it as the event loop would after
+// the current event.
+func reloadNow(s *Session) {
+	s.Reload()
+	s.applyPendingReload()
+}
+
 func assertSessionLua(t *testing.T, engine *lua.Engine, code string) {
 	t.Helper()
 	if err := engine.DoString("assert", code); err != nil {

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,28 +34,30 @@ func TestStaleConnectCompletionCannotReplaceCurrentConnection(t *testing.T) {
 	}
 }
 
-func TestReloadReportsWhenInternalEventQueueIsFull(t *testing.T) {
+func TestReloadRequestsInOneEventRebuildOnce(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	if err := s.engine.DoString("setup", `
-		reloading_fired = false
-		rune.hooks.on("reloading", function() reloading_fired = true end)
+		reloading_count = 0
+		rune.hooks.on("reloading", function() reloading_count = reloading_count + 1 end)
+		rune.reload()
+		rune.reload()
+		assert(reloading_count == 1, "reloading fired " .. reloading_count .. " times")
 	`); err != nil {
 		t.Fatal(err)
 	}
-	for len(s.internalEvents) < cap(s.internalEvents) {
-		s.internalEvents <- reloadRequested{}
-	}
-
-	s.Reload()
-
+	uiMock.drainPrinted()
+	s.applyPendingReload()
+	s.applyPendingReload()
 	printed := uiMock.drainPrinted()
-	if !contains(printed, "Reload Failed: event queue full") {
-		t.Fatalf("queue saturation was not reported: %v", printed)
+	reloaded := 0
+	for _, line := range printed {
+		if strings.Contains(line, "Scripts reloaded") {
+			reloaded++
+		}
 	}
-	if contains(printed, "Reloading scripts") {
-		t.Errorf("announced a reload that was never queued: %v", printed)
+	if reloaded != 1 {
+		t.Fatalf("rebuilt %d times, want once: %v", reloaded, printed)
 	}
-	assertSessionLua(t, s.engine, `assert(not reloading_fired, "reloading hook fired for a dropped reload")`)
 }
 
 func TestPostAfterSessionEndsIsRejectedEvenWithQueueSpace(t *testing.T) {
@@ -72,7 +75,7 @@ func TestPostAfterSessionEndsIsRejectedEvenWithQueueSpace(t *testing.T) {
 func TestInternalEventProducerStopsWhenSessionEnds(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	for len(s.internalEvents) < cap(s.internalEvents) {
-		s.internalEvents <- reloadRequested{}
+		s.internalEvents <- httpFinished{}
 	}
 
 	posted := make(chan bool, 1)
