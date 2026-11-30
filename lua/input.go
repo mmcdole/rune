@@ -13,9 +13,6 @@ import (
 // can report a rejected line or stop an exhausted submission without retrying it.
 // The interpretation mode cannot be changed by scripts.
 func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line, bool, error) {
-	if !line.Valid() {
-		return line, false, fmt.Errorf("expected a valid input line")
-	}
 	var results []script.Result
 	var found bool
 	err := e.guard(func() error {

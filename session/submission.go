@@ -63,12 +63,13 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 		if !keep {
 			continue
 		}
-		// Echo and remember the rewritten text before executing it. A command
-		// still belongs in history if execution fails or the send is rejected.
+		// Execution can fail partway, so record and echo first.
 		if !hidden {
 			history = append(history, line.Text)
+			if styled, show := s.engine.OnEcho(line.Text); show {
+				s.ui.Echo(styled)
+			}
 		}
-		s.echoInput(line.Text)
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
 			// Execution may already have sent commands. Never retry it.
 			executionErr = fmt.Errorf("input line %d: %w", index+1, err)
@@ -79,14 +80,5 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 	// Waiting until now also keeps this entry out of its own history expansion.
 	if len(history) > 0 {
 		s.addHistorySubmission(input.Submission{Text: strings.Join(history, "\n"), Mode: submission.Mode})
-	}
-}
-
-func (s *Session) echoInput(line string) {
-	if !s.protocol.LocalEchoEnabled() {
-		return
-	}
-	if styled, show := s.engine.OnEcho(line); show {
-		s.ui.Echo(styled)
 	}
 }
