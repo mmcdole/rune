@@ -27,7 +27,7 @@
 --   {line, name, group, type = "alias", args | matches}. A function that
 --   returns a string expands to it; nil consumes the command.
 
-local green, red, yellow, cyan, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.cyan, rune.style.gray
+local yellow, gray = rune.style.yellow, rune.style.gray
 
 -- Exact-command index: a word trie, so dispatch follows only registered
 -- prefixes and stops at the first impossible continuation. (An exact alias
@@ -270,23 +270,10 @@ end
 
 -- /aliases - List all aliases
 rune.command.add("aliases", function()
-    local aliases = rune.alias.list()
-    rune.echo(green("[Aliases]") .. gray(" (" .. #aliases .. " total)"))
-    if #aliases == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
-    for _, a in ipairs(aliases) do
-        local status = a.enabled and green("[on] ") or red("[off]")
-        local group_str = a.group and ("  " .. cyan("<" .. a.group .. ">")) or ""
-        local flags = {}
-        if a.once then flags[#flags + 1] = "once" end
+    rune.registry._print_list("Aliases", rune.alias.list(), function(a)
         -- An exact alias is named for its phrase, already in the match column.
-        local name_str = (a.name and a.name ~= a.match)
-            and (" " .. gray("name:") .. a.name) or ""
-        local flags_str = #flags > 0 and ("  " .. gray("(" .. table.concat(flags, ", ") .. ")")) or ""
-        local src_str = rune.registry._origin(a)
-        rune.echo(string.format("  %s %-8s %s %s %s %s%s%s%s",
-            status, a.mode, yellow('"' .. a.match .. '"'), gray("->"), a.value, name_str, group_str, flags_str, src_str))
-    end
+        local name = (a.name and a.name ~= a.match) and (" " .. gray("name:") .. a.name) or ""
+        return string.format("%-8s %s %s %s%s%s", a.mode, yellow('"' .. a.match .. '"'),
+            gray("->"), a.value, name, rune.registry._flags(a.once and "once"))
+    end)
 end, "List all aliases")

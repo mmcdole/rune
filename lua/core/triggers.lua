@@ -34,7 +34,7 @@
 --   get ctx.text (the joined message) and ctx.lines, and their return
 --   values are ignored because the lines were already displayed.
 
-local green, red, yellow, cyan, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.cyan, rune.style.gray
+local yellow, gray = rune.style.yellow, rune.style.gray
 
 -- Bumped on anything that can change which triggers are active (add,
 -- remove, enable, disable, a group switch); passes resync their matcher's
@@ -510,27 +510,13 @@ end, { name = "_trigger-prompt", priority = 100 })
 
 -- /triggers - List all triggers
 rune.command.add("triggers", function()
-    local triggers = rune.trigger.list()
-    rune.echo(green("[Triggers]") .. gray(" (" .. #triggers .. " total)"))
-    if #triggers == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
-    for _, t in ipairs(triggers) do
-        local status = t.enabled and green("[on] ") or red("[off]")
-        local group_str = t.group and ("  " .. cyan("<" .. t.group .. ">")) or ""
-        local flags = {}
-        if t.gag then flags[#flags + 1] = "gag" end
-        if t.once then flags[#flags + 1] = "once" end
-        if t.raw then flags[#flags + 1] = "raw" end
-        if t.span then flags[#flags + 1] = "span" end
-        if t.on == "prompt" then flags[#flags + 1] = "on:prompt" end
-        local name_str = t.name and (" " .. gray("name:") .. t.name) or ""
-        local flags_str = #flags > 0 and ("  " .. gray("(" .. table.concat(flags, ", ") .. ")")) or ""
-        local src_str = rune.registry._origin(t)
-        rune.echo(string.format("  %s %-8s %s %s %s%s%s%s%s",
-            status, t.mode, yellow('"' .. t.match .. '"'), gray("->"), t.value, name_str, group_str, flags_str, src_str))
-    end
+    rune.registry._print_list("Triggers", rune.trigger.list(), function(t)
+        local name = t.name and (" " .. gray("name:") .. t.name) or ""
+        local flags = rune.registry._flags(t.gag and "gag", t.once and "once", t.raw and "raw",
+            t.span and "span", t.on == "prompt" and "on:prompt")
+        return string.format("%-8s %s %s %s%s%s", t.mode, yellow('"' .. t.match .. '"'),
+            gray("->"), t.value, name, flags)
+    end)
 end, "List all triggers")
 
 -- /test <line> - Simulate server output (test triggers)

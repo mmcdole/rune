@@ -31,7 +31,7 @@
 --   error, input_changed, window_size_changed, gmcp (package, data, raw;
 --   a catch-all beside rune.gmcp.on), gmcp_enabled.
 
-local green, red, cyan, gray = rune.style.green, rune.style.red, rune.style.cyan, rune.style.gray
+local gray = rune.style.gray
 
 -- A failing handler is reported under this label. Built only on failure.
 local function hook_label(entry)
@@ -233,19 +233,8 @@ end
 
 -- /hooks - List all hooks
 rune.command.add("hooks", function()
-    local hooks = rune.hooks.list()
-    rune.echo(green("[Hooks]") .. gray(" (" .. #hooks .. " total)"))
-    if #hooks == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
-    for _, h in ipairs(hooks) do
-        local status = h.enabled and green("[on] ") or red("[off]")
-        local group_str = h.group and ("  " .. cyan("<" .. h.group .. ">")) or ""
-        local name_str = h.name or "(anonymous)"
-        local pri_str = gray("pri:") .. tostring(h.priority)
-        local src_str = rune.registry._origin(h)
-        rune.echo(string.format("  %s %-12s %s %s %s%s%s",
-            status, h.event, pri_str, gray("->"), name_str, group_str, src_str))
-    end
+    rune.registry._print_list("Hooks", rune.hooks.list(), function(h)
+        return string.format("%-12s %s %s %s", h.event, gray("pri:") .. tostring(h.priority),
+            gray("->"), h.name or "(anonymous)")
+    end)
 end, "List all hooks")

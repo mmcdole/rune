@@ -17,7 +17,7 @@
 --   bind you made. A key routed to a disabled bind is consumed without a
 --   callback. clear() restores the default keys.
 
-local green, red, yellow, cyan, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.cyan, rune.style.gray
+local yellow = rune.style.yellow
 
 local registry = rune.registry.new{
     kind = "bind",
@@ -125,18 +125,8 @@ rune.bind({"alt+right", "ctrl+right"}, "input.word_right")
 
 -- /binds - List all key bindings
 rune.command.add("binds", function()
-    local binds = rune.binds.list()
-    rune.echo(green("[Binds]") .. gray(" (" .. #binds .. " total)"))
-    if #binds == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
     -- The key is the name, so there is no separate name column to print.
-    for _, b in ipairs(binds) do
-        local status = b.enabled and green("[on] ") or red("[off]")
-        local group_str = b.group and ("  " .. cyan("<" .. b.group .. ">")) or ""
-        local src_str = rune.registry._origin(b)
-        rune.echo(string.format("  %s %-16s%s%s",
-            status, yellow(b.key), group_str, src_str))
-    end
+    rune.registry._print_list("Binds", rune.binds.list(), function(b)
+        return string.format("%-16s", yellow(b.key))
+    end)
 end, "List all key bindings")

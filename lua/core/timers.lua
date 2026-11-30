@@ -21,7 +21,7 @@
 --   suppresses firing; a repeating timer keeps its schedule, and a
 --   one-shot whose moment passes while disabled is removed.
 
-local green, red, cyan, gray = rune.style.green, rune.style.red, rune.style.cyan, rune.style.gray
+local gray = rune.style.gray
 
 -- Go timer id -> callback. Go only schedules wake-ups; this module
 -- owns dispatch, so all callback state dies with the VM on reload.
@@ -149,19 +149,9 @@ end
 
 -- /timers - List all timers
 rune.command.add("timers", function()
-    local timers = rune.timer.list()
-    rune.echo(green("[Timers]") .. gray(" (" .. #timers .. " total)"))
-    if #timers == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
-    for _, t in ipairs(timers) do
-        local status = t.enabled and green("[on] ") or red("[off]")
-        local group_str = t.group and ("  " .. cyan("<" .. t.group .. ">")) or ""
-        local name_str = t.name and (" " .. gray("name:") .. t.name) or ""
-        local src_str = rune.registry._origin(t)
+    rune.registry._print_list("Timers", rune.timer.list(), function(t)
         local timing = string.format("%s %.1fs (%.1fs left)", t.mode, t.seconds, t.remaining)
-        rune.echo(string.format("  %s %-12s %s %s%s%s%s",
-            status, timing, gray("->"), t.value, group_str, name_str, src_str))
-    end
+        local name = t.name and (" " .. gray("name:") .. t.name) or ""
+        return string.format("%-12s %s %s%s", timing, gray("->"), t.value, name)
+    end)
 end, "List all timers")

@@ -184,13 +184,8 @@ rune.command.add("gmcp", function(args)
     table.sort(subs)
     rune.echo("  subscriptions: " ..
         (#subs > 0 and table.concat(subs, ", ") or gray("(none)")))
-    local handlers = rune.gmcp.list()
-    rune.echo("  handlers: " .. gray("(" .. #handlers .. " total)"))
-    for _, h in ipairs(handlers) do
-        local status_str = h.enabled and green("[on] ") or red("[off]")
-        local name_str = h.name and ("  " .. gray("name:") .. h.name) or ""
-        local src_str = rune.registry._origin(h)
-        rune.echo(string.format("  %s %-24s%s%s",
-            status_str, yellow(h.package), name_str, src_str))
-    end
+    rune.registry._print_list("GMCP handlers", rune.gmcp.list(), function(h)
+        local name = h.name and ("  " .. gray("name:") .. h.name) or ""
+        return string.format("%-24s%s", yellow(h.package), name)
+    end)
 end, "GMCP status and debugging (/gmcp, /gmcp send <package> [json])")
