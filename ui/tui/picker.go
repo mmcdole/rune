@@ -1,10 +1,6 @@
 package tui
 
 import (
-	"strings"
-
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
@@ -163,9 +159,7 @@ func (p *picker) resultRows(width, height int) []string {
 		return rows
 	}
 	visible := min(height, len(p.filtered))
-	start := min(p.scrollOff, p.selected)
-	start = max(start, p.selected-visible+1)
-	start = max(0, min(start, len(p.filtered)-visible))
+	start := visibleStart(p.scrollOff, p.selected, visible, len(p.filtered))
 	for n := 0; n < visible; n++ {
 		index := start + n
 		var positions []int
@@ -178,14 +172,8 @@ func (p *picker) resultRows(width, height int) []string {
 }
 
 func (p *picker) queryLine(width int) string {
-	header := text.VisualizeTerminalControls(p.config.Header, false)
-	if ansi.StringWidth(header)+1 >= width {
-		header = ""
-	}
-	query := text.VisualizeTerminalControls(p.query, false)
-	available := max(0, width-ansi.StringWidth(header)-1)
-	query = ansi.TruncateLeft(query, max(0, ansi.StringWidth(query)-available), "")
-	return p.styles.Muted.Render(header) + query + "█"
+	field, _ := queryField(p.styles.Muted, text.VisualizeTerminalControls(p.config.Header, false), p.query, width)
+	return field
 }
 
 func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matches []int) string {
@@ -202,59 +190,18 @@ func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matche
 		matchSet[pos] = true
 	}
 
-	var result strings.Builder
-
-	itemText := text.VisualizeTerminalControls(item.Text, false)
-	desc := text.VisualizeTerminalControls(item.Description, false)
-	matchDesc := item.MatchDesc
-	textRunes := []rune(itemText)
-
+	row := overlayRow{styles: p.styles, selected: selected}
+	row.write(prefix, false)
+	textRunes := []rune(text.VisualizeTerminalControls(item.Text, false))
 	for idx, r := range textRunes {
-		ch := string(r)
-		if matchSet[idx] && selected {
-			result.WriteString(p.styles.OverlayMatchSelected.Render(ch))
-		} else if matchSet[idx] {
-			result.WriteString(p.styles.OverlayMatch.Render(ch))
-		} else if selected {
-			result.WriteString(p.styles.OverlaySelected.Render(ch))
-		} else {
-			result.WriteString(p.styles.OverlayNormal.Render(ch))
-		}
+		row.write(string(r), matchSet[idx])
 	}
-
-	if desc != "" {
-		sep := " - "
-		if selected {
-			result.WriteString(p.styles.OverlaySelected.Render(sep))
-		} else {
-			result.WriteString(p.styles.OverlayNormal.Render(sep))
-		}
-
+	if desc := text.VisualizeTerminalControls(item.Description, false); desc != "" {
+		row.write(" - ", false)
 		descOffset := len(textRunes) + 1
 		for idx, r := range []rune(desc) {
-			ch := string(r)
-			isMatch := matchDesc && matchSet[descOffset+idx]
-			if isMatch && selected {
-				result.WriteString(p.styles.OverlayMatchSelected.Render(ch))
-			} else if isMatch {
-				result.WriteString(p.styles.OverlayMatch.Render(ch))
-			} else if selected {
-				result.WriteString(p.styles.OverlaySelected.Render(ch))
-			} else {
-				result.WriteString(p.styles.OverlayNormal.Render(ch))
-			}
+			row.write(string(r), item.MatchDesc && matchSet[descOffset+idx])
 		}
 	}
-
-	var prefixStyled string
-	if selected {
-		prefixStyled = p.styles.OverlaySelected.Render(prefix)
-	} else {
-		prefixStyled = p.styles.OverlayNormal.Render(prefix)
-	}
-
-	if width < 1 {
-		width = 1
-	}
-	return clipRow(prefixStyled+result.String(), width)
+	return row.String(width)
 }

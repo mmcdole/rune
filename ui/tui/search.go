@@ -374,16 +374,10 @@ func (s *search) resultLines(width, limit int) []string {
 		return []string{clipRow(s.styles.Muted.Render(empty), width)}
 	}
 	visible := min(limit, len(s.matches))
-	start := s.scrollOff
 	// scrollOff tracks the normal result window. A constrained layout can
 	// offer fewer rows, so tighten that window around the current selection
 	// instead of rendering a different match from the one being previewed.
-	if s.selected < start {
-		start = s.selected
-	} else if s.selected >= start+visible {
-		start = s.selected - visible + 1
-	}
-	start = max(0, min(start, len(s.matches)-visible))
+	start := visibleStart(s.scrollOff, s.selected, visible, len(s.matches))
 	end := min(start+limit, len(s.matches))
 	lines := make([]string, 0, end-start)
 	for i := start; i < end; i++ {
@@ -403,16 +397,7 @@ func (s *search) queryLine(width int) string {
 		}
 	}
 
-	label := "Search: "
-	query := text.VisualizeTerminalControls(s.query, false)
-	// Keep the insertion point visible before spending cells on decoration.
-	if width <= len(label)+1 {
-		label = ""
-	}
-	queryWidth := max(0, width-len(label)-1)
-	query = ansi.TruncateLeft(query, max(0, ansi.StringWidth(query)-queryWidth), "")
-	left := s.styles.Muted.Render(label) + query + "█"
-	leftWidth := len(label) + ansi.StringWidth(query) + 1
+	left, leftWidth := queryField(s.styles.Muted, "Search: ", s.query, width)
 
 	pad := width - leftWidth - len(count)
 	if pad < 1 {
@@ -443,15 +428,11 @@ func (s *search) renderMatch(m searchMatch, width int, selected bool) string {
 		prefix = "> "
 	}
 
-	var b strings.Builder
+	row := overlayRow{styles: s.styles, selected: selected}
+	row.write(prefix, false)
 	from := matchWindowStart(m, width-len(prefix))
 	if from > 0 {
-		ellipsis := "…"
-		if selected {
-			b.WriteString(s.styles.OverlaySelected.Render(ellipsis))
-		} else {
-			b.WriteString(s.styles.OverlayNormal.Render(ellipsis))
-		}
+		row.write("…", false)
 	}
 	runIdx := 0
 	for off, r := range m.Stripped {
@@ -463,27 +444,9 @@ func (s *search) renderMatch(m searchMatch, width int, selected bool) string {
 		}
 		inMatch := runIdx < len(m.ByteRuns) &&
 			off >= m.ByteRuns[runIdx][0] && off < m.ByteRuns[runIdx][1]
-
-		ch := text.VisualizeTerminalControls(string(r), false)
-		switch {
-		case inMatch && selected:
-			b.WriteString(s.styles.OverlayMatchSelected.Render(ch))
-		case inMatch:
-			b.WriteString(s.styles.OverlayMatch.Render(ch))
-		case selected:
-			b.WriteString(s.styles.OverlaySelected.Render(ch))
-		default:
-			b.WriteString(s.styles.OverlayNormal.Render(ch))
-		}
+		row.write(text.VisualizeTerminalControls(string(r), false), inMatch)
 	}
-
-	var prefixStyled string
-	if selected {
-		prefixStyled = s.styles.OverlaySelected.Render(prefix)
-	} else {
-		prefixStyled = s.styles.OverlayNormal.Render(prefix)
-	}
-	return clipRow(prefixStyled+b.String(), max(1, width))
+	return row.String(width)
 }
 
 // matchWindowStart returns the byte offset in Stripped where the list row
