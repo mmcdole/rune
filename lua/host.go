@@ -70,14 +70,6 @@ type Host interface {
 	GetHistoryEntries() []input.Submission
 	AddToHistory(cmd string)
 
-	// Session store: a small Go-owned string store that survives
-	// script reloads (but not client exit). Lets Lua keep state
-	// across the VM teardown of /reload. Durable state belongs in
-	// the disk-backed Store* tier below.
-	SessionSet(key, value string)
-	SessionGet(key string) (string, bool)
-	SessionDelete(key string)
-
 	// Durable store: a Go-owned key→JSON store backed by
 	// <config>/store.json; survives client exit. Values are raw JSON
 	// (the lua package converts Lua values); writes are write-through

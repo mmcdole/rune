@@ -34,6 +34,10 @@ type Engine struct {
 	pickerNextID int
 	httpNextID   int
 
+	// rune.session values: in memory, kept across /reload, lost on exit.
+	// Durable state belongs in rune.store.
+	sessionStore map[string]string
+
 	// Layout tree, normalized to the canonical representation by
 	// rune._ui.layout before it is published to the UI.
 	layout ui.LayoutTree
@@ -68,11 +72,12 @@ type Engine struct {
 // backend re-installs them.
 func NewEngine(host Host) *Engine {
 	e := &Engine{
-		host:        host,
-		vm:          newScriptEngine(),
-		layout:      ui.DefaultLayoutTree(),
-		config:      defaultConfig(),
-		CallTimeout: DefaultCallTimeout,
+		host:         host,
+		vm:           newScriptEngine(),
+		layout:       ui.DefaultLayoutTree(),
+		config:       defaultConfig(),
+		sessionStore: make(map[string]string),
+		CallTimeout:  DefaultCallTimeout,
 	}
 	e.registerAPIs()
 	return e

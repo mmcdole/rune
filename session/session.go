@@ -51,8 +51,7 @@ type Session struct {
 	connectTarget string // CLI connect target; consumed on first boot only
 
 	// Lua runtime
-	engine       *lua.Engine
-	sessionStore map[string]string // Reload-surviving state; see lua_session.go
+	engine *lua.Engine
 
 	// Event sources and background-work lifetime
 	// internalEvents carries typed outcomes from Session-owned asynchronous
@@ -126,7 +125,6 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 		config:               cfg,
 		historyEntries:       make([]input.Submission, 0, 10000),
 		historyLimit:         10000,
-		sessionStore:         make(map[string]string),
 		prompt:               newPromptOverlay(uiInstance),
 	}
 	s.protocol = network.NewProtocol(0, 0)

@@ -2,8 +2,8 @@ package lua
 
 import "testing"
 
-// TestSessionStoreSurvivesReload verifies rune.session round-trips
-// through the host and survives a VM teardown (the whole point).
+// TestSessionStoreSurvivesReload verifies rune.session round-trips and
+// survives a VM teardown (the whole point).
 func TestSessionStoreSurvivesReload(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()

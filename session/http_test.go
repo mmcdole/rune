@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
 )
 
 func TestHTTPRoundTrip(t *testing.T) {
@@ -41,15 +40,12 @@ func TestHTTPRoundTrip(t *testing.T) {
 
 	awaitInternalEvent(t, s)
 
-	if v, _ := s.SessionGet("status"); v != "200" {
-		t.Errorf("status = %q, want 200", v)
-	}
-	if v, _ := s.SessionGet("body"); v != "pong:ping" {
-		t.Errorf("body = %q, want pong:ping", v)
-	}
-	if v, _ := s.SessionGet("err"); v != "nil" {
-		t.Errorf("err = %q, want nil", v)
-	}
+	assertSessionLua(t, s.engine, `
+		local status, body, err = rune.session.get("status"), rune.session.get("body"), rune.session.get("err")
+		assert(status == "200", "status = " .. tostring(status))
+		assert(body == "pong:ping", "body = " .. tostring(body))
+		assert(err == "nil", "err = " .. tostring(err))
+	`)
 }
 
 func TestHTTPRequestFailureReachesCallback(t *testing.T) {
@@ -66,9 +62,10 @@ func TestHTTPRequestFailureReachesCallback(t *testing.T) {
 
 	awaitInternalEvent(t, s)
 
-	if v, _ := s.SessionGet("err"); v == "nil" || v == "" {
-		t.Errorf("expected an error message, got %q", v)
-	}
+	assertSessionLua(t, s.engine, `
+		local err = rune.session.get("err")
+		assert(err ~= nil and err ~= "nil" and err ~= "", "expected an error message, got " .. tostring(err))
+	`)
 }
 
 func TestHTTPStatusCodesAreNotErrors(t *testing.T) {
@@ -91,12 +88,11 @@ func TestHTTPStatusCodesAreNotErrors(t *testing.T) {
 
 	awaitInternalEvent(t, s)
 
-	if v, _ := s.SessionGet("status"); v != "404" {
-		t.Errorf("status = %q, want 404 (non-2xx is a response, not an error)", v)
-	}
-	if v, _ := s.SessionGet("err"); v != "nil" {
-		t.Errorf("err = %q, want nil", v)
-	}
+	assertSessionLua(t, s.engine, `
+		local status, err = rune.session.get("status"), rune.session.get("err")
+		assert(status == "404", "status = " .. tostring(status) .. ", want 404 (non-2xx is a response, not an error)")
+		assert(err == "nil", "err = " .. tostring(err))
+	`)
 }
 
 func TestHTTPResultFromBeforeReloadCannotClaimNewCallback(t *testing.T) {
@@ -130,13 +126,15 @@ func TestHTTPResultFromBeforeReloadCannotClaimNewCallback(t *testing.T) {
 	// Callback ids never repeat across /reload, so the old VM's late result
 	// matches nothing in the new VM.
 	awaitInternalEvent(t, s)
-	if value, ok := s.SessionGet("http_result"); ok {
-		t.Fatalf("result from before reload invoked the new callback: %q", value)
-	}
+	assertSessionLua(t, s.engine, `
+		local result = rune.session.get("http_result")
+		assert(result == nil, "result from before reload invoked the new callback: " .. tostring(result))
+	`)
 
 	close(release)
 	awaitInternalEvent(t, s)
-	if value, _ := s.SessionGet("http_result"); value != "new response" {
-		t.Fatalf("current HTTP result = %q, want new response", value)
-	}
+	assertSessionLua(t, s.engine, `
+		local result = rune.session.get("http_result")
+		assert(result == "new response", "current HTTP result = " .. tostring(result))
+	`)
 }

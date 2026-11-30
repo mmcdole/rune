@@ -52,9 +52,6 @@ type MockHost struct {
 	// When set, OpenEditor delegates here (e.g. to simulate a slow editor)
 	OpenEditorFn func(initial string) (string, bool)
 
-	// Reload-surviving store (see Host.SessionSet)
-	SessionStore map[string]string
-
 	// Session log capture (see Host.LogStart)
 	LogPath   string
 	LogActive bool
@@ -249,28 +246,6 @@ func (m *MockHost) GetHistoryEntries() []input.Submission {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]input.Submission(nil), m.HistoryEntries...)
-}
-
-func (m *MockHost) SessionSet(key, value string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.SessionStore == nil {
-		m.SessionStore = make(map[string]string)
-	}
-	m.SessionStore[key] = value
-}
-
-func (m *MockHost) SessionGet(key string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	v, ok := m.SessionStore[key]
-	return v, ok
-}
-
-func (m *MockHost) SessionDelete(key string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.SessionStore, key)
 }
 
 func (m *MockHost) StoreSet(key, rawJSON string) error {
