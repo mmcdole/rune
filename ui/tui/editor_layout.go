@@ -187,14 +187,7 @@ func lenInt(n int) int {
 }
 
 func (i *inputField) draftTopRow(layout editorLayout, bodyHeight int) int {
-	maxTop := max(0, len(layout.rows)-bodyHeight)
-	top := clampInt(i.editor.topRow, 0, maxTop)
-	if layout.cursorRow < top {
-		top = layout.cursorRow
-	} else if layout.cursorRow >= top+bodyHeight {
-		top = layout.cursorRow - bodyHeight + 1
-	}
-	return clampInt(top, 0, maxTop)
+	return visibleStart(i.editor.topRow, layout.cursorRow, bodyHeight, len(layout.rows))
 }
 
 func (i *inputField) draftRows(bodyHeight int) []string {
@@ -259,13 +252,7 @@ func (i *inputField) prompt() string {
 func (i *inputField) lineLeftCol(layout editorLayout) int {
 	avail := max(1, i.width-len(i.prompt()))
 	end := layout.rows[0].points[len(layout.rows[0].points)-1].col
-	left := clampInt(i.editor.leftCol, 0, max(0, end+1-avail))
-	if layout.cursorCol < left {
-		left = layout.cursorCol
-	} else if layout.cursorCol >= left+avail {
-		left = layout.cursorCol - avail + 1
-	}
-	return left
+	return visibleStart(i.editor.leftCol, layout.cursorCol, avail, end+1)
 }
 
 // writeGlyphs draws the glyphs wholly inside columns [from, to), with the

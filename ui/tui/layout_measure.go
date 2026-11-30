@@ -2,27 +2,31 @@ package tui
 
 import (
 	"image"
+	"math/bits"
 
 	"github.com/mmcdole/rune/ui"
 )
 
 func countEdges(edges, mask borderEdges) int {
-	n := 0
-	for bits := edges & mask; bits != 0; bits &= bits - 1 {
-		n++
-	}
-	return n
+	return bits.OnesCount8(uint8(edges & mask))
 }
 
 func (n *resolvedNode) hasBorder(edge borderEdges) bool {
 	return n != nil && n.edges&edge != 0
 }
 
-func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, after bool) {
+// axisEdges returns the edges that begin and end a run along axis, and the
+// two edges across it.
+func axisEdges(axis splitAxis) (start, end, cross borderEdges) {
 	if axis == axisHorizontal {
-		return children[index].hasBorder(borderRight), children[index+1].hasBorder(borderLeft)
+		return borderLeft, borderRight, borderTop | borderBottom
 	}
-	return children[index].hasBorder(borderBottom), children[index+1].hasBorder(borderTop)
+	return borderTop, borderBottom, borderLeft | borderRight
+}
+
+func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, after bool) {
+	start, end, _ := axisEdges(axis)
+	return children[index].hasBorder(end), children[index+1].hasBorder(start)
 }
 
 // boundary records the gap and shared-cell overlap between two children.
@@ -36,10 +40,7 @@ type boundary struct {
 // supplies a border at the boundary.
 func childBoundaries(node ui.LayoutNode, children []*resolvedNode, axis splitAxis) []boundary {
 	boundaries := make([]boundary, max(0, len(children)-1))
-	start, end := borderLeft, borderRight
-	if axis == axisVertical {
-		start, end = borderTop, borderBottom
-	}
+	start, end, _ := axisEdges(axis)
 	for i := range boundaries {
 		before, after := seamBorders(children, i, axis)
 		gap := node.Gap
@@ -76,15 +77,9 @@ func boundarySpace(boundaries []boundary) int {
 // boundary cell rather than rendering content into it. Along the split axis,
 // only the first and last children can supply the outer edges.
 func containerBorders(node ui.LayoutNode, children []*resolvedNode) borderEdges {
-	start, end, cross := borderTop, borderBottom, borderLeft|borderRight
-	if node.Type == ui.LayoutTypeRow {
-		start, end, cross = borderLeft, borderRight, borderTop|borderBottom
-	}
+	start, end, cross := axisEdges(nodeAxis(node))
 	var edges borderEdges
 	for i, child := range children {
-		if child == nil {
-			continue
-		}
 		edges |= child.edges & cross
 		if i == 0 {
 			edges |= child.edges & start
@@ -127,10 +122,7 @@ func childRect(parent image.Rectangle, axis splitAxis, position, size int) image
 // The allocation carries the seam decisions. Constrained allocations have
 // empty boundaries, so they inherit outer edges without sharing sibling cells.
 func childSharedEdges(node *resolvedNode, index int, inherited borderEdges, boundaries []boundary) borderEdges {
-	start, end, cross := borderLeft, borderRight, borderTop|borderBottom
-	if nodeAxis(node.node) == axisVertical {
-		start, end, cross = borderTop, borderBottom, borderLeft|borderRight
-	}
+	start, end, cross := axisEdges(nodeAxis(node.node))
 	shared := inherited & cross
 	if index == 0 {
 		shared |= inherited & start
@@ -385,9 +377,9 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 		child := node.children[i]
 		if child.widget == m.input {
 			width, height := cross, size
-			start, end := borderTop, borderBottom
+			start, end, _ := axisEdges(axis)
 			if axis == axisHorizontal {
-				width, height, start, end = size, cross, borderLeft, borderRight
+				width, height = size, cross
 			}
 			var required borderEdges
 			if i > 0 && boundaries[i-1].overlap {
