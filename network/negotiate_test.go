@@ -29,9 +29,9 @@ func TestTTYPECycle(t *testing.T) {
 		ttypeIS("MTTS " + strconv.Itoa(mttsPlain)), // stays on MTTS
 	}
 	for i, expected := range want {
-		frames := h.onSubnegotiation(OptTTYPE, send)
-		if len(frames) != 1 || !bytes.Equal(frames[0], expected) {
-			t.Fatalf("TTYPE SEND #%d: got %v, want %v", i+1, frames, expected)
+		frame := h.onSubnegotiation(OptTTYPE, send)
+		if !bytes.Equal(frame, expected) {
+			t.Fatalf("TTYPE SEND #%d: got %v, want %v", i+1, frame, expected)
 		}
 	}
 }
@@ -44,22 +44,22 @@ func TestTTYPEReportsTLSBit(t *testing.T) {
 
 	h.onSubnegotiation(OptTTYPE, send) // name
 	h.onSubnegotiation(OptTTYPE, send) // terminal
-	frames := h.onSubnegotiation(OptTTYPE, send)
+	frame := h.onSubnegotiation(OptTTYPE, send)
 
 	want := ttypeIS("MTTS " + strconv.Itoa(mttsPlain|mttsTLS))
-	if len(frames) != 1 || !bytes.Equal(frames[0], want) {
-		t.Fatalf("TLS MTTS: got %v, want %v", frames, want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("TLS MTTS: got %v, want %v", frame, want)
 	}
 }
 
 // TestTTYPEIgnoresNonSend verifies garbage subnegotiations produce no reply.
 func TestTTYPEIgnoresNonSend(t *testing.T) {
 	h := newHandshake(80, 24)
-	if frames := h.onSubnegotiation(OptTTYPE, []byte{CmdIS, 'x'}); frames != nil {
-		t.Fatalf("expected no reply to TTYPE IS, got %v", frames)
+	if frame := h.onSubnegotiation(OptTTYPE, []byte{CmdIS, 'x'}); frame != nil {
+		t.Fatalf("expected no reply to TTYPE IS, got %v", frame)
 	}
-	if frames := h.onSubnegotiation(OptTTYPE, nil); frames != nil {
-		t.Fatalf("expected no reply to empty TTYPE, got %v", frames)
+	if frame := h.onSubnegotiation(OptTTYPE, nil); frame != nil {
+		t.Fatalf("expected no reply to empty TTYPE, got %v", frame)
 	}
 }
 
@@ -68,14 +68,14 @@ func TestTTYPEIgnoresNonSend(t *testing.T) {
 func TestNAWSReportsSizeOnDO(t *testing.T) {
 	h := newHandshake(120, 40)
 
-	frames := h.onNegotiation(CmdDO, OptNAWS)
+	frame := h.onNegotiation(CmdDO, OptNAWS)
 	want := subnegFrame(OptNAWS, []byte{0, 120, 0, 40})
-	if len(frames) != 1 || !bytes.Equal(frames[0], want) {
-		t.Fatalf("DO NAWS: got %v, want %v", frames, want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("DO NAWS: got %v, want %v", frame, want)
 	}
 
 	// Resize while active -> immediate report, multi-byte width
-	frame := h.setWindowSize(300, 50)
+	frame = h.setWindowSize(300, 50)
 	want = subnegFrame(OptNAWS, []byte{1, 44, 0, 50}) // 300 = 0x012C
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("resize report: got %v, want %v", frame, want)
@@ -92,12 +92,12 @@ func TestNAWSReportsSizeOnDO(t *testing.T) {
 // inside the subnegotiation (RFC 1073 + telnet framing).
 func TestNAWSEscapesIACWidth(t *testing.T) {
 	h := newHandshake(255, 24)
-	frames := h.onNegotiation(CmdDO, OptNAWS)
+	frame := h.onNegotiation(CmdDO, OptNAWS)
 
 	// Payload [0, 255, 0, 24] -> 255 doubled on the wire
 	want := []byte{CmdIAC, CmdSB, OptNAWS, 0, 255, 255, 0, 24, CmdIAC, CmdSE}
-	if len(frames) != 1 || !bytes.Equal(frames[0], want) {
-		t.Fatalf("IAC width escaping: got %v, want %v", frames, want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("IAC width escaping: got %v, want %v", frame, want)
 	}
 }
 
@@ -105,10 +105,10 @@ func TestNAWSEscapesIACWidth(t *testing.T) {
 // seen a resize reports 80x24 instead of 0x0.
 func TestNAWSDefaultsWhenSizeUnknown(t *testing.T) {
 	h := newHandshake(0, 0)
-	frames := h.onNegotiation(CmdDO, OptNAWS)
+	frame := h.onNegotiation(CmdDO, OptNAWS)
 	want := subnegFrame(OptNAWS, []byte{0, 80, 0, 24})
-	if len(frames) != 1 || !bytes.Equal(frames[0], want) {
-		t.Fatalf("default size: got %v, want %v", frames, want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("default size: got %v, want %v", frame, want)
 	}
 }
 
@@ -131,15 +131,15 @@ func TestCharsetAcceptsUTF8(t *testing.T) {
 		{"empty list", []byte{charsetRequest, ';'}, rejected},
 	}
 	for _, c := range cases {
-		frames := h.onSubnegotiation(OptCharset, c.request)
-		if len(frames) != 1 || !bytes.Equal(frames[0], c.want) {
-			t.Errorf("%s: got %v, want %v", c.name, frames, c.want)
+		frame := h.onSubnegotiation(OptCharset, c.request)
+		if !bytes.Equal(frame, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, frame, c.want)
 		}
 	}
 
 	// Non-REQUEST subnegotiation -> no reply
-	if frames := h.onSubnegotiation(OptCharset, []byte{charsetAccepted}); frames != nil {
-		t.Errorf("expected no reply to ACCEPTED, got %v", frames)
+	if frame := h.onSubnegotiation(OptCharset, []byte{charsetAccepted}); frame != nil {
+		t.Errorf("expected no reply to ACCEPTED, got %v", frame)
 	}
 }
 
@@ -147,9 +147,9 @@ func TestCharsetAcceptsUTF8(t *testing.T) {
 // MNES variable with values.
 func TestEnvironSendAllVariables(t *testing.T) {
 	h := newHandshake(80, 24)
-	frames := h.onSubnegotiation(OptNewEnviron, []byte{environSEND})
-	if len(frames) != 1 {
-		t.Fatalf("expected one IS reply, got %v", frames)
+	frame := h.onSubnegotiation(OptNewEnviron, []byte{environSEND})
+	if frame == nil {
+		t.Fatalf("expected an IS reply")
 	}
 
 	var payload []byte
@@ -167,8 +167,8 @@ func TestEnvironSendAllVariables(t *testing.T) {
 	appendVar("TERMINAL_TYPE", "XTERM")
 	want := subnegFrame(OptNewEnviron, payload)
 
-	if !bytes.Equal(frames[0], want) {
-		t.Fatalf("SEND-all reply:\n got %v\nwant %v", frames[0], want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("SEND-all reply:\n got %v\nwant %v", frame, want)
 	}
 }
 
@@ -185,9 +185,9 @@ func TestEnvironSendSpecificVariables(t *testing.T) {
 	request = append(request, environVAR)
 	request = append(request, []byte("BOGUS")...)
 
-	frames := h.onSubnegotiation(OptNewEnviron, request)
-	if len(frames) != 1 {
-		t.Fatalf("expected one IS reply, got %v", frames)
+	frame := h.onSubnegotiation(OptNewEnviron, request)
+	if frame == nil {
+		t.Fatalf("expected an IS reply")
 	}
 
 	var payload []byte
@@ -203,8 +203,8 @@ func TestEnvironSendSpecificVariables(t *testing.T) {
 	payload = append(payload, []byte("BOGUS")...) // no VALUE: undefined
 	want := subnegFrame(OptNewEnviron, payload)
 
-	if !bytes.Equal(frames[0], want) {
-		t.Fatalf("SEND-specific reply:\n got %v\nwant %v", frames[0], want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("SEND-specific reply:\n got %v\nwant %v", frame, want)
 	}
 }
 
@@ -256,7 +256,7 @@ func TestEnvironGarbageRequestGetsSendAll(t *testing.T) {
 	all := newHandshake(80, 24).onSubnegotiation(OptNewEnviron, []byte{environSEND})
 	got := newHandshake(80, 24).onSubnegotiation(OptNewEnviron,
 		[]byte{environSEND, environESC, environVAR, 'X'})
-	if len(all) != 1 || len(got) != 1 || !bytes.Equal(got[0], all[0]) {
+	if all == nil || !bytes.Equal(got, all) {
 		t.Fatalf("garbage SEND reply:\n got %v\nwant the send-all reply %v", got, all)
 	}
 }
@@ -268,11 +268,11 @@ func TestEnvironReplyRequotesEchoedNames(t *testing.T) {
 	h := newHandshake(80, 24)
 	request := []byte{environSEND, environVAR, 'B', environESC, environVAR, 'G'}
 
-	frames := h.onSubnegotiation(OptNewEnviron, request)
+	frame := h.onSubnegotiation(OptNewEnviron, request)
 	want := subnegFrame(OptNewEnviron,
 		[]byte{environIS, environVAR, 'B', environESC, environVAR, 'G'})
-	if len(frames) != 1 || !bytes.Equal(frames[0], want) {
-		t.Fatalf("requoted echo:\n got %v\nwant %v", frames, want)
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("requoted echo:\n got %v\nwant %v", frame, want)
 	}
 }
 
