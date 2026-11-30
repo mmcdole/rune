@@ -13,10 +13,10 @@ import (
 
 func TestPasteMessageRoutesAtomicallyToDraftEditor(t *testing.T) {
 	events := make(chan ui.UIEvent, 4)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.PasteMsg{Content: "say hello\nsay goodbye"})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if m.inputCtl.mode() != modeDraftEditor {
 		t.Fatalf("paste mode = %v, want draft editor", m.inputCtl.mode())
@@ -32,12 +32,12 @@ func TestPasteMessageRoutesAtomicallyToDraftEditor(t *testing.T) {
 
 func TestAcceptedSubmissionFollowsDraftChangeOnOneUIEventLane(t *testing.T) {
 	events := make(chan ui.UIEvent, 4)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "look"})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	_ = next.(*Model)
+	_ = next.(*model)
 
 	changed, ok := (<-events).(ui.InputChangedMsg)
 	if !ok || changed.Text != "look" {
@@ -59,12 +59,12 @@ func TestAcceptedSubmissionFollowsDraftChangeOnOneUIEventLane(t *testing.T) {
 
 func TestKeptSubmissionCarriesPostSubmitDraftInOneAcceptedEvent(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(updateConfigMsg{KeepInput: true})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "north"})
-	m = next.(*Model)
+	m = next.(*model)
 
 	// Drain the ordinary edit so the capacity-one queue can accept Enter.
 	if changed, ok := (<-events).(ui.InputChangedMsg); !ok || changed.Text != "north" {
@@ -72,7 +72,7 @@ func TestKeptSubmissionCarriesPostSubmitDraftInOneAcceptedEvent(t *testing.T) {
 	}
 
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(*Model)
+	m = next.(*model)
 
 	got, ok := (<-events).(ui.InputSubmittedMsg)
 	if !ok {
@@ -99,12 +99,12 @@ func TestKeptSubmissionCarriesPostSubmitDraftInOneAcceptedEvent(t *testing.T) {
 
 func TestFullUIEventQueueRejectsSubmissionWithoutLosingDraft(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "look"})
-	m = next.(*Model)
+	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if got := m.inputCtl.input.Value(); got != "look" {
 		t.Fatalf("rejected submission changed draft to %q", got)
@@ -123,10 +123,10 @@ func TestFullUIEventQueueRejectsSubmissionWithoutLosingDraft(t *testing.T) {
 func TestFullUIEventQueueReportsDroppedOrdinaryEvent(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
 	events <- ui.InputChangedMsg{Text: "queued", Cursor: 6}
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if got := m.output.Scrollback().Count(); got != 1 {
 		t.Fatalf("warning rows = %d, want exactly one", got)
@@ -139,7 +139,7 @@ func TestFullUIEventQueueReportsDroppedOrdinaryEvent(t *testing.T) {
 func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
 	m := newBareModel(t)
 	next, _ := m.Update(setInputSubmissionMsg{submission: input.Verbatim("one line;still data")})
-	m = next.(*Model)
+	m = next.(*model)
 
 	if m.inputCtl.mode() != modeDraftEditor || !m.input.DraftEditorActive() {
 		t.Fatal("explicit verbatim message did not enter draft editor")

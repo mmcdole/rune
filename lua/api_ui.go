@@ -30,7 +30,7 @@ func (e *Engine) registerUIInternalFuncs() {
 		// there is no callback: the search is self-contained in the UI.
 		"search_show": func(c *script.Call) error {
 			query := ""
-			if c.NArgs() >= 1 && c.Arg(1).Kind() == script.KindTable {
+			if c.Arg(1).Kind() == script.KindTable {
 				query = c.Arg(1).Table().Field("query").Str()
 			}
 			e.host.ShowSearch(ui.SearchOptions{Query: query})
@@ -187,7 +187,7 @@ func paneName(c *script.Call, operation string) (string, error) {
 }
 
 func paneScrollLines(c *script.Call, operation string) (int, error) {
-	if c.NArgs() < 2 || c.Arg(2).Kind() == script.KindNil {
+	if c.Arg(2).Kind() == script.KindNil {
 		return 1, nil
 	}
 	value := c.Arg(2)

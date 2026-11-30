@@ -47,7 +47,7 @@ type resolvedNode struct {
 	hasInput   bool
 }
 
-func (m *Model) resolveLayout() layoutPlan {
+func (m *model) resolveLayout() layoutPlan {
 	plan := layoutPlan{}
 	if m.width <= 0 || m.height <= 0 {
 		return plan
@@ -85,7 +85,7 @@ func (p *layoutPlan) collectAutoPanes(node *resolvedNode, auto bool) {
 
 // applyLayout resolves current state and applies all leaf rectangles once at
 // the end of Update, before geometry-dependent navigation and rendering.
-func (m *Model) applyLayout() {
+func (m *model) applyLayout() {
 	if !m.initialized {
 		return
 	}
@@ -107,7 +107,7 @@ func (m *Model) applyLayout() {
 // resolveNode prunes hidden placements and leaves that cannot currently
 // render, returning nil for an inactive subtree. Leaf selection and initial
 // border measurement live here; placement applies the final dimensions later.
-func (m *Model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis splitAxis) *resolvedNode {
+func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis splitAxis) *resolvedNode {
 	if node.Hidden {
 		return nil
 	}
@@ -176,7 +176,7 @@ func (m *Model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 	return resolved
 }
 
-func (m *Model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges, plan *layoutPlan) {
+func (m *model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges, plan *layoutPlan) {
 	if rect.Empty() {
 		return
 	}

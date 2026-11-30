@@ -1,6 +1,10 @@
 package lua
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/mmcdole/rune/input"
+)
 
 // TestKeyBindRoundTrip verifies the bind path: Lua registers through
 // rune.bind, Go sees the key via GetBindings, and HandleKeyBind
@@ -79,14 +83,14 @@ func TestEditorBindingsShareRegistry(t *testing.T) {
 	if _, ok := bindings["f2"]; ok {
 		t.Fatal("clear kept a user bind")
 	}
-	if !bindings.Matches("submit", "enter") {
+	if !submitsOnEnter(bindings) {
 		t.Fatalf("clear did not restore the default Enter: %+v", bindings["enter"])
 	}
 	if err := engine.Init(); err != nil {
 		t.Fatal(err)
 	}
 	loadTestCoreScripts(t, engine)
-	if !engine.GetBindings().Matches("submit", "enter") {
+	if !submitsOnEnter(engine.GetBindings()) {
 		t.Fatal("reload did not restore defaults")
 	}
 }
@@ -105,8 +109,13 @@ func TestBindingArraysValidateBeforeMutation(t *testing.T) {
 		if err := engine.DoString("invalid bind", code); err == nil {
 			t.Fatalf("accepted %s", code)
 		}
-		if !engine.GetBindings().Matches("submit", "enter") {
+		if !submitsOnEnter(engine.GetBindings()) {
 			t.Fatalf("partial mutation: %s", code)
 		}
 	}
+}
+
+// submitsOnEnter reports whether Enter is bound, enabled, to input.submit.
+func submitsOnEnter(b input.Bindings) bool {
+	return b["enter"].Enabled && b["enter"].Action == "input.submit"
 }

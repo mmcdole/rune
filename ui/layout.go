@@ -124,7 +124,7 @@ type LayoutTree struct {
 // NormalizeLayoutTree validates and copies a declaration, resolving omitted
 // sizes along each parent's axis. Lua and Go callers use the same defaults.
 func NormalizeLayoutTree(tree LayoutTree) (LayoutTree, error) {
-	if err := ValidateLayoutTree(tree); err != nil {
+	if err := validateLayoutTree(tree); err != nil {
 		return LayoutTree{}, err
 	}
 	var normalize func(LayoutNode, string) LayoutNode
@@ -308,10 +308,10 @@ func (t LayoutTree) WithPaneVisibility(name string, visible bool) (updated Layou
 	return t.withVisibility(paneMatch(name), visible)
 }
 
-// ValidateLayoutTree validates structural shape and constraints in one pass.
+// validateLayoutTree validates structural shape and constraints in one pass.
 // Application-level requirements, such as the mandatory input widget, belong
 // to the loader.
-func ValidateLayoutTree(tree LayoutTree) error {
+func validateLayoutTree(tree LayoutTree) error {
 	state := layoutValidation{
 		ids:       make(map[string]string),
 		resources: make(map[layoutResourceKey]string),

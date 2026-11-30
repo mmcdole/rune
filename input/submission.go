@@ -28,9 +28,9 @@ type Submission struct {
 	Mode SubmissionMode
 }
 
-// PhysicalLines splits either mode on LF, CRLF, and bare CR.
+// physicalLines splits either mode on LF, CRLF, and bare CR.
 // Visual wrapping is not part of the submitted text.
-func (s Submission) PhysicalLines() []string {
+func (s Submission) physicalLines() []string {
 	if !strings.ContainsAny(s.Text, "\r\n") {
 		return []string{s.Text}
 	}
@@ -52,7 +52,7 @@ func Verbatim(text string) Submission {
 // Lines selects physical lines for processing. Blank command-batch lines are
 // ignored; Verbatim preserves them. An empty single-line Enter still runs.
 func (s Submission) Lines() []string {
-	lines := s.PhysicalLines()
+	lines := s.physicalLines()
 	if s.Mode == ModeCommand && len(lines) > 1 {
 		kept := lines[:0]
 		for _, line := range lines {

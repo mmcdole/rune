@@ -17,7 +17,7 @@ import (
 // emits only a suffix of a changed line. Counting calls to View or searching
 // for raw output text would incorrectly acknowledge frames not yet written.
 type outputProbe struct {
-	*Model
+	*model
 	lines   int
 	visible int
 	idle    chan outputFrame
@@ -27,7 +27,7 @@ func (m *outputProbe) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if _, ok := msg.(printLineMsg); ok {
 		m.lines++
 	}
-	_, cmd := m.Model.Update(msg)
+	_, cmd := m.model.Update(msg)
 	if !m.dirty && !m.throttled {
 		select {
 		case m.idle <- outputFrame{lines: m.lines, at: time.Now()}:
@@ -38,7 +38,7 @@ func (m *outputProbe) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *outputProbe) View() tea.View {
-	view := m.Model.View()
+	view := m.model.View()
 	if !m.dirty {
 		m.visible = m.lines
 	}
@@ -103,7 +103,7 @@ func startOutputProbe(b *testing.B, draftLines int, layout string) (*BubbleTeaUI
 	m.renderInterval = defaultRenderInterval
 	observer := &outputObserver{frames: make(chan outputFrame, 4096)}
 	idle := make(chan outputFrame, 4096)
-	program := tea.NewProgram(&outputProbe{Model: m, idle: idle},
+	program := tea.NewProgram(&outputProbe{model: m, idle: idle},
 		tea.WithInput(nil), tea.WithOutput(observer), tea.WithoutSignalHandler(),
 		tea.WithWindowSize(270, 66), tea.WithColorProfile(colorprofile.TrueColor),
 		tea.WithEnvironment([]string{"TERM=xterm-256color"}),
@@ -220,7 +220,7 @@ func BenchmarkOutputLatency(b *testing.B) {
 }
 
 func TestOutputProbeWaitsForRender(t *testing.T) {
-	m := &outputProbe{Model: newThrottledModel(t)}
+	m := &outputProbe{model: newThrottledModel(t)}
 	m.Update(printLineMsg("visible"))
 	if got := m.View().WindowTitle; got != "rune-render-1" {
 		t.Fatal(got)

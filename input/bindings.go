@@ -41,11 +41,6 @@ func (b Bindings) Has(key string) bool {
 	return found
 }
 
-func (b Bindings) Matches(action, key string) bool {
-	binding := b[key]
-	return binding.Enabled && binding.Action == "input."+action
-}
-
 // Hint uses the earliest registered active alias. Rebinding or removing it
 // naturally promotes the next alias; no separate hint configuration is needed.
 func (b Bindings) Hint(action string) string {

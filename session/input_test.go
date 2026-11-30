@@ -107,7 +107,7 @@ func TestEmptyBindingsDoNotUseDegradedCoreDefaults(t *testing.T) {
 	}
 	assertSessionLua(t, s.engine, `rune.binds = nil`)
 	s.pushBinds()
-	if !uiMock.pushedBinds().Matches("submit", "enter") {
+	if !submitsOnEnter(uiMock.pushedBinds()) {
 		t.Fatal("unavailable core did not restore fallback editing")
 	}
 }
@@ -180,4 +180,9 @@ func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 	if s.GetInput() != "go east" {
 		t.Fatalf("third edit built on %q", s.GetInput())
 	}
+}
+
+// submitsOnEnter reports whether Enter is bound, enabled, to input.submit.
+func submitsOnEnter(b input.Bindings) bool {
+	return b["enter"].Enabled && b["enter"].Action == "input.submit"
 }

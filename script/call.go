@@ -15,25 +15,31 @@ type Call struct {
 // CallBackend is implemented by each engine; host code never uses it
 // directly.
 type CallBackend interface {
-	NArgs() int
 	Arg(i int) Value
-	ArgKind(i int) Kind
 	Payload(i int) (any, bool) // typed-object payload at position i
 	SetReturn(vals []any)
 	Raise(msg string) // unwinds the call; never returns
 	Where() string    // "file:line: " of the script caller, or ""
 }
 
-// NArgs is the number of arguments the script passed.
-func (c *Call) NArgs() int { return c.B.NArgs() }
-
-// Arg returns the value at position i (KindNil beyond NArgs).
+// Arg returns the value at position i (KindNil past the last argument).
 func (c *Call) Arg(i int) Value { return c.B.Arg(i) }
 
 // Str returns argument i as a string, coercing numbers, or raises
 // a type error.
-func (c *Call) Str(i int) string {
+func (c *Call) Str(i int) string { return c.str(i, c.B.Arg(i)) }
+
+// OptStr returns argument i as a string, or def when nil/absent.
+func (c *Call) OptStr(i int, def string) string {
 	v := c.B.Arg(i)
+	if v.k == KindNil {
+		return def
+	}
+	return c.str(i, v)
+}
+
+// str converts argument i, already read as v, to a string or raises.
+func (c *Call) str(i int, v Value) string {
 	switch v.k {
 	case KindString:
 		return v.s
@@ -42,14 +48,6 @@ func (c *Call) Str(i int) string {
 	}
 	c.typeError(i, "string", v.k)
 	return ""
-}
-
-// OptStr returns argument i as a string, or def when nil/absent.
-func (c *Call) OptStr(i int, def string) string {
-	if c.B.ArgKind(i) == KindNil {
-		return def
-	}
-	return c.Str(i)
 }
 
 // Num returns argument i as a number or raises a type error.
@@ -87,7 +85,7 @@ func (c *Call) Table(i int) TableView {
 func (c *Call) Payload(i int) any {
 	p, ok := c.B.Payload(i)
 	if !ok {
-		c.typeError(i, "object", c.B.ArgKind(i))
+		c.typeError(i, "object", c.B.Arg(i).Kind())
 	}
 	return p
 }

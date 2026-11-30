@@ -10,20 +10,22 @@ import (
 // callers such as fuzzy pickers can retain source-index mappings. Tabs may be
 // preserved when a later, terminal-safe renderer will expand them to spaces.
 func VisualizeTerminalControls(s string, preserveTabs bool) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		b.WriteRune(VisualizeTerminalRune(r, preserveTabs))
+	if preserveTabs {
+		return strings.Map(visualizeKeepingTabs, s)
 	}
-	return b.String()
+	return strings.Map(visualizeTerminalRune, s)
 }
 
-// VisualizeTerminalRune is the allocation-free single-rune form of
-// VisualizeTerminalControls.
-func VisualizeTerminalRune(r rune, preserveTabs bool) rune {
-	if r == '\t' && preserveTabs {
+func visualizeKeepingTabs(r rune) rune {
+	if r == '\t' {
 		return r
 	}
+	return visualizeTerminalRune(r)
+}
+
+// visualizeTerminalRune maps one terminal-active rune to an inert glyph and
+// returns every other rune unchanged.
+func visualizeTerminalRune(r rune) rune {
 	switch {
 	case r >= 0 && r <= 0x1f:
 		return rune(0x2400) + r

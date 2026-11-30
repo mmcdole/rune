@@ -27,35 +27,35 @@ func layoutUpdate(tree ui.LayoutTree) updateLayoutMsg {
 
 // newTestModel builds a model with a sized window and enough
 // scrollback to scroll.
-func newTestModel(t *testing.T) *Model {
+func newTestModel(t *testing.T) *model {
 	t.Helper()
 
 	events := make(chan ui.UIEvent, 256)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = next.(*Model)
+	m = next.(*model)
 
 	for i := 0; i < 100; i++ {
 		next, _ = m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
-		m = next.(*Model)
+		m = next.(*model)
 	}
 	return m
 }
 
 // newBareModel builds a sized model with an empty scrollback, for
 // tests that assert on exact line counts and ordering.
-func newBareModel(t *testing.T) *Model {
+func newBareModel(t *testing.T) *model {
 	t.Helper()
 
 	events := make(chan ui.UIEvent, 64)
-	m := NewModel(events)
+	m := newModel(events)
 
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	return next.(*Model)
+	return next.(*model)
 }
 
-func wantScrollback(t *testing.T, m *Model, want ...string) {
+func wantScrollback(t *testing.T, m *model, want ...string) {
 	t.Helper()
 	if got := m.output.Scrollback().Count(); got != len(want) {
 		t.Fatalf("scrollback has %d lines, want %d", got, len(want))
@@ -69,7 +69,7 @@ func wantScrollback(t *testing.T, m *Model, want ...string) {
 
 // wantOutputRows asserts the rendered output window, ignoring the blank
 // rows that pad the top of a short scrollback.
-func wantOutputRows(t *testing.T, m *Model, want ...string) {
+func wantOutputRows(t *testing.T, m *model, want ...string) {
 	t.Helper()
 	rows := strings.Split(m.output.View(), "\n")
 	for len(rows) > 0 && rows[0] == "" {

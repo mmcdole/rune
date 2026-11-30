@@ -17,7 +17,7 @@ func TestCoreOrderMatchesEmbeddedFiles(t *testing.T) {
 		embedded[strings.TrimSuffix(e.Name(), ".lua")] = true
 	}
 	seen := map[string]bool{}
-	for _, name := range CoreOrder {
+	for _, name := range coreOrder {
 		if seen[name] {
 			t.Errorf("%s is listed twice in CoreOrder", name)
 		}

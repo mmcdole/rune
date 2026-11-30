@@ -61,26 +61,6 @@ func (v Value) Table() TableView {
 	return v.t
 }
 
-// String renders scalars with script tostring semantics; composite
-// kinds render as their kind name.
-func (v Value) String() string {
-	switch v.k {
-	case KindString:
-		return v.s
-	case KindNumber:
-		return formatNumber(v.n)
-	case KindBool:
-		if v.b {
-			return "true"
-		}
-		return "false"
-	case KindNil:
-		return "nil"
-	default:
-		return v.k.String()
-	}
-}
-
 // TableView is read access to a script table, valid within the call
 // scope that produced it.
 type TableView interface {

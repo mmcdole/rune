@@ -410,7 +410,7 @@ from before a reload matches no callback in the rebuilt VM.
 - `cmd/rune/`: Entry point
 - `internal/paths/`: Config dir resolution (XDG/APPDATA) and `~` expansion for user-given paths
 - `input/`: Input submission types and cursor conversions
-- `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `CoreOrder` (`lua/assets.go`); a file loads after everything it uses at load time.
+- `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/assets.go`); a file loads after everything it uses at load time.
 - `network/`: TCP and Telnet logic
 - `session/`: Main application controller (implements `lua.Host`)
 - `text/`: Line type, ANSI stripper, degraded-path colors

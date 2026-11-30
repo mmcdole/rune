@@ -31,7 +31,7 @@ type renderTick struct{}
 // Reporting stays behind the throttle so it cannot run ahead of the screen.
 // A rejected report keeps the timer alive without requiring another redraw.
 // With a zero interval, a failed report waits for the next Update instead.
-func (m *Model) renderIfDue() tea.Cmd {
+func (m *model) renderIfDue() tea.Cmd {
 	if m.throttled {
 		return nil
 	}
@@ -49,7 +49,7 @@ func (m *Model) renderIfDue() tea.Cmd {
 }
 
 // View implements tea.Model, returning the prepared screen and terminal options.
-func (m *Model) View() tea.View {
+func (m *model) View() tea.View {
 	view := tea.View{AltScreen: true}
 	if m.mouseEnabled {
 		view.MouseMode = tea.MouseModeCellMotion
@@ -82,7 +82,7 @@ func newCanvas(width, height int) uv.ScreenBuffer {
 
 // render draws leaf content, resolved borders, and their labels.
 // renderIfDue decides when and owns the dirty flag.
-func (m *Model) render() {
+func (m *model) render() {
 	m.renders++
 	if m.width <= 0 || m.height <= 0 {
 		m.screen = ""
@@ -116,7 +116,7 @@ func (m *Model) render() {
 
 // drawLabels fetches current pane titles and input labels after borders have
 // been restored. Label-only changes do not need a new layout plan.
-func (m *Model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
+func (m *model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 	for _, leaf := range plan.leaves {
 		if leaf.node.Type != ui.LayoutTypePane || leaf.edges&borderTop == 0 {
 			continue

@@ -36,11 +36,6 @@ func (e *Engine) NotifyReloaded() {
 	e.notify("reloaded")
 }
 
-// NotifyLoaded notifies Lua that a script file finished loading.
-func (e *Engine) NotifyLoaded(path string) {
-	e.notify("loaded", path)
-}
-
 // NotifyWindowSizeChanged notifies Lua that the terminal size changed.
 // The caller updates rune.state first so handlers see matching values.
 func (e *Engine) NotifyWindowSizeChanged(width, height int) {

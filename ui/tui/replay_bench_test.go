@@ -30,7 +30,7 @@ import (
 // title so the writer can tell exactly which frame made something visible.
 
 type replayProbe struct {
-	*Model
+	*model
 	lines     int
 	visible   int
 	inputSeen int
@@ -62,12 +62,12 @@ func (m *replayProbe) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sentinel.Store(int64(max(m.lines, 1)))
 		}
 	}
-	_, cmd := m.Model.Update(msg)
+	_, cmd := m.model.Update(msg)
 	return m, cmd
 }
 
 func (m *replayProbe) View() tea.View {
-	view := m.Model.View()
+	view := m.model.View()
 	if !m.dirty {
 		m.visible = m.lines
 		m.inputSeen = len(m.input.Value())
@@ -140,9 +140,9 @@ type replayUI struct {
 }
 
 func (u *replayUI) Run() error {
-	model := NewModel(u.events)
+	model := newModel(u.events)
 	model.renderInterval = defaultRenderInterval
-	probe := &replayProbe{Model: model, sentinel: &u.sentinel, recentSnapshot: &u.recent}
+	probe := &replayProbe{model: model, sentinel: &u.sentinel, recentSnapshot: &u.recent}
 	u.probe = probe
 	program := tea.NewProgram(probe,
 		tea.WithInput(nil), tea.WithOutput(u.term), tea.WithoutSignalHandler(),

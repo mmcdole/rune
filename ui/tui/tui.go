@@ -116,7 +116,7 @@ func (b *BubbleTeaUI) Run() (err error) {
 	default:
 	}
 
-	model := NewModel(b.events)
+	model := newModel(b.events)
 	model.renderInterval = defaultRenderInterval
 	program := tea.NewProgram(model, tea.WithOutput(b.output), tea.WithFPS(flushFPS))
 	b.program = program

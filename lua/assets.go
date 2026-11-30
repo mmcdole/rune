@@ -5,11 +5,11 @@ import "embed"
 //go:embed core/*.lua
 var coreFS embed.FS
 
-// CoreOrder is the boot order of the embedded core (lua/core/<name>.lua).
+// coreOrder is the boot order of the embedded core (lua/core/<name>.lua).
 // A file loads after everything it uses at load time; run-time calls do
 // not constrain the order. TestCoreOrderMatchesEmbeddedFiles keeps this
 // list and the embedded files in step.
-var CoreOrder = []string{
+var coreOrder = []string{
 	// Foundation: no load-time dependency on other core files.
 	"base", "style", "guard", "json", "regex", "registry",
 	// Registries: commands first, so every later file can add its own /command.

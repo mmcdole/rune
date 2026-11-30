@@ -82,7 +82,6 @@ type Engine interface {
 //	nil, bool, int, float64, string  — scalars
 //	Tree{...}                        — Go tree converted to a table
 //	Obj{...}                         — typed object (RegisterType)
-//	time.Duration                    — seconds (number)
 
 // Tree marks a Go value tree (nil, bool, float64/int, string,
 // map[string]any, []any) for single-pass conversion into a table.
@@ -127,7 +126,6 @@ type Result struct {
 }
 
 // IsNil reports a nil result.
-func (r Result) IsNil() bool { return r.Kind == KindNil }
 
 // False reports an explicit boolean false (Lua's "handled/hide" flag).
 func (r Result) False() bool { return r.Kind == KindBool && !r.Bool }

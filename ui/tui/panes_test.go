@@ -11,7 +11,7 @@ import (
 )
 
 func TestPaneLookupPreservesOutputAndContent(t *testing.T) {
-	m := NewModel(nil)
+	m := newModel(nil)
 	output := m.output
 
 	reserved, ok := m.panes[ui.OutputPaneName]
@@ -58,7 +58,7 @@ func TestOutputRetainsLastPlacementGeometryWhileHidden(t *testing.T) {
 }
 
 func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
-	m := NewModel(make(chan ui.UIEvent, 1024))
+	m := newModel(make(chan ui.UIEvent, 1024))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.Update(updateConfigMsg{Mouse: true})
 	m.Update(updateLayoutMsg{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{

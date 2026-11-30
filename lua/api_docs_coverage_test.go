@@ -68,7 +68,7 @@ func publicCoreFunctions(t *testing.T) []string {
 	fnRe := regexp.MustCompile(`(?m)^function (rune\.[A-Za-z0-9_.]+)\s*\(`)
 	var names []string
 	seen := map[string]bool{}
-	for _, file := range CoreOrder {
+	for _, file := range coreOrder {
 		src, err := coreFS.ReadFile("core/" + file + ".lua")
 		if err != nil {
 			t.Fatalf("reading core/%s.lua: %v", file, err)

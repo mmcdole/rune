@@ -69,7 +69,7 @@ func TestNoticesAreNamedPerEvent(t *testing.T) {
 	assertLua(t, engine, `rune.hooks.disable("notice-reloaded")`)
 	host.DrainPrintCalls()
 	engine.NotifyReloaded()
-	engine.NotifyLoaded("x.lua")
+	engine.notify("loaded", "x.lua")
 	printed := strings.Join(host.DrainPrintCalls(), "\n")
 	if strings.Contains(printed, "Scripts reloaded") {
 		t.Error("disabled notice still printed")
