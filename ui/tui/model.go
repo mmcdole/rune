@@ -341,11 +341,11 @@ func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
 // controller to retain the current local draft.
 func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
-		warning := "[WARNING] Command not run - invalid text or terminal controls."
+		warning := "Command not run - invalid text or terminal controls."
 		if key := m.input.Bindings().Hint("toggle_mode"); key != "" {
 			warning += " Use " + key + " for verbatim."
 		}
-		m.output.Write(text.Red(warning))
+		m.showWarning(warning)
 		return false
 	}
 	if m.tryPost(msg) {

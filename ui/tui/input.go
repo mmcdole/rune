@@ -49,7 +49,6 @@ func newInputField(styles styleSet, search *search) *inputField {
 		editor: newEditor("", 0),
 		picker: newPicker(pickerConfig{
 			MaxVisible: 10,
-			EmptyText:  "No matches",
 		}, styles),
 		search: search,
 		styles: styles,
@@ -215,7 +214,8 @@ func (i *inputField) SetValue(s string) {
 	if !i.draft && input.RequiresStructuredEditor(s) {
 		i.enterDraft()
 	}
-	i.editor.Set(s, len([]rune(input.NormalizeDraftText(s))))
+	i.editor.Set(s, 0)
+	i.editor.CursorEnd()
 	i.afterEdit()
 }
 
@@ -320,7 +320,6 @@ func (i *inputField) InsertPaste(text string) {
 		// Pasting over a selection replaces it, like typing.
 		i.Reset()
 	}
-	text = input.NormalizeDraftText(text)
 	if !i.draft && input.RequiresStructuredEditor(text) {
 		i.enterDraft()
 	}

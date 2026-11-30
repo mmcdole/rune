@@ -1,11 +1,12 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"github.com/mmcdole/rune/ui"
 	"slices"
-	"sort"
+
+	"github.com/mmcdole/rune/ui"
 )
 
 // axisTrack is the measured, main-axis input to allocateAxis. Size comes from
@@ -137,8 +138,8 @@ func proportional(total int, weights []int) []int {
 		allocated += shares[i]
 		residues[i] = residue{index: i, value: product % int64(weightTotal)}
 	}
-	sort.SliceStable(residues, func(i, j int) bool {
-		return residues[i].value > residues[j].value
+	slices.SortStableFunc(residues, func(a, b residue) int {
+		return cmp.Compare(b.value, a.value)
 	})
 	for i := 0; i < total-allocated; i++ {
 		shares[residues[i].index]++
@@ -173,7 +174,7 @@ func shrinkTracks(sizes []int, tracks []axisTrack, amount int, kinds ...ui.Layou
 	return amount - take
 }
 
-func growFractions(sizes []int, tracks []axisTrack, amount int) int {
+func growFractions(sizes []int, tracks []axisTrack, amount int) {
 	for amount > 0 {
 		indices := make([]int, 0, len(tracks))
 		weights := make([]int, 0, len(tracks))
@@ -185,7 +186,7 @@ func growFractions(sizes []int, tracks []axisTrack, amount int) int {
 			weights = append(weights, track.Size.Value)
 		}
 		if len(indices) == 0 {
-			return amount
+			return
 		}
 
 		grants := proportional(amount, weights)
@@ -199,11 +200,10 @@ func growFractions(sizes []int, tracks []axisTrack, amount int) int {
 			consumed += grant
 		}
 		if consumed == 0 {
-			return amount
+			return
 		}
 		amount -= consumed
 	}
-	return 0
 }
 
 func sumInts(values []int) int {

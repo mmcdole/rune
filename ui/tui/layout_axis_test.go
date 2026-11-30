@@ -2,12 +2,13 @@ package tui
 
 import (
 	"errors"
-	"github.com/mmcdole/rune/ui"
 	"math/rand"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mmcdole/rune/ui"
 )
 
 func TestAllocateAxis(t *testing.T) {

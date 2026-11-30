@@ -52,6 +52,16 @@ var inlinePickerLocalKeys = map[string]bool{
 	"enter": true,
 }
 
+// acceptPicker closes the picker with its highlighted item, or cancels it
+// when nothing matches.
+func (c *inputController) acceptPicker() {
+	if item, ok := c.input.Picker().Selected(); ok {
+		c.closePicker(true, item.Value)
+		return
+	}
+	c.closePicker(false, "")
+}
+
 func (c *inputController) handleInlineKey(msg tea.KeyPressMsg) {
 	// An exact physical numpad bind wins in the inline picker. Without one,
 	// the NumLock-off form becomes the local navigation key engraved on it.
@@ -92,11 +102,7 @@ func (c *inputController) handleInlineKey(msg tea.KeyPressMsg) {
 		return
 
 	case matchesEnterKey(msg, 0):
-		if item, ok := c.input.Picker().Selected(); ok {
-			c.closePicker(true, item.Value)
-		} else {
-			c.closePicker(false, "")
-		}
+		c.acceptPicker()
 		return
 	}
 
@@ -121,11 +127,7 @@ func (c *inputController) handleModalKey(msg tea.KeyPressMsg) {
 		c.input.Picker().SelectDown()
 
 	case matchesEnterKey(msg, 0), matchesKey(msg, tea.KeyTab, 0):
-		if item, ok := c.input.Picker().Selected(); ok {
-			c.closePicker(true, item.Value)
-		} else {
-			c.closePicker(false, "")
-		}
+		c.acceptPicker()
 
 	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift):
 		query := []rune(c.input.Picker().Query())

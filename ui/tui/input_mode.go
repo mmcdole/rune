@@ -117,11 +117,7 @@ func (c *inputController) HandleKey(msg tea.KeyPressMsg) {
 		case "input.submit":
 			if c.mode() == modePickerInline {
 				// Enter accepts the highlighted completion before submitting.
-				if item, ok := c.input.Picker().Selected(); ok {
-					c.closePicker(true, item.Value)
-				} else {
-					c.closePicker(false, "")
-				}
+				c.acceptPicker()
 			}
 			c.submitInput()
 			return

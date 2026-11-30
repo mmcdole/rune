@@ -9,7 +9,6 @@ import (
 type pickerConfig struct {
 	MaxVisible int
 	Header     string
-	EmptyText  string
 }
 
 // picker is a fuzzy-filtering selector for PickerItems.
@@ -28,9 +27,6 @@ type picker struct {
 func newPicker(config pickerConfig, styles styleSet) *picker {
 	if config.MaxVisible == 0 {
 		config.MaxVisible = 10
-	}
-	if config.EmptyText == "" {
-		config.EmptyText = "No matches"
 	}
 	return &picker{
 		config: config,
@@ -155,7 +151,7 @@ func (p *picker) resultRows(width, height int) []string {
 	}
 	rows := make([]string, height)
 	if len(p.filtered) == 0 {
-		rows[0] = clipRow(p.styles.Muted.Render("  "+text.VisualizeTerminalControls(p.config.EmptyText, false)), width)
+		rows[0] = clipRow(p.styles.Muted.Render("  No matches"), width)
 		return rows
 	}
 	visible := min(height, len(p.filtered))

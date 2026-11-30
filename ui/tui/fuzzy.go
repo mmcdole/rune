@@ -1,17 +1,17 @@
 package tui
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 )
 
 // fuzzyMatch represents a scored fuzzy match result.
 type fuzzyMatch struct {
-	Index     int    // Original index in input slice
-	Text      string // The matched text
-	Score     int    // Match quality (higher = better)
-	Positions []int  // Matched character positions (for highlighting)
+	Index     int   // Original index in input slice
+	Score     int   // Match quality (higher = better)
+	Positions []int // Matched character positions (for highlighting)
 }
 
 // fuzzyFilter filters and ranks items by fuzzy match quality against pattern.
@@ -23,8 +23,8 @@ func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
 	if pattern == "" {
 		// No pattern - return all items with zero score, original order
 		matches := make([]fuzzyMatch, len(items))
-		for i, item := range items {
-			matches[i] = fuzzyMatch{Index: i, Text: item, Score: 0}
+		for i := range items {
+			matches[i] = fuzzyMatch{Index: i, Score: 0}
 		}
 		return matches
 	}
@@ -38,7 +38,6 @@ func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
 		if score > 0 {
 			matches = append(matches, fuzzyMatch{
 				Index:     i,
-				Text:      item,
 				Score:     score,
 				Positions: positions,
 			})
@@ -46,11 +45,11 @@ func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
 	}
 
 	// Sort by score descending, then by original index for stability
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].Score != matches[j].Score {
-			return matches[i].Score > matches[j].Score
+	slices.SortStableFunc(matches, func(a, b fuzzyMatch) int {
+		if a.Score != b.Score {
+			return cmp.Compare(b.Score, a.Score)
 		}
-		return matches[i].Index < matches[j].Index
+		return cmp.Compare(a.Index, b.Index)
 	})
 
 	return matches
@@ -88,7 +87,7 @@ func fuzzyScoreMulti(terms []string, text string) (int, []int) {
 	}
 
 	// Sort positions for consistent highlighting
-	sort.Ints(allPositions)
+	slices.Sort(allPositions)
 
 	return totalScore, allPositions
 }

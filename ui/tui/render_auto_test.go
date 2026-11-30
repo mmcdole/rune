@@ -1,11 +1,13 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"fmt"
-	"github.com/mmcdole/rune/ui"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/mmcdole/rune/ui"
 )
 
 func autoLayoutFixture(kind string, draft int) *model {
