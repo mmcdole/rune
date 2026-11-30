@@ -76,24 +76,20 @@ func (c *editor) Insert(text string) {
 	c.goalCol = -1
 }
 
-func (c *editor) Backspace() {
-	if c.cursor == 0 {
+// deleteRange removes text[start:end] and leaves the cursor at start. An
+// empty range changes nothing.
+func (c *editor) deleteRange(start, end int) {
+	if start >= end {
 		return
 	}
 	c.invalidate()
-	c.text = append(c.text[:c.cursor-1], c.text[c.cursor:]...)
-	c.cursor--
+	c.text = append(c.text[:start], c.text[end:]...)
+	c.cursor = start
 	c.goalCol = -1
 }
 
-func (c *editor) Delete() {
-	if c.cursor >= len(c.text) {
-		return
-	}
-	c.invalidate()
-	c.text = append(c.text[:c.cursor], c.text[c.cursor+1:]...)
-	c.goalCol = -1
-}
+func (c *editor) Backspace() { c.deleteRange(max(0, c.cursor-1), c.cursor) }
+func (c *editor) Delete()    { c.deleteRange(c.cursor, min(len(c.text), c.cursor+1)) }
 
 func (c *editor) Left() {
 	if c.cursor > 0 {
@@ -110,16 +106,12 @@ func (c *editor) Right() {
 }
 
 func (c *editor) LineStart() {
-	for c.cursor > 0 && c.text[c.cursor-1] != '\n' {
-		c.cursor--
-	}
+	c.cursor = lineStart(c.text, c.cursor)
 	c.goalCol = -1
 }
 
 func (c *editor) LineEnd() {
-	for c.cursor < len(c.text) && c.text[c.cursor] != '\n' {
-		c.cursor++
-	}
+	c.cursor = lineEnd(c.text, c.cursor)
 	c.goalCol = -1
 }
 
@@ -128,9 +120,20 @@ func (c *editor) DocStart() {
 	c.goalCol = -1
 }
 
-func (c *editor) DocEnd() {
-	c.cursor = len(c.text)
-	c.goalCol = -1
+// lineStart returns the start of the physical line holding pos.
+func lineStart(text []rune, pos int) int {
+	for pos > 0 && text[pos-1] != '\n' {
+		pos--
+	}
+	return pos
+}
+
+// lineEnd returns the end of the physical line holding pos, before its newline.
+func lineEnd(text []rune, pos int) int {
+	for pos < len(text) && text[pos] != '\n' {
+		pos++
+	}
+	return pos
 }
 
 // wordLeft returns the start of the word at or before pos, skipping any
@@ -166,55 +169,18 @@ func (c *editor) WordRight() {
 	c.goalCol = -1
 }
 
-func (c *editor) DeleteWordBack() {
-	end := c.cursor
-	c.WordLeft()
-	if c.cursor == end {
-		return
-	}
-	c.invalidate()
-	c.text = append(c.text[:c.cursor], c.text[end:]...)
-	c.goalCol = -1
-}
-
-func (c *editor) DeleteWordForward() {
-	end := wordRight(c.text, c.cursor)
-	if end == c.cursor {
-		return
-	}
-	c.invalidate()
-	c.text = append(c.text[:c.cursor], c.text[end:]...)
-	c.goalCol = -1
-}
-
-func (c *editor) DeleteToLineStart() {
-	end := c.cursor
-	c.LineStart()
-	if c.cursor == end {
-		return
-	}
-	c.invalidate()
-	c.text = append(c.text[:c.cursor], c.text[end:]...)
-	c.goalCol = -1
-}
+func (c *editor) DeleteWordBack()    { c.deleteRange(wordLeft(c.text, c.cursor), c.cursor) }
+func (c *editor) DeleteWordForward() { c.deleteRange(c.cursor, wordRight(c.text, c.cursor)) }
+func (c *editor) DeleteToLineStart() { c.deleteRange(lineStart(c.text, c.cursor), c.cursor) }
 
 func (c *editor) DeleteToLineEnd() {
-	start := c.cursor
-	c.LineEnd()
-	end := c.cursor
-	c.cursor = start
-	if start == end {
+	end := lineEnd(c.text, c.cursor)
+	if end == c.cursor && end < len(c.text) {
 		// Match terminal editing behavior: at EOL, Ctrl+K joins the next
 		// physical line instead of becoming a no-op.
-		if end < len(c.text) && c.text[end] == '\n' {
-			end++
-		} else {
-			return
-		}
+		end++
 	}
-	c.invalidate()
-	c.text = append(c.text[:start], c.text[end:]...)
-	c.goalCol = -1
+	c.deleteRange(c.cursor, end)
 }
 
 // Update applies keys that have local editing meaning. The controller handles
@@ -226,17 +192,32 @@ func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 		c.Insert(msg.Text)
 		return true
 	}
-	if !multiline && multilineOnlyKey(msg) {
-		return false
+	if multiline {
+		// Keys with editing meaning only in the multiline draft editor; on the
+		// command line, completion and history keep them.
+		switch {
+		case matchesKey(msg, tea.KeyTab, 0):
+			c.Insert("\t")
+			return true
+		case matchesKey(msg, tea.KeyUp, 0), matchesKey(msg, 'p', tea.ModCtrl):
+			c.moveVertical(-1, widgetWidth)
+			return true
+		case matchesKey(msg, tea.KeyDown, 0), matchesKey(msg, 'n', tea.ModCtrl):
+			c.moveVertical(1, widgetWidth)
+			return true
+		case matchesKey(msg, tea.KeyPgUp, 0):
+			c.moveVertical(-maxDraftBodyRows, widgetWidth)
+			return true
+		case matchesKey(msg, tea.KeyPgDown, 0):
+			c.moveVertical(maxDraftBodyRows, widgetWidth)
+			return true
+		}
 	}
 
 	switch {
 	case matchesEnterKey(msg, 0):
 		// Enter has no editing meaning unless handled by a configured action.
 		return false
-	case matchesKey(msg, tea.KeyTab, 0):
-		c.Insert("\t")
-		return true
 	case matchesKey(msg, tea.KeyLeft, 0), matchesKey(msg, 'b', tea.ModCtrl):
 		c.Left()
 		return true
@@ -253,12 +234,6 @@ func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 		matchesKey(msg, 'f', tea.ModAlt):
 		c.WordRight()
 		return true
-	case matchesKey(msg, tea.KeyUp, 0), matchesKey(msg, 'p', tea.ModCtrl):
-		c.moveVertical(-1, widgetWidth)
-		return true
-	case matchesKey(msg, tea.KeyDown, 0), matchesKey(msg, 'n', tea.ModCtrl):
-		c.moveVertical(1, widgetWidth)
-		return true
 	case matchesKey(msg, tea.KeyHome, 0), matchesKey(msg, 'a', tea.ModCtrl):
 		c.LineStart()
 		return true
@@ -269,7 +244,7 @@ func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 		c.DocStart()
 		return true
 	case matchesKey(msg, tea.KeyEnd, tea.ModCtrl):
-		c.DocEnd()
+		c.CursorEnd()
 		return true
 	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift),
 		matchesKey(msg, 'h', tea.ModCtrl):
@@ -295,22 +270,9 @@ func (c *editor) Update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 	case matchesKey(msg, 'k', tea.ModCtrl):
 		c.DeleteToLineEnd()
 		return true
-	case matchesKey(msg, tea.KeyPgUp, 0):
-		c.moveVertical(-maxDraftBodyRows, widgetWidth)
-		return true
-	case matchesKey(msg, tea.KeyPgDown, 0):
-		c.moveVertical(maxDraftBodyRows, widgetWidth)
-		return true
 	}
 
 	return false
-}
-
-func multilineOnlyKey(msg tea.KeyPressMsg) bool {
-	return matchesKey(msg, tea.KeyTab, 0) ||
-		matchesKey(msg, tea.KeyUp, 0) || matchesKey(msg, 'p', tea.ModCtrl) ||
-		matchesKey(msg, tea.KeyDown, 0) || matchesKey(msg, 'n', tea.ModCtrl) ||
-		matchesKey(msg, tea.KeyPgUp, 0) || matchesKey(msg, tea.KeyPgDown, 0)
 }
 
 func (c *editor) moveVertical(delta, widgetWidth int) {
