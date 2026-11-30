@@ -121,16 +121,9 @@ end, "Execute Lua code")
 
 -- /groups - List all groups and their enabled state
 rune.command.add("groups", function()
-    local groups = rune.group.list()
-    rune.echo(green("[Groups]") .. gray(" (" .. #groups .. " total)"))
-    if #groups == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
-    for _, g in ipairs(groups) do
-        local status = g.enabled and green("[on] ") or red("[off]")
-        rune.echo("  " .. status .. " " .. g.name)
-    end
+    rune.registry._print_list("Groups", rune.group.list(), function(g)
+        return g.name
+    end)
 end, "List all groups")
 
 -- /group <name> on|off - Master switch for a group, so a pack of
