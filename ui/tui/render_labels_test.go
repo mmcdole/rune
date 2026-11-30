@@ -58,3 +58,31 @@ func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
 		})
 	}
 }
+
+func TestInputLabelsTakePrecedenceOverPaneTitleOnSharedBorder(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 14)
+	m.input.openDraftEditor("first\nsecond", 0)
+	title := "Output Pane Title That Would Cover Input Hints"
+	setLayout(m, ui.LayoutNode{
+		Type: ui.LayoutTypeColumn,
+		Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypeInput, Size: ui.Cells(5)},
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderFull, Title: &title},
+		},
+	})
+	m.render()
+
+	inputLeaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	outputLeaf := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, ui.OutputPaneName)
+	sharedY := outputLeaf.outer.Min.Y
+	if inputLeaf.outer.Max.Y-1 != sharedY {
+		t.Fatalf("expected input bottom border and pane top border to share a row: input=%v output=%v",
+			inputLeaf.outer, outputLeaf.outer)
+	}
+
+	rows := strings.Split(ansi.Strip(m.screen), "\n")
+	sharedRow := rows[sharedY]
+	if !strings.Contains(sharedRow, "Enter send") || strings.Contains(sharedRow, "Output Pane Title") {
+		t.Fatalf("pane title overwrote input key hints on shared border %d: %q", sharedY, sharedRow)
+	}
+}

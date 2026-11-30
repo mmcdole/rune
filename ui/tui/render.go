@@ -116,35 +116,41 @@ func (m *model) render() {
 
 // drawLabels fetches current pane titles and input labels after borders have
 // been restored. Label-only changes do not need a new layout plan.
+// Pane titles are drawn before input labels so input key hints and status
+// take precedence whenever a pane and the input share a border.
 func (m *model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 	for _, leaf := range plan.leaves {
-		switch {
-		case leaf.node.Type == ui.LayoutTypePane && leaf.edges&borderTop != 0:
-			title := leaf.widget.(*pane).title()
-			if leaf.node.Title != nil {
-				title = *leaf.node.Title
-			}
-			if title == "" {
+		if leaf.node.Type != ui.LayoutTypePane || leaf.edges&borderTop == 0 {
+			continue
+		}
+		title := leaf.widget.(*pane).title()
+		if leaf.node.Title != nil {
+			title = *leaf.node.Title
+		}
+		if title == "" {
+			continue
+		}
+		left, right := leaf.outer.Min.X, leaf.outer.Max.X
+		if leaf.edges&borderLeft != 0 {
+			left++
+		}
+		if leaf.edges&borderRight != 0 {
+			right--
+		}
+		title = " " + runetext.VisualizeTerminalControls(title, false) + " "
+		drawLabel(canvas, plan.borders, m.styles.paneHeader.Render(title), left, right, leaf.outer.Min.Y)
+	}
+	for _, leaf := range plan.leaves {
+		if leaf.widget != m.input || leaf.content.Empty() {
+			continue
+		}
+		for _, lbl := range m.input.labels() {
+			if (lbl.position.Y < 0 && leaf.edges&borderTop == 0) ||
+				(lbl.position.Y >= leaf.content.Dy() && leaf.edges&borderBottom == 0) {
 				continue
 			}
-			left, right := leaf.outer.Min.X, leaf.outer.Max.X
-			if leaf.edges&borderLeft != 0 {
-				left++
-			}
-			if leaf.edges&borderRight != 0 {
-				right--
-			}
-			title = " " + runetext.VisualizeTerminalControls(title, false) + " "
-			drawLabel(canvas, plan.borders, m.styles.paneHeader.Render(title), left, right, leaf.outer.Min.Y)
-		case leaf.widget == m.input && !leaf.content.Empty():
-			for _, lbl := range m.input.labels() {
-				if (lbl.position.Y < 0 && leaf.edges&borderTop == 0) ||
-					(lbl.position.Y >= leaf.content.Dy() && leaf.edges&borderBottom == 0) {
-					continue
-				}
-				position := lbl.position.Add(leaf.content.Min)
-				drawLabel(canvas, plan.borders, lbl.text, position.X, leaf.outer.Max.X, position.Y)
-			}
+			position := lbl.position.Add(leaf.content.Min)
+			drawLabel(canvas, plan.borders, lbl.text, position.X, leaf.outer.Max.X, position.Y)
 		}
 	}
 }

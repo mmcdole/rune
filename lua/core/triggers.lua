@@ -44,17 +44,8 @@ local changes = 0
 -- Open spans: data table ref -> {lines, pieces, matches}. Module
 -- state, so /reload drops any in-progress span with the VM.
 local open = {}
-local registry
 
-local function drop_inactive_spans()
-    for data in pairs(open) do
-        if not registry:active(data) then
-            open[data] = nil
-        end
-    end
-end
-
-registry = rune._registry.new{
+local registry = rune._registry.new{
     kind = "trigger",
     options = {
         priority = "number",
@@ -65,13 +56,19 @@ registry = rune._registry.new{
         span = "table",
     },
     index_by = "on", -- one list per pass
-    on_change = function()
-        changes = changes + 1
-        if next(open) ~= nil then
-            drop_inactive_spans()
-        end
-    end,
+    on_change = function() changes = changes + 1 end,
 }
+
+-- Inactive spans are dropped on the next output line or flush rather than
+-- eagerly in on_change, so toggling a trigger/group off and back on between
+-- lines preserves its in-progress capture.
+local function drop_inactive_spans()
+    for data in pairs(open) do
+        if not registry:active(data) then
+            open[data] = nil
+        end
+    end
+end
 
 local function parse_span(span_opt, on, api)
     if span_opt == nil then
@@ -280,6 +277,8 @@ end
 -- Fire and close every open span.
 function rune.trigger._flush_spans()
     if next(open) == nil then return end
+    drop_inactive_spans()
+    if next(open) == nil then return end
     for _, data in ipairs(registry:snapshot()) do
         local span_state = open[data]
         if span_state then
@@ -384,6 +383,9 @@ end
 -- when gagged, or the final raw line otherwise.
 local function process(on, line, confirmed)
     local is_output = on == "output"
+    if is_output and next(open) ~= nil then
+        drop_inactive_spans()
+    end
 
     local raw_line = line:raw()
     -- The pass is fixed for this line: a trigger action that adds or removes
