@@ -215,12 +215,7 @@ func (e *Engine) Close() {
 // Lua timer module, which owns the id -> callback mapping. Ids from a
 // previous VM generation (or cancelled mid-flight) are ignored there.
 func (e *Engine) OnTimer(id int) {
-	if err := e.guard(func() error {
-		_, _, err := e.vm.CallModule("rune.timer", "_fire", 0, id)
-		return err
-	}); err != nil {
-		e.reportError("timer callback", err)
-	}
+	e.dispatch("timer callback", "rune.timer", "_fire", id)
 }
 
 // SetConfigDir exposes the config directory to scripts as
@@ -247,6 +242,17 @@ func (e *Engine) DoFile(path string) error {
 	return e.guard(func() error { return e.vm.DoFile(resolved) })
 }
 
+// dispatch calls a core module function under the watchdog and reports a
+// failure under label. A missing function (core unavailable) is ignored.
+func (e *Engine) dispatch(label, module, fn string, args ...any) {
+	if err := e.guard(func() error {
+		_, _, err := e.vm.CallModule(module, fn, 0, args...)
+		return err
+	}); err != nil {
+		e.reportError(label, err)
+	}
+}
+
 // callHooks dispatches through rune.hooks.call; found=false means the
 // hook system is unavailable (core failed to load or was clobbered).
 func (e *Engine) callHooks(nret int, args ...any) ([]script.Result, bool, error) {
@@ -260,6 +266,25 @@ func (e *Engine) callHooks(nret int, args ...any) ([]script.Result, bool, error)
 	return results, found, err
 }
 
+// rewriteHook runs a rewriting hook chain and returns its final text, or
+// "", false when a handler hid it. A missing or failing core falls back to
+// fallback, shown.
+func (e *Engine) rewriteHook(hook, fallback string, args ...any) (string, bool) {
+	results, found, err := e.callHooks(2, append([]any{hook}, args...)...)
+	if !found {
+		e.reportCoreBroken()
+		return fallback, true
+	}
+	if err != nil {
+		e.reportError(hook+" dispatch", err)
+		return fallback, true
+	}
+	if results[1].False() {
+		return "", false
+	}
+	return results[0].String(), true
+}
+
 // OnEcho runs the echo hook. The core adds styling; user hooks may rewrite or
 // hide the result.
 func (e *Engine) OnEcho(in string) (string, bool) {
@@ -267,85 +292,31 @@ func (e *Engine) OnEcho(in string) (string, bool) {
 	// elsewhere, but never let pasted terminal controls reach either Lua
 	// styling or the degraded Go fallback as executable sequences.
 	in = text.VisualizeTerminalControls(in, true)
-	fallback := text.Green("> " + in)
-
-	results, found, err := e.callHooks(2, "echo", in)
-	if !found {
-		e.reportCoreBroken()
-		return fallback, true
-	}
-	if err != nil {
-		e.reportError("echo dispatch", err)
-		return fallback, true
-	}
-
-	modified, show := results[0], results[1]
-	if show.False() {
-		return "", false
-	}
-	return modified.String(), true
+	return e.rewriteHook("echo", text.Green("> "+in), in)
 }
 
 // OnOutput handles server text.
 func (e *Engine) OnOutput(line text.Line) (string, bool) {
-	results, found, err := e.callHooks(2, "output", script.Obj{Type: "line", Payload: &line})
-	if !found {
-		e.reportCoreBroken()
-		return line.Raw, true
-	}
-	if err != nil {
-		e.reportError("output dispatch", err)
-		return line.Raw, true
-	}
-
-	modified, show := results[0], results[1]
-	if show.False() {
-		return "", false
-	}
-	return modified.String(), true
+	return e.rewriteHook("output", line.Raw, script.Obj{Type: "line", Payload: &line})
 }
 
 // OnPrompt dispatches a prompt observation of the partial line through the
 // "prompt" hook chain and returns the display text: the final rewrite, or ""
 // when a handler gagged it. Dispatch failures fall back to the raw line.
 func (e *Engine) OnPrompt(line text.Line, confirmed bool) string {
-	results, found, err := e.callHooks(2, "prompt",
-		script.Obj{Type: "line", Payload: &line}, confirmed)
-	if !found {
-		e.reportCoreBroken()
-		return line.Raw
-	}
-	if err != nil {
-		e.reportError("prompt dispatch", err)
-		return line.Raw
-	}
-
-	modified, show := results[0], results[1]
-	if show.False() {
-		return ""
-	}
-	return modified.String()
+	shown, _ := e.rewriteHook("prompt", line.Raw, script.Obj{Type: "line", Payload: &line}, confirmed)
+	return shown
 }
 
 // FlushSpans fires and closes every open multi-line trigger span; the
 // triggers themselves survive.
 func (e *Engine) FlushSpans() {
-	if err := e.guard(func() error {
-		_, _, err := e.vm.CallModule("rune.trigger", "_flush_spans", 0)
-		return err
-	}); err != nil {
-		e.reportError("span flush", err)
-	}
+	e.dispatch("span flush", "rune.trigger", "_flush_spans")
 }
 
 // DiscardSpans drops every open multi-line trigger span without firing it.
 func (e *Engine) DiscardSpans() {
-	if err := e.guard(func() error {
-		_, _, err := e.vm.CallModule("rune.trigger", "_discard_spans", 0)
-		return err
-	}); err != nil {
-		e.reportError("span discard", err)
-	}
+	e.dispatch("span discard", "rune.trigger", "_discard_spans")
 }
 
 // OnGMCP dispatches a GMCP message to Lua: the raw JSON is decoded
@@ -364,12 +335,7 @@ func (e *Engine) OnGMCP(pkg, raw string) {
 		value = decoded
 	}
 
-	if err := e.guard(func() error {
-		_, _, err := e.vm.CallModule("rune.gmcp", "_dispatch", 0, pkg, script.Tree{V: value}, raw)
-		return err
-	}); err != nil {
-		e.reportError("gmcp dispatch", err)
-	}
+	e.dispatch("gmcp dispatch", "rune.gmcp", "_dispatch", pkg, script.Tree{V: value}, raw)
 }
 
 // escapeRawJSONControlsInStrings tolerates servers which put terminal control

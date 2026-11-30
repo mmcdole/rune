@@ -21,8 +21,7 @@ func (e *Engine) registerStoreFuncs() {
 
 			if value.IsNil() {
 				if err := e.host.StoreDelete(key); err != nil {
-					c.Return(nil, err.Error())
-					return nil
+					return fail(c, err)
 				}
 				c.Return(true)
 				return nil
@@ -30,17 +29,14 @@ func (e *Engine) registerStoreFuncs() {
 
 			gv, err := script.DecodeTree(value, maxStoreDepth)
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			raw, err := encodeJSON(gv, compatibleJSON)
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			if err := e.host.StoreSet(key, raw); err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(true)
 			return nil
@@ -56,8 +52,7 @@ func (e *Engine) registerStoreFuncs() {
 			}
 			v, err := decodeJSON(raw, compatibleJSON)
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(script.Tree{V: v})
 			return nil
@@ -67,8 +62,7 @@ func (e *Engine) registerStoreFuncs() {
 		"delete": func(c *script.Call) error {
 			key := c.Str(1)
 			if err := e.host.StoreDelete(key); err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(true)
 			return nil

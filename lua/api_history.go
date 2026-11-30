@@ -14,7 +14,12 @@ func (e *Engine) registerHistoryFuncs() {
 		// rune._history.entries() - Returns structured history, oldest first.
 		// Mode is a stable string so Lua does not depend on Go enum values.
 		"entries": func(c *script.Call) error {
-			returnHistory(c, e.host.GetHistoryEntries())
+			history := e.host.GetHistoryEntries()
+			entries := make([]any, len(history))
+			for i, entry := range history {
+				entries[i] = map[string]any{"text": entry.Text, "mode": entry.Mode.String()}
+			}
+			c.Return(script.Tree{V: entries})
 			return nil
 		},
 
@@ -49,12 +54,4 @@ func (e *Engine) registerHistoryFuncs() {
 			return nil
 		},
 	}, nil)
-}
-
-func returnHistory(c *script.Call, history []input.Submission) {
-	arr := make([]any, len(history))
-	for i, entry := range history {
-		arr[i] = map[string]any{"text": entry.Text, "mode": entry.Mode.String()}
-	}
-	c.Return(script.Tree{V: arr})
 }

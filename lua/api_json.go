@@ -13,24 +13,21 @@ func (e *Engine) registerJSONFuncs() {
 			nodes := 0
 			value, err := unpackJSON(c.Arg(1), 0, &nodes)
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			text, err := encodeJSON(value, scriptJSON)
 			if err != nil {
-				c.Return(nil, err.Error())
-			} else {
-				c.Return(text)
+				return fail(c, err)
 			}
+			c.Return(text)
 			return nil
 		},
 		"decode": func(c *script.Call) error {
 			value, err := decodeJSON(c.Str(1), scriptJSON)
 			if err != nil {
-				c.Return(nil, err.Error())
-			} else {
-				c.Return(script.Tree{V: packJSON(value)})
+				return fail(c, err)
 			}
+			c.Return(script.Tree{V: packJSON(value)})
 			return nil
 		},
 	}, map[string]any{

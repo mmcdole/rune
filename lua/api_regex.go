@@ -121,8 +121,7 @@ func (e *Engine) registerRegexFuncs() {
 		"compile": func(c *script.Call) error {
 			re, err := e.compileRegexp(c.Str(1))
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			c.Return(script.Obj{Type: "Regex", Payload: re})
 			return nil
@@ -134,8 +133,7 @@ func (e *Engine) registerRegexFuncs() {
 		"match": func(c *script.Call) error {
 			re, err := e.compileRegexp(c.Str(1))
 			if err != nil {
-				c.Return(nil, err.Error())
-				return nil
+				return fail(c, err)
 			}
 			m := re.FindStringSubmatch(c.Str(2))
 			if m == nil {
