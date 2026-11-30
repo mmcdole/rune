@@ -54,7 +54,7 @@ func (c *editor) Set(text string, cursor int) {
 }
 
 func (c *editor) SetCursor(cursor int) {
-	c.cursor = clampInt(cursor, 0, len(c.text))
+	c.cursor = min(max(cursor, 0), len(c.text))
 	c.goalCol = -1
 }
 
@@ -321,7 +321,7 @@ func (c *editor) moveVertical(delta, widgetWidth int) {
 	if c.goalCol < 0 {
 		c.goalCol = layout.cursorCol
 	}
-	target := clampInt(layout.cursorRow+delta, 0, len(layout.rows)-1)
+	target := min(max(layout.cursorRow+delta, 0), len(layout.rows)-1)
 	points := layout.rows[target].points
 	if len(points) == 0 {
 		return
@@ -337,16 +337,6 @@ func (c *editor) moveVertical(delta, widgetWidth int) {
 		}
 	}
 	c.cursor = best.offset
-}
-
-func clampInt(value, low, high int) int {
-	if value < low {
-		return low
-	}
-	if value > high {
-		return high
-	}
-	return value
 }
 
 func absInt(value int) int {

@@ -177,7 +177,7 @@ func expandTabs(line string) string {
 
 // clipRow truncates a styled row to the available terminal cells.
 func clipRow(s string, width int) string {
-	if width < 1 || len(s) <= width || ansi.StringWidth(s) <= width {
+	if fits(s, width) {
 		return s
 	}
 	return ansi.Truncate(s, width, "")

@@ -431,14 +431,11 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 }
 
 func validateLeafFields(node LayoutNode, path string) error {
-	validBorder := func(border PaneBorder) bool {
-		return border == "" || border == PaneBorderFull ||
-			border == PaneBorderHorizontal || border == PaneBorderNone
-	}
-
 	switch node.Type {
 	case LayoutTypePane:
-		if !validBorder(node.Border) {
+		switch node.Border {
+		case "", PaneBorderFull, PaneBorderHorizontal, PaneBorderNone:
+		default:
 			return fmt.Errorf("%s.border must be %q, %q, or %q", path, PaneBorderFull, PaneBorderHorizontal, PaneBorderNone)
 		}
 		if node.SeparatorChar != "" {
@@ -468,20 +465,12 @@ func (t LayoutTree) RegionContainsInput(id string) (containsInput, found bool) {
 	if id == "" {
 		return false, false
 	}
-	node, found := t.find(regionMatch(id))
-	return found && subtreeContainsInput(node), found
-}
-
-func subtreeContainsInput(node LayoutNode) bool {
-	if node.Type == LayoutTypeInput {
-		return true
+	region, found := t.find(regionMatch(id))
+	if !found {
+		return false, false
 	}
-	for _, child := range node.Children {
-		if subtreeContainsInput(child) {
-			return true
-		}
-	}
-	return false
+	_, containsInput = LayoutTree{Root: region}.find(func(n LayoutNode) bool { return n.Type == LayoutTypeInput })
+	return containsInput, true
 }
 
 func validateNodeSize(node LayoutNode, path string) error {
