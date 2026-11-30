@@ -35,14 +35,14 @@ end
 
 local function disable_runaway(label, data)
     if data and data.enabled then
-        data.enabled = false
+        data._handle:disable()
         rune.echo(rune.style.yellow("[" .. label_text(label, data) .. "]") ..
             " disabled after exceeding the script watchdog")
     end
 end
 
--- Run fn protected, tracking consecutive failures on `data` (any registry
--- entry). Errors are echoed under `label`; at the failure limit the entry
+-- Run fn protected, tracking consecutive failures on `data` (a registry
+-- entry, disabled through its handle so listeners hear about it). Errors are echoed under `label`; at the failure limit the entry
 -- is disabled with a notice. A watchdog interruption disables it at once:
 -- each repeat would stall the client for the full timeout. Returns ok and
 -- fn's first result.
@@ -64,7 +64,7 @@ function rune.guarded_call(label, data, fn, ...)
     if rune._watchdog_expired() then
         disable_runaway(label, data)
     elseif data.failures >= MAX_CONSECUTIVE_FAILURES and data.enabled then
-        data.enabled = false
+        data._handle:disable()
         rune.echo(rune.style.yellow("[" .. label .. "]") .. " disabled after " ..
             data.failures .. " consecutive errors")
     end
