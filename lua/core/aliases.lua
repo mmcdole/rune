@@ -106,6 +106,7 @@ local function create_alias(pattern, action, opts, is_exact)
         pattern = pattern,
         action = action,
         is_exact = is_exact,
+        name = is_exact and pattern or nil, -- an exact alias is named for its phrase
     }, opts, api)
 end
 
@@ -126,8 +127,7 @@ function rune.alias.exact(phrase, action, opts)
     if normalized == "" then
         error("rune.alias.exact: phrase must contain at least one word", 2)
     end
-    return create_alias(normalized, action,
-        rune.registry.keyed_opts(normalized, opts, "rune.alias.exact"), true)
+    return create_alias(normalized, action, opts, true)
 end
 
 -- Go regexp match on full input line

@@ -62,9 +62,9 @@ function rune.bind(key, action, opts)
     local handles = {}
     for _, name in ipairs(keys) do
         handles[#handles + 1] = registry:add({
-            key = name,
+            name = name,
             action = action,
-        }, rune.registry.keyed_opts(name, opts, "rune.bind"), "rune.bind")
+        }, opts, "rune.bind")
     end
     return type(key) == "table" and handles or handles[1]
 end
@@ -77,7 +77,7 @@ end
 -- List all binds - returns array of {key, action, name, group, enabled, source, core}
 function rune.binds.list()
     local result = registry:list(function(row, data)
-        row.key = data.key
+        row.key = data.name
         row.action = type(data.action) == "string" and data.action or nil
     end)
     table.sort(result, function(a, b) return a.key < b.key end)
@@ -99,7 +99,7 @@ end
 function rune.binds._bindings()
     local bindings = {}
     for _, data in ipairs(registry:snapshot()) do
-        bindings[data.key] = {
+        bindings[data.name] = {
             action = type(data.action) == "string" and data.action or "",
             enabled = registry:active(data),
             order = data.id,

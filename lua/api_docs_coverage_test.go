@@ -20,7 +20,6 @@ var undocumentedInternal = map[string]bool{
 	"rune.caller_source":       true,
 	"rune.substitute_captures": true,
 	"rune.registry.new":        true,
-	"rune.registry.keyed_opts": true,
 	"rune.command.dispatch":    true,
 	"rune.alias.process":       true,
 	"rune.hooks.call":          true,
