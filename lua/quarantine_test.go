@@ -257,8 +257,8 @@ func TestRunawayTriggerIsQuarantined(t *testing.T) {
 	engine.CallTimeout = 50 * time.Millisecond
 
 	if err := engine.DoString("runaway.lua", `
-		fired = 0
-		rune.trigger.contains("You hit", function() `+runawayLoop(engine)+` end)
+		fired, runaway = 0, 0
+		rune.trigger.contains("You hit", function() runaway = runaway + 1; `+runawayLoop(engine)+` end)
 		rune.trigger.contains("troll", function() fired = fired + 1 end)
 	`); err != nil {
 		t.Fatal(err)
@@ -266,13 +266,13 @@ func TestRunawayTriggerIsQuarantined(t *testing.T) {
 
 	line := text.NewLine("You hit the troll.")
 	engine.OnOutput(line)
-
-	start := time.Now()
+	// The short deadline only had to catch the runaway.
+	engine.CallTimeout = DefaultCallTimeout
 	engine.OnOutput(line)
-	if elapsed := time.Since(start); elapsed >= engine.CallTimeout {
-		t.Fatalf("second matching line took %v: the runaway trigger was not quarantined", elapsed)
-	}
-	if err := engine.DoString("check.lua", `assert(fired >= 1, "other triggers stopped firing")`); err != nil {
+	if err := engine.DoString("check.lua", `
+		assert(runaway == 1, "the runaway trigger ran " .. runaway .. " times: it was not quarantined")
+		assert(fired >= 1, "other triggers stopped firing")
+	`); err != nil {
 		t.Fatal(err)
 	}
 }
