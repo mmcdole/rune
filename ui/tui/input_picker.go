@@ -52,23 +52,7 @@ var inlinePickerLocalKeys = map[string]bool{
 	"enter": true,
 }
 
-func (c *inputController) handleInlineKey(msg tea.KeyPressMsg, action string) {
-	// The newline action transitions from single-line completion into a structured
-	// draft. Treat it like a bracketed newline paste so the input update is
-	// visible to Lua before the picker callback is cancelled.
-	if action == "input.newline" {
-		c.handlePaste("\n")
-		return
-	}
-	if action == "input.submit" {
-		if item, ok := c.input.Picker().Selected(); ok {
-			c.closePicker(true, item.Value)
-		} else {
-			c.closePicker(false, "")
-		}
-		c.submitInput()
-		return
-	}
+func (c *inputController) handleInlineKey(msg tea.KeyPressMsg) {
 	// An exact physical numpad bind wins in the inline picker. Without one,
 	// the NumLock-off form becomes the local navigation key engraved on it.
 	if info, ok := numpadNavigation(msg); ok {

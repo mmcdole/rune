@@ -107,15 +107,31 @@ func (c *inputController) HandleKey(msg tea.KeyPressMsg) {
 
 	// Other input actions never act on a modal picker or search query.
 	if c.mode() != modePickerModal && c.mode() != modeSearch {
-		if action == "input.open_editor" {
+		switch action {
+		case "input.newline":
+			// A newline is inserted like a pasted one: it opens the draft
+			// editor from the command line, and an inline picker closes only
+			// after Lua has seen the new draft.
+			c.handlePaste("\n")
+			return
+		case "input.submit":
+			if c.mode() == modePickerInline {
+				// Enter accepts the highlighted completion before submitting.
+				if item, ok := c.input.Picker().Selected(); ok {
+					c.closePicker(true, item.Value)
+				} else {
+					c.closePicker(false, "")
+				}
+			}
+			c.submitInput()
+			return
+		case "input.open_editor":
 			if c.mode() == modePickerInline {
 				c.closePicker(false, "")
 			}
 			c.host.notifySession(ui.OpenEditorMsg{Text: c.input.Value()})
 			return
-		}
-
-		if action == "input.toggle_mode" {
+		case "input.toggle_mode":
 			if c.mode() == modePickerInline {
 				c.closePicker(false, "")
 			}
@@ -123,7 +139,6 @@ func (c *inputController) HandleKey(msg tea.KeyPressMsg) {
 			c.historyRecall = false
 			return
 		}
-
 		if c.applyEditAction(action) {
 			return
 		}
@@ -131,15 +146,15 @@ func (c *inputController) HandleKey(msg tea.KeyPressMsg) {
 
 	switch c.mode() {
 	case modeDraftEditor:
-		c.handleDraftEditorKey(msg, action)
+		c.handleDraftEditorKey(msg)
 	case modePickerModal:
 		c.handleModalKey(msg)
 	case modePickerInline:
-		c.handleInlineKey(msg, action)
+		c.handleInlineKey(msg)
 	case modeSearch:
 		c.handleSearchKey(msg)
 	default:
-		c.handleNormalKey(msg, action)
+		c.handleNormalKey(msg)
 	}
 }
 
@@ -244,17 +259,7 @@ func (c *inputController) tryNormalBind(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-func (c *inputController) handleNormalKey(msg tea.KeyPressMsg, action string) {
-	// Newline inserts a line break, opening the draft editor from the command line.
-	if action == "input.newline" {
-		c.insertDraftText("\n")
-		return
-	}
-	if action == "input.submit" {
-		c.submitInput()
-		return
-	}
-
+func (c *inputController) handleNormalKey(msg tea.KeyPressMsg) {
 	// A NumLock-off physical bind gets first refusal. If there is no such
 	// bind, route the key through its ordinary navigation meaning, including
 	// any Lua bind on that base key.
@@ -275,16 +280,7 @@ func (c *inputController) handleNormalKey(msg tea.KeyPressMsg, action string) {
 	c.forwardToInput(msg)
 }
 
-func (c *inputController) handleDraftEditorKey(msg tea.KeyPressMsg, action string) {
-	if action == "input.newline" {
-		c.insertDraftText("\n")
-		return
-	}
-	if action == "input.submit" {
-		c.submitInput()
-		return
-	}
-
+func (c *inputController) handleDraftEditorKey(msg tea.KeyPressMsg) {
 	// The draft editor owns editing mechanics. Give NumLock-off keypad keys their
 	// semantic navigation meaning first, but retain the physical name so an
 	// unconsumed modified chord can still be delegated to Lua.
@@ -367,14 +363,6 @@ func (c *inputController) handlePaste(text string) {
 	if wasInline {
 		c.syncInlineFilter()
 	}
-}
-
-func (c *inputController) insertDraftText(text string) {
-	c.historyRecall = false
-	oldValue := c.input.Value()
-	oldCursor := c.input.Position()
-	c.input.InsertPaste(text)
-	c.reportInputUpdate(oldValue, oldCursor)
 }
 
 func (c *inputController) cancelDraft() {
