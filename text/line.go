@@ -26,13 +26,10 @@ func StripANSI(s string) string {
 			break
 		}
 		b.WriteString(s[i : i+j])
-		end, kind, params := scanEscape(s, i+j)
-		if kind != escOther {
-			p := csiParams(s, end, kind, params)
-			for k := 0; k < len(p); k++ {
-				if p[k] < 0x20 {
-					b.WriteByte(p[k])
-				}
+		end, params, _ := scanEscape(s, i+j)
+		for k := 0; k < len(params); k++ {
+			if params[k] < 0x20 {
+				b.WriteByte(params[k])
 			}
 		}
 		i = end
@@ -58,13 +55,10 @@ func HasContent[S ~string | ~[]byte](s S) bool {
 			i++
 			continue
 		}
-		end, kind, params := scanEscape(s, i)
-		if kind != escOther {
-			p := csiParams(s, end, kind, params)
-			for k := 0; k < len(p); k++ {
-				if p[k] == '\t' {
-					return true
-				}
+		end, params, _ := scanEscape(s, i)
+		for k := 0; k < len(params); k++ {
+			if params[k] == '\t' {
+				return true
 			}
 		}
 		i = end

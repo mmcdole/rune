@@ -276,6 +276,19 @@ func TestEnvironReplyRequotesEchoedNames(t *testing.T) {
 	}
 }
 
+// An unknown requested name is echoed byte for byte, including bytes that
+// are not ASCII (RFC 1572 names are octets, not text).
+func TestEnvironReplyEchoesNonASCIINameBytes(t *testing.T) {
+	h := newHandshake(80, 24)
+	request := []byte{environSEND, environVAR, 'N', 0xE9, 0xFF}
+
+	frame := h.onSubnegotiation(OptNewEnviron, request)
+	want := subnegFrame(OptNewEnviron, []byte{environIS, environVAR, 'N', 0xE9, 0xFF})
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("echoed name:\n got %v\nwant %v", frame, want)
+	}
+}
+
 // TestGMCPSplit verifies package/payload separation.
 func TestGMCPSplit(t *testing.T) {
 	cases := []struct {

@@ -172,12 +172,6 @@ func (p *Protocol) applyNegotiation(command, option byte) (gmcpJustEnabled bool)
 // splitGMCP separates "Package.SubPackage <json>" into the package
 // name and the raw JSON payload (which may be empty).
 func splitGMCP(data []byte) (pkg, payload string) {
-	msg := strings.TrimSpace(string(data))
-	if msg == "" {
-		return "", ""
-	}
-	if i := strings.IndexByte(msg, ' '); i >= 0 {
-		return msg[:i], strings.TrimSpace(msg[i+1:])
-	}
-	return msg, ""
+	pkg, payload, _ = strings.Cut(strings.TrimSpace(string(data)), " ")
+	return pkg, strings.TrimSpace(payload)
 }

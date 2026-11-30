@@ -497,7 +497,7 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 			}
 			cx := &connection{
 				conn: conn, connectionID: 1, parser: parser,
-				reader: source, raw: source, done: make(chan struct{}),
+				raw: source, done: make(chan struct{}),
 			}
 			// Capacity bounds every possible byte-sized batch plus EOF, so
 			// the real read loop can run synchronously to completion.
@@ -528,8 +528,8 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 			if got.String() != compressed+trailer {
 				t.Fatalf("data = %q, want %q", got.String(), compressed+trailer)
 			}
-			if cx.compressed || disconnects != 1 || c.current != nil {
-				t.Fatalf("unclean stream end: compressed=%t disconnects=%d current=%p", cx.compressed, disconnects, c.current)
+			if cx.zr != nil || disconnects != 1 || c.current != nil {
+				t.Fatalf("unclean stream end: compressed=%t disconnects=%d current=%p", cx.zr != nil, disconnects, c.current)
 			}
 		})
 	}
