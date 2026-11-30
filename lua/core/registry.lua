@@ -35,8 +35,8 @@
 --   Entry names are kebab-case ("log-output"); Rune's internal entries add
 --   a leading underscore ("_trigger-output") and may change between
 --   releases. Name is the only identity: registries with a natural key (a
---   bind's key, a bar, a command, an exact alias's phrase) pass it as the
---   name via rune.registry.keyed_opts.
+--   bind's key, a bar, a command, an exact alias's phrase) set it as the
+--   entry's name, and opts.name cannot override it.
 --
 --   Lists are replaced, never mutated, so a dispatch loop over snapshot()
 --   (or an indexed list) is unaffected by callbacks that add or remove
@@ -113,32 +113,6 @@ end
 
 local Registry = {}
 Registry.__index = Registry
-
--- Build the opts table for a registry whose entries have a natural key,
--- making that key the name.
---
--- A different opts.name is dropped with a notice rather than raised:
--- raising aborts the rest of the user's script, so one stale option in
--- an old init.lua would cost every registration below it.
-function rune.registry.keyed_opts(key, opts, label)
-    if opts ~= nil and type(opts) ~= "table" then
-        rune._raise(label .. ": opts must be a table")
-    end
-    local merged = {}
-    if opts then
-        for k, v in pairs(opts) do
-            merged[k] = v
-        end
-    end
-    if merged.name ~= nil and merged.name ~= key then
-        local source = rune.caller_source()
-        rune.echo(rune.style.yellow("[Deprecated]") .. " " .. label ..
-            ": name '" .. tostring(merged.name) .. "' ignored, manage it as '" ..
-            key .. "'" .. (source and (" @" .. source) or ""))
-    end
-    merged.name = key
-    return merged
-end
 
 local function capitalize(s)
     return (s:gsub("^%l", string.upper))
@@ -277,12 +251,23 @@ end
 -- The caller sets module fields, including `action`.
 function Registry:add(data, opts, api)
     local source = rune.caller_source()
-    opts = check_options(self, opts, api or ("rune." .. self.kind), source)
+    api = api or ("rune." .. self.kind)
+    opts = check_options(self, opts, api, source)
     data.id = self.next_id
     self.next_id = self.next_id + 1
     data.enabled = true
     data.priority = (self.allowed.priority and opts.priority) or 50
-    data.name = opts.name
+    if data.name == nil then
+        data.name = opts.name
+    elseif opts.name ~= nil and opts.name ~= data.name then
+        -- A naturally keyed entry is named for its key. A stale opts.name
+        -- is dropped with a notice rather than raised: raising aborts the
+        -- rest of the user's script, so one old option in an init.lua would
+        -- cost every registration below it.
+        rune.echo(rune.style.yellow("[Deprecated]") .. " " .. api ..
+            ": name '" .. tostring(opts.name) .. "' ignored, manage it as '" ..
+            data.name .. "'" .. (source and (" @" .. source) or ""))
+    end
     data.group = opts.group
     data.once = (self.allowed.once and opts.once) or false
     data.source = source
@@ -500,11 +485,7 @@ local group_states = {}
 
 -- Check if a group is enabled (used by alias/trigger/timer modules)
 function rune.group.is_enabled(group_name)
-    if not group_name then return true end
-    if group_states[group_name] == false then
-        return false
-    end
-    return true
+    return not group_name or group_states[group_name] ~= false
 end
 
 -- Flip a group's master switch and notify the registries it covers.
@@ -567,8 +548,5 @@ end
 -- An item fires only if it has not been removed, is individually
 -- enabled, and its group's master switch is on.
 function Registry:active(data)
-    if data.removed or not data.enabled then
-        return false
-    end
-    return rune.group.is_enabled(data.group)
+    return not data.removed and data.enabled and rune.group.is_enabled(data.group)
 end

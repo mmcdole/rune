@@ -36,15 +36,15 @@ function rune.ui.bar(name, render_fn, opts)
         error("rune.ui.bar: render_fn must be a function", 2)
     end
     return registry:add({
-        bar = name,
+        name = name,
         action = render_fn,
-    }, rune.registry.keyed_opts(name, opts, "rune.ui.bar"), "rune.ui.bar")
+    }, opts, "rune.ui.bar")
 end
 
 -- List all bars - returns array of {bar, name, group, enabled, source, core}
 function rune.bars.list()
     local result = registry:list(function(row, data)
-        row.bar = data.bar
+        row.bar = data.name
     end)
     table.sort(result, function(a, b) return a.bar < b.bar end)
     return result
@@ -60,7 +60,7 @@ function rune.bars._render_all(width)
         if registry:active(data) then
             local ok, result = registry:call(data, width)
             if ok and (type(result) == "string" or type(result) == "table") then
-                out[data.bar] = result
+                out[data.name] = result
             end
         end
     end

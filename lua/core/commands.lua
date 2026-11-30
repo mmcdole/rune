@@ -21,7 +21,7 @@ local green, red, yellow, gray = rune.style.green, rune.style.red, rune.style.ye
 local registry = rune.registry.new{
     kind = "command",
     label = function(data)
-        return 'Command "/' .. data.command .. '"' ..
+        return 'Command "/' .. data.name .. '"' ..
             (data.source and (" @" .. data.source) or "")
     end,
 }
@@ -43,17 +43,16 @@ function rune.command.add(name, handler, description, opts)
         error("rune.command.add: description must be a string", 2)
     end
     return registry:add({
-        command = name,
+        name = name,
         action = handler,
         description = description or "",
-    }, rune.registry.keyed_opts(name, opts, "rune.command.add"), "rune.command.add")
+    }, opts, "rune.command.add")
 end
 
 -- List all commands for the picker and /help.
 -- Returns array of {name, description, enabled, group, source}.
 function rune.command.list()
     local result = registry:list(function(row, data)
-        row.name = data.command
         row.description = data.description
     end)
     table.sort(result, function(a, b) return a.name < b.name end)
