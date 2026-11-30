@@ -2,7 +2,8 @@ package lua
 
 import "github.com/mmcdole/rune/script"
 
-// registerSessionFuncs registers rune._session.* primitives.
+// registerSessionFuncs registers rune._session.* primitives over the
+// Engine's sessionStore, which Init leaves alone so values survive /reload.
 // The public rune.session API is defined in Lua (base.lua).
 func (e *Engine) registerSessionFuncs() {
 	e.vm.RegisterModule("rune._session", map[string]script.GoFunc{
@@ -10,14 +11,14 @@ func (e *Engine) registerSessionFuncs() {
 		"set": func(c *script.Call) error {
 			key := c.Str(1)
 			value := c.Str(2)
-			e.host.SessionSet(key, value)
+			e.sessionStore[key] = value
 			return nil
 		},
 
 		// rune._session.get(key): returns the string, or nil if unset
 		"get": func(c *script.Call) error {
 			key := c.Str(1)
-			if v, ok := e.host.SessionGet(key); ok {
+			if v, ok := e.sessionStore[key]; ok {
 				c.Return(v)
 			} else {
 				c.Return(nil)
@@ -28,7 +29,7 @@ func (e *Engine) registerSessionFuncs() {
 		// rune._session.delete(key): remove a key
 		"delete": func(c *script.Call) error {
 			key := c.Str(1)
-			e.host.SessionDelete(key)
+			delete(e.sessionStore, key)
 			return nil
 		},
 	}, nil)

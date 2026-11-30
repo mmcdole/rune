@@ -78,20 +78,17 @@ func TestLogRawModeSurvivesReload(t *testing.T) {
 	}
 
 	// /reload tears down the VM; the Go file handle and the session
-	// store survive. Rebuild the engine over the same host, as
-	// Session.boot does, and check the mode was restored.
-	engine.Close()
-	engine2 := NewEngine(host)
-	if err := engine2.Init(); err != nil {
+	// store survive. Rebuild the VM as Session.boot does and check the
+	// mode was restored.
+	if err := engine.Init(); err != nil {
 		t.Fatal(err)
 	}
-	if err := engine2.LoadCore(); err != nil {
+	if err := engine.LoadCore(); err != nil {
 		t.Fatal(err)
 	}
-	defer engine2.Close()
 
 	host.LogWrites = nil
-	engine2.OnOutput(text.NewLine("\x1b[1;34mblue after reload\x1b[m"))
+	engine.OnOutput(text.NewLine("\x1b[1;34mblue after reload\x1b[m"))
 	if !logContains(host, "\x1b[1;34m") {
 		t.Errorf("raw mode must survive reload: %v", host.LogWrites)
 	}
