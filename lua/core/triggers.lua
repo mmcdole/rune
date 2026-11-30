@@ -240,26 +240,50 @@ local function drop_inactive_spans()
     end
 end
 
--- Fire a complete or explicitly closed span. Its lines have already passed
--- through the display pipeline, so return values are ignored.
-local function fire_span(data, span_state, to_remove)
-    local ctx = {
-        line = span_state.lines[1],
-        lines = span_state.lines,
-        text = table.concat(span_state.pieces, " "),
+local function trigger_context(data, matches, line)
+    return {
+        line = line, -- Line object with :raw() and :clean()
         name = data.name,
         group = data.group,
         type = "trigger",
-        matches = span_state.matches,
+        matches = matches,
     }
-    if type(data.action) == "function" then
-        registry:call(data, span_state.matches, ctx)
-    elseif type(data.action) == "string" and data.action ~= "" then
-        rune.send(rune.substitute_captures(data.action, span_state.matches))
+end
+
+-- Run one trigger action with context prepared by its caller. Returns whether
+-- the line is gagged and the action's rewrite, if any.
+local function fire_trigger(data, matches, ctx, to_remove)
+    local gagged = data.gag
+    local replacement = nil
+
+    if data.action then
+        if type(data.action) == "function" then
+            local ok, result = registry:call(data, matches, ctx)
+            if ok then
+                if result == false then
+                    gagged = true
+                elseif type(result) == "string" then
+                    replacement = result
+                end
+            end
+        elseif type(data.action) == "string" and data.action ~= "" then
+            rune.send(rune.substitute_captures(data.action, matches))
+        end
     end
+
     if data.once then
         to_remove[#to_remove + 1] = data._handle
     end
+    return gagged, replacement
+end
+
+-- Fire a complete or explicitly closed span. Its lines have already passed
+-- through the display pipeline, so the action's gag or rewrite is ignored.
+local function fire_span(data, span_state, to_remove)
+    local ctx = trigger_context(data, span_state.matches, span_state.lines[1])
+    ctx.lines = span_state.lines
+    ctx.text = table.concat(span_state.pieces, " ")
+    fire_trigger(data, span_state.matches, ctx, to_remove)
 end
 
 local function remove_once_triggers(to_remove)
@@ -304,48 +328,20 @@ local function new_span(data, matches, line, clean_line)
     return span_state
 end
 
+local function add_span_line(span_state, line, clean_line)
+    span_state.lines[#span_state.lines + 1] = line
+    local piece = trim(clean_line)
+    if piece ~= "" then
+        span_state.pieces[#span_state.pieces + 1] = piece
+    end
+end
+
 local function span_ends(data, span_state, raw_line, clean_line)
     local sp = data.span
     if sp.to and rune.regex.match(sp.to, sp.raw and raw_line or clean_line) then
         return true
     end
     return #span_state.lines >= sp.max
-end
-
-local function trigger_context(data, matches, line)
-    return {
-        line = line, -- Line object with :raw() and :clean()
-        name = data.name,
-        group = data.group,
-        type = "trigger",
-        matches = matches,
-    }
-end
-
--- Run one non-span trigger action with context prepared by its caller.
-local function fire_trigger(data, matches, ctx, to_remove)
-    local gagged = data.gag
-    local replacement = nil
-
-    if data.action then
-        if type(data.action) == "function" then
-            local ok, result = registry:call(data, matches, ctx)
-            if ok then
-                if result == false then
-                    gagged = true
-                elseif type(result) == "string" then
-                    replacement = result
-                end
-            end
-        elseif type(data.action) == "string" and data.action ~= "" then
-            rune.send(rune.substitute_captures(data.action, matches))
-        end
-    end
-
-    if data.once then
-        to_remove[#to_remove + 1] = data._handle
-    end
-    return gagged, replacement
 end
 
 -- Positions in `pass` to visit at or after `from`, ascending: every match,
@@ -402,25 +398,22 @@ local function process(on, line, confirmed)
         if registry:active(data) then
             local matches = matches_at[pos]
             local replacement
-            if open[data] then
-                local span_state
-                if matches then
-                    -- New header mid-span: flush the previous message and
+            if open[data] or (matches and data.span) then
+                local span_state = open[data]
+                if span_state and matches then
+                    -- New header mid-span: flush the previous message, then
                     -- start a new one from this line if the action left this
                     -- reusable trigger active.
-                    local previous = open[data]
                     open[data] = nil
-                    fire_span(data, previous, to_remove)
+                    fire_span(data, span_state, to_remove)
+                    span_state = nil
                     if not data.once and registry:active(data) then
                         span_state = new_span(data, matches, line, clean_line)
                     end
+                elseif span_state then
+                    add_span_line(span_state, line, clean_line)
                 else
-                    span_state = open[data]
-                    span_state.lines[#span_state.lines + 1] = line
-                    local piece = trim(clean_line)
-                    if piece ~= "" then
-                        span_state.pieces[#span_state.pieces + 1] = piece
-                    end
+                    span_state = new_span(data, matches, line, clean_line)
                 end
                 if span_state then
                     if data.gag then
@@ -434,30 +427,17 @@ local function process(on, line, confirmed)
                     end
                 end
             elseif matches then
-                if data.span then
-                    if data.gag then
-                        gagged = true
-                    end
-                    local span_state = new_span(data, matches, line, clean_line)
-                    if span_ends(data, span_state, raw_line, clean_line) then
-                        fire_span(data, span_state, to_remove)
-                    else
-                        open[data] = span_state
-                    end
-                else
-                    local ctx = trigger_context(data, matches, line)
-                    ctx.confirmed = confirmed
-                    local action_gagged
-                    action_gagged, replacement = fire_trigger(
-                        data, matches, ctx, to_remove)
-                    if action_gagged then
-                        gagged = true
-                    end
-                    if replacement ~= nil then
-                        line = rune.line.new(replacement)
-                        raw_line = line:raw()
-                        clean_line = line:clean()
-                    end
+                local ctx = trigger_context(data, matches, line)
+                ctx.confirmed = confirmed
+                local action_gagged
+                action_gagged, replacement = fire_trigger(data, matches, ctx, to_remove)
+                if action_gagged then
+                    gagged = true
+                end
+                if replacement ~= nil then
+                    line = rune.line.new(replacement)
+                    raw_line = line:raw()
+                    clean_line = line:clean()
                 end
             end
             if replacement ~= nil or pass.synced ~= changes then
