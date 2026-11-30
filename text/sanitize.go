@@ -14,90 +14,51 @@ import "strings"
 // the screen"; like CMUD and MUSHclient, Rune ignores them. Tabs, CR,
 // and LF pass through - later display stages own tab expansion and
 // line splitting.
-//
-// The state machine mirrors StripANSI (line.go), which owns the notes
-// on why each sequence class is parsed the way it is; this variant
-// re-emits SGR sequences instead of dropping them.
 func SanitizeDisplay(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		j := strings.IndexByte(s[i:], 0x1b)
+		text := s[i:]
+		if j >= 0 {
+			text = s[i : i+j]
+		}
+		writeDisplayText(&b, text)
+		if j < 0 {
+			break
+		}
+		// Only a plain SGR survives: private-mode markers, intermediates,
+		// and embedded controls all disqualify (e.g. "CSI > 4 m" is
+		// XTMODKEYS, not color).
+		end, kind, params := scanEscape(s, i+j)
+		if kind == escCSI && s[end-1] == 'm' && sgrParams(csiParams(s, end, kind, params)) {
+			b.WriteString("\x1b[")
+			b.WriteString(s[params:end])
+		}
+		i = end
+	}
+	return b.String()
+}
 
-	state := stText
-	var params strings.Builder // parameter bytes of the CSI being scanned
-	sgr := false               // CSI still qualifies as plain SGR
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch state {
-		case stText:
-			switch {
-			case c == 0x1b:
-				state = stEsc
-			case c == '\t' || c == '\r' || c == '\n':
-				b.WriteByte(c)
-			case c < 0x20 || c == 0x7f:
-				// Terminal-active C0 control (BEL, BS, FF, ...): drop
-			default:
-				b.WriteByte(c)
-			}
-
-		case stEsc:
-			switch {
-			case c == '[':
-				state = stCSI
-				params.Reset()
-				sgr = true
-			case c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_':
-				state = stString
-			case c == 0x1b:
-				// ESC ESC: restart sequence detection
-			case c >= 0x20 && c <= 0x2f:
-				// Intermediate byte: stay until the final byte arrives
-			default:
-				// Two-character escape (ESC c, ESC 7, ...): dropped
-				state = stText
-			}
-
-		case stCSI:
-			switch {
-			case c >= 0x40 && c <= 0x7e:
-				// Final byte. Only a plain SGR survives: private-mode
-				// markers, intermediates, and embedded controls all
-				// disqualify (e.g. "CSI > 4 m" is XTMODKEYS, not color).
-				if c == 'm' && sgr {
-					b.WriteString("\x1b[")
-					b.WriteString(params.String())
-					b.WriteByte('m')
-				}
-				state = stText
-			case c == 0x1b:
-				state = stEsc
-			case c >= '0' && c <= '9' || c == ';' || c == ':':
-				params.WriteByte(c)
-			default:
-				// Non-SGR parameter/intermediate byte, or an embedded
-				// C0 control: the sequence is not a color
-				sgr = false
-			}
-
-		case stString:
-			switch c {
-			case 0x07:
-				state = stText
-			case 0x1b:
-				state = stStringEsc
-			}
-
-		case stStringEsc:
-			switch c {
-			case '\\':
-				state = stText
-			case 0x1b:
-				// Still a candidate ST terminator
-			default:
-				state = stString
-			}
+// writeDisplayText copies text outside escape sequences, dropping
+// terminal-active C0 controls (BEL, BS, FF, ...) and DEL.
+func writeDisplayText(b *strings.Builder, text string) {
+	start := 0
+	for k := 0; k < len(text); k++ {
+		c := text[k]
+		if c < 0x20 && c != '\t' && c != '\r' && c != '\n' || c == 0x7f {
+			b.WriteString(text[start:k])
+			start = k + 1
 		}
 	}
+	b.WriteString(text[start:])
+}
 
-	return b.String()
+func sgrParams(p string) bool {
+	for k := 0; k < len(p); k++ {
+		if c := p[k]; !(c >= '0' && c <= '9' || c == ';' || c == ':') {
+			return false
+		}
+	}
+	return true
 }

@@ -25,7 +25,8 @@ func corpusLines(f *testing.F) []string {
 }
 
 // FuzzSanitizeDisplay: display output keeps only printable text, tab/CR/LF,
-// and plain SGR sequences, and sanitizing twice changes nothing.
+// and plain SGR sequences, sanitizing twice changes nothing, and it keeps
+// exactly the printable text StripANSI keeps.
 //
 //	go test ./text -run '^$' -fuzz FuzzSanitizeDisplay -fuzztime 2m
 func FuzzSanitizeDisplay(f *testing.F) {
@@ -36,6 +37,9 @@ func FuzzSanitizeDisplay(f *testing.F) {
 		out := SanitizeDisplay(s)
 		if again := SanitizeDisplay(out); again != out {
 			t.Fatalf("not idempotent: %q -> %q -> %q", s, out, again)
+		}
+		if got, want := printable(StripANSI(out)), printable(StripANSI(s)); got != want {
+			t.Fatalf("printable text of %q is %q, want StripANSI's %q", s, got, want)
 		}
 		for i := 0; i < len(out); i++ {
 			c := out[i]
@@ -84,4 +88,15 @@ func FuzzStripANSI(f *testing.F) {
 			t.Fatalf("HasContent(%q) = %v, but StripANSI gives %q", s, got, out)
 		}
 	})
+}
+
+// printable drops C0 controls and DEL.
+func printable(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 0x20 && c != 0x7f {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
