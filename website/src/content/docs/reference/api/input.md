@@ -16,14 +16,11 @@ rune.input.set(text)              -- replace the input text
 rune.input.get_cursor()           -- zero-based UTF-8 byte offset
 rune.input.set_cursor(pos)        -- move to a UTF-8 byte offset
 rune.input.open_editor(initial?)  -- edit in $EDITOR; returns edited_text, ok
-rune.input.word_left()            -- move cursor to the previous word boundary
-rune.input.word_right()           -- move cursor to the next word boundary
-rune.input.delete_word()          -- delete the word before the cursor
 ```
 
-`get`/`set` operate on the whole buffer; the word operations combine
-them with cursor moves. The default word-editing keys use the built-in
-[input actions](#input-bindings) instead, which edit the input directly. The `"input_changed"`
+`get`/`set` operate on the whole buffer. Word movement and deletion are
+built-in [input actions](#input-bindings) that edit the input directly; bind
+them by name. The `"input_changed"`
 [hook event](/reference/api/hooks/) fires whenever the buffer changes,
 including typing, history or completion, `rune.input.set`, and the draft left
 after submission. Script edits notify observers before `rune.input.set` returns;
