@@ -183,23 +183,24 @@ function rune.registry.new(spec)
     return registry
 end
 
-local function sort_list(list)
-    table.sort(list, function(a, b)
-        if a.priority ~= b.priority then
-            return a.priority < b.priority
-        end
-        return a.id < b.id
-    end)
+local function before(a, b)
+    if a.priority ~= b.priority then
+        return a.priority < b.priority
+    end
+    return a.id < b.id
 end
 
--- A copy of `list` with `data` added in (priority, id) order.
+-- A copy of the sorted `list` with `data` inserted in (priority, id) order.
 local function sorted_with(list, data)
     local copy = {}
-    for i, item in ipairs(list) do
-        copy[i] = item
+    for _, item in ipairs(list) do
+        if data and before(data, item) then
+            copy[#copy + 1] = data
+            data = nil
+        end
+        copy[#copy + 1] = item
     end
     copy[#copy + 1] = data
-    sort_list(copy)
     return copy
 end
 
@@ -442,6 +443,36 @@ function rune.registry._origin(row)
         return "  " .. rune.style.gray("core")
     end
     return row.source and ("  " .. rune.style.gray("@" .. row.source)) or ""
+end
+
+-- INTERNAL: echo a /<kind> listing: a header with the count, then one row per
+-- entry. columns(row) returns the entry's own columns, which sit between its
+-- on/off status and its group and origin.
+function rune.registry._print_list(title, rows, columns)
+    local style = rune.style
+    rune.echo(style.green("[" .. title .. "]") .. style.gray(" (" .. #rows .. " total)"))
+    if #rows == 0 then
+        rune.echo("  " .. style.gray("(none)"))
+        return
+    end
+    for _, row in ipairs(rows) do
+        local status = row.enabled and style.green("[on] ") or style.red("[off]")
+        local group = row.group and ("  " .. style.cyan("<" .. row.group .. ">")) or ""
+        rune.echo("  " .. status .. " " .. columns(row) .. group .. rune.registry._origin(row))
+    end
+end
+
+-- INTERNAL: a listing row's "  (gag, once)" suffix from its truthy labels,
+-- or "" when there are none.
+function rune.registry._flags(...)
+    local flags = {}
+    for i = 1, select("#", ...) do
+        local flag = select(i, ...)
+        if flag then
+            flags[#flags + 1] = flag
+        end
+    end
+    return #flags > 0 and ("  " .. rune.style.gray("(" .. table.concat(flags, ", ") .. ")")) or ""
 end
 
 -- INTERNAL: called once by the loader after the core has loaded. What

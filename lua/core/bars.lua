@@ -17,7 +17,7 @@
 --   bar you see. A renderer that keeps failing is disabled, not retried
 --   four times a second.
 
-local green, red, yellow, cyan, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.cyan, rune.style.gray
+local yellow = rune.style.yellow
 
 local registry = rune.registry.new{
     kind = "bar",
@@ -71,17 +71,7 @@ end
 
 -- /bars - List all bar renderers
 rune.command.add("bars", function()
-    local bars = rune.bars.list()
-    rune.echo(green("[Bars]") .. gray(" (" .. #bars .. " total)"))
-    if #bars == 0 then
-        rune.echo("  " .. gray("(none)"))
-        return
-    end
-    for _, b in ipairs(bars) do
-        local status = b.enabled and green("[on] ") or red("[off]")
-        local group_str = b.group and ("  " .. cyan("<" .. b.group .. ">")) or ""
-        local src_str = rune.registry._origin(b)
-        rune.echo(string.format("  %s %-16s%s%s",
-            status, yellow(b.bar), group_str, src_str))
-    end
+    rune.registry._print_list("Bars", rune.bars.list(), function(b)
+        return string.format("%-16s", yellow(b.bar))
+    end)
 end, "List all bar renderers")
