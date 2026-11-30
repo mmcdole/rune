@@ -82,7 +82,6 @@ type Engine interface {
 //	nil, bool, int, float64, string  — scalars
 //	Tree{...}                        — Go tree converted to a table
 //	Obj{...}                         — typed object (RegisterType)
-//	Value                            — an in-scope value passed through
 //	time.Duration                    — seconds (number)
 
 // Tree marks a Go value tree (nil, bool, float64/int, string,

@@ -57,7 +57,7 @@ func (s *callScope) wrap(idx int) script.Value {
 	case C.LUA_TTABLE:
 		return script.TableValue(&tableView{s: s, ref: s.takeRef(idx)})
 	case C.LUA_TFUNCTION:
-		return script.FunctionValue(s.takeRef(idx))
+		return script.OpaqueValue(script.KindFunction)
 	case C.LUA_TUSERDATA:
 		if s.payloadAt(idx) != nil {
 			return script.OpaqueValue(script.KindObject)

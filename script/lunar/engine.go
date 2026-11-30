@@ -490,8 +490,6 @@ func (e *Engine) toLua(v any) (lua.Value, error) {
 			return lua.Value{}, err
 		}
 		return data.Value(), nil
-	case script.Value:
-		return e.valueToLua(value), nil
 	default:
 		return lua.Value{}, fmt.Errorf("script: unsupported argument type %T", v)
 	}
@@ -519,28 +517,6 @@ func (e *Engine) treeValue(v any) (lua.Value, error) {
 	}
 }
 
-func (e *Engine) valueToLua(v script.Value) lua.Value {
-	switch v.Kind() {
-	case script.KindNil:
-		return lua.Nil()
-	case script.KindBool:
-		return lua.Bool(v.Bool())
-	case script.KindNumber:
-		return lua.Number(v.Num())
-	case script.KindString:
-		return lua.String(v.Str())
-	case script.KindTable:
-		if view, ok := v.Table().(*tableView); ok {
-			return view.table.Value()
-		}
-	case script.KindFunction:
-		if fn, ok := v.FuncToken().(*lua.Function); ok {
-			return fn.Value()
-		}
-	}
-	return lua.Nil()
-}
-
 // wrap converts an owning Lunar value into a seam value. Lunar values outlive
 // the call that produced them, so a seam value backed by one is valid for at
 // least as long as the contract promises.
@@ -561,8 +537,7 @@ func (e *Engine) wrap(v lua.Value) script.Value {
 		table, _ := v.AsTable()
 		return script.TableValue(&tableView{engine: e, table: table})
 	case lua.FunctionKind:
-		fn, _ := v.AsFunction()
-		return script.FunctionValue(fn)
+		return script.OpaqueValue(script.KindFunction)
 	case lua.UserDataKind:
 		return script.OpaqueValue(script.KindObject)
 	default:
