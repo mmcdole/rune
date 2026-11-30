@@ -51,6 +51,7 @@ local registry = rune.registry.new{
         on = "string",
         span = "table",
     },
+    index_by = "on", -- one list per pass
     on_change = function() changes = changes + 1 end,
 }
 
@@ -178,10 +179,10 @@ end
 -- a line against every active trigger of the pass in one call and returns
 -- the positions that match, so disabled triggers cost nothing. Everything
 -- else a match means (spans, gags, rewrites, once) is decided here, and
--- active() is still checked per visit. Passes are rebuilt when the registry
--- list changes; the registry replaces that list on every add and remove.
--- Their active flags are resynced when `changes` moves.
-local built_from
+-- active() is still checked per visit. A pass is rebuilt when the registry
+-- replaces its list (on add and remove); its active flags are resynced when
+-- `changes` moves.
+local NONE = {}
 local passes = {}
 
 local function build_pass(triggers)
@@ -211,20 +212,14 @@ local function sync(pass)
     pass.synced = changes
 end
 
--- The pass for `on` ("output" or "prompt") over the current snapshot.
+-- The pass for `on` ("output" or "prompt") over its current registry list.
 local function current_pass(on)
-    local snapshot = registry:snapshot()
-    if snapshot ~= built_from then
-        local lists = { [ON_OUTPUT] = {}, [ON_PROMPT] = {} }
-        for _, data in ipairs(snapshot) do
-            local list = lists[data.on]
-            list[#list + 1] = data
-        end
-        passes[ON_OUTPUT] = build_pass(lists[ON_OUTPUT])
-        passes[ON_PROMPT] = build_pass(lists[ON_PROMPT])
-        built_from = snapshot
-    end
+    local triggers = registry.indexed[on] or NONE
     local pass = passes[on]
+    if not pass or pass.triggers ~= triggers then
+        pass = build_pass(triggers)
+        passes[on] = pass
+    end
     sync(pass)
     return pass
 end
@@ -376,14 +371,17 @@ local function output_visits(pass, from, positions, captures)
     return order, matches_at
 end
 
--- Process one complete line, including output triggers and spans.
-function rune.trigger._process_output(line)
-    drop_inactive_spans()
+-- Run one pass over a line. Output lines also advance spans; a prompt update
+-- leaves span state alone, and prompt triggers cannot span.
+local function process(on, line, confirmed)
+    if on == ON_OUTPUT then
+        drop_inactive_spans()
+    end
 
     local raw_line = line:raw()
     -- The pass is fixed for this line: a trigger action that adds or removes
     -- triggers must not perturb it (removals are still honored via active()).
-    local pass = current_pass(ON_OUTPUT)
+    local pass = current_pass(on)
     if not pass.matcher then
         return raw_line, true
     end
@@ -447,10 +445,11 @@ function rune.trigger._process_output(line)
                         open[data] = span_state
                     end
                 else
+                    local ctx = trigger_context(data, matches, line)
+                    ctx.confirmed = confirmed
                     local action_gagged
                     action_gagged, replacement = fire_trigger(
-                        data, matches, trigger_context(data, matches, line),
-                        to_remove)
+                        data, matches, ctx, to_remove)
                     if action_gagged then
                         gagged = true
                     end
@@ -479,56 +478,14 @@ function rune.trigger._process_output(line)
     return raw_line, true
 end
 
--- Process one prompt overlay update without changing span state.
+-- Process one complete line, including output triggers and spans.
+function rune.trigger._process_output(line)
+    return process(ON_OUTPUT, line)
+end
+
+-- Process one prompt overlay update. confirmed reaches each action's ctx.
 function rune.trigger._process_prompt(line, confirmed)
-    local raw_line = line:raw()
-    local pass = current_pass(ON_PROMPT)
-    if not pass.matcher then
-        return raw_line, true
-    end
-    local clean_line = line:clean()
-    local positions, captures = pass.matcher:match(clean_line, raw_line, 1)
-    if not positions then
-        return raw_line, true
-    end
-
-    local gagged = false
-    local to_remove = {}
-    local i = 1
-    while i <= #positions do
-        local pos, matches = positions[i], captures[i]
-        i = i + 1
-        local data = pass.triggers[pos]
-        if registry:active(data) then
-            local ctx = trigger_context(data, matches, line)
-            ctx.confirmed = confirmed
-            local action_gagged, replacement = fire_trigger(
-                data, matches, ctx, to_remove)
-            if action_gagged then
-                gagged = true
-            end
-            if replacement ~= nil then
-                line = rune.line.new(replacement)
-                raw_line = line:raw()
-                clean_line = line:clean()
-            end
-            if replacement ~= nil or pass.synced ~= changes then
-                -- Later prompt triggers see rewrites and enables/disables
-                -- from earlier actions, so the rest of the pass is matched
-                -- again.
-                sync(pass)
-                positions, captures = pass.matcher:match(clean_line, raw_line, pos + 1)
-                positions = positions or {}
-                i = 1
-            end
-        end
-    end
-
-    remove_once_triggers(to_remove)
-    if gagged then
-        return "", false
-    end
-    return raw_line, true
+    return process(ON_PROMPT, line, confirmed)
 end
 
 -- Defaults
