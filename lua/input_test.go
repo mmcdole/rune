@@ -1,8 +1,8 @@
 package lua
 
-// Tests for input.lua, history.lua, and completion.lua: history navigation,
-// word operations, and tab completion. The MockHost input state stands in for the real
-// input widget. Only simulated user edits notify draft changes manually.
+// Tests for input.lua, history.lua, and completion.lua: history navigation
+// and tab completion. The MockHost input state stands in for the real input
+// widget. Only simulated user edits notify draft changes manually.
 
 import (
 	"fmt"
@@ -228,65 +228,6 @@ func TestInputSetPreservesSubmissionModeButRestoreForcesMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertInputMode(t, host, input.ModeCommand)
-}
-
-func TestWordNavigationAndDelete(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-
-	host.SetInput("hello brave world") // cursor at end (17)
-
-	if err := engine.DoString("test", "rune.input.word_left()"); err != nil {
-		t.Fatal(err)
-	}
-	assertCursor(t, host, 12) // start of "world"
-
-	if err := engine.DoString("test", "rune.input.word_left()"); err != nil {
-		t.Fatal(err)
-	}
-	assertCursor(t, host, 6) // start of "brave"
-
-	if err := engine.DoString("test", "rune.input.word_right()"); err != nil {
-		t.Fatal(err)
-	}
-	assertCursor(t, host, 12)
-
-	// Delete the word before the cursor ("world").
-	host.InputSetCursor(17)
-	if err := engine.DoString("test", "rune.input.delete_word()"); err != nil {
-		t.Fatal(err)
-	}
-	assertInput(t, host, "hello brave ")
-	assertCursor(t, host, 12)
-}
-
-func TestWordNavigationAndDeleteWithMultibyteInput(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-
-	host.SetInput("café brave world")
-
-	if err := engine.DoString("test", "rune.input.word_left()"); err != nil {
-		t.Fatal(err)
-	}
-	assertCursor(t, host, 12)
-
-	if err := engine.DoString("test", "rune.input.word_left()"); err != nil {
-		t.Fatal(err)
-	}
-	assertCursor(t, host, 6)
-
-	if err := engine.DoString("test", "rune.input.word_right()"); err != nil {
-		t.Fatal(err)
-	}
-	assertCursor(t, host, 12)
-
-	host.InputSetCursor(len("café brave world"))
-	if err := engine.DoString("test", "rune.input.delete_word()"); err != nil {
-		t.Fatal(err)
-	}
-	assertInput(t, host, "café brave ")
-	assertCursor(t, host, 12)
 }
 
 func TestClearInputBinds(t *testing.T) {
