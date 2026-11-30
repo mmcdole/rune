@@ -307,10 +307,7 @@ func (m *mockUI) OpenEditor(initial string) (string, bool) {
 	return "", false
 }
 
-func (m *mockUI) PaneScrollUp(name string, lines int)   {}
-func (m *mockUI) PaneScrollDown(name string, lines int) {}
-func (m *mockUI) PaneScrollToTop(name string)           {}
-func (m *mockUI) PaneScrollToBottom(name string)        {}
+func (m *mockUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *mockUI) drainPrinted() []string {
 	m.mu.Lock()

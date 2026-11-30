@@ -72,26 +72,11 @@ type inputSetCursorMsg struct {
 	rev uint64
 }
 
-// paneScrollUpMsg scrolls a pane up by N lines.
-type paneScrollUpMsg struct {
-	Name  string
-	Lines int
-}
-
-// paneScrollDownMsg scrolls a pane down by N lines.
-type paneScrollDownMsg struct {
-	Name  string
-	Lines int
-}
-
-// paneScrollToTopMsg scrolls a pane to the top.
-type paneScrollToTopMsg struct {
-	Name string
-}
-
-// paneScrollToBottomMsg scrolls a pane to the bottom.
-type paneScrollToBottomMsg struct {
-	Name string
+// paneScrollMsg moves a named pane's scroll position.
+type paneScrollMsg struct {
+	name  string
+	op    ui.PaneScrollOp
+	lines int
 }
 
 // showPickerMsg opens a picker on the model goroutine.

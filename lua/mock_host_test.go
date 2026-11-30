@@ -397,21 +397,7 @@ func (m *MockHost) OpenEditor(initial string) (string, bool) {
 	return "", false
 }
 
-func (m *MockHost) PaneScrollUp(name string, lines int) {
-	// No-op for tests
-}
-
-func (m *MockHost) PaneScrollDown(name string, lines int) {
-	// No-op for tests
-}
-
-func (m *MockHost) PaneScrollToTop(name string) {
-	// No-op for tests
-}
-
-func (m *MockHost) PaneScrollToBottom(name string) {
-	// No-op for tests
-}
+func (m *MockHost) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *MockHost) TimerAfter(d time.Duration) int {
 	m.mu.Lock()

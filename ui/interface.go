@@ -14,8 +14,7 @@ type UI interface {
 	SetPrompt(text string)
 	CommitPrompt(text string)
 	// Draft edits carry Session's revision for that edit. The UI echoes the
-	// latest revision it has applied in InputChangedMsg, DraftAppliedMsg, and
-	// CursorMovedMsg.
+	// latest revision it has applied in InputChangedMsg and CursorMovedMsg.
 	SetInput(text string, rev uint64)
 	SetInputSubmission(submission input.Submission, rev uint64)
 
@@ -39,9 +38,17 @@ type UI interface {
 	InputSetCursor(pos int, rev uint64)
 	OpenEditor(initial string) (string, bool)
 
-	// Pane scrolling primitives for Lua
-	PaneScrollUp(name string, lines int)
-	PaneScrollDown(name string, lines int)
-	PaneScrollToTop(name string)
-	PaneScrollToBottom(name string)
+	// ScrollPane moves a named pane's scroll position. Lines applies to
+	// PaneScrollUp and PaneScrollDown only.
+	ScrollPane(name string, op PaneScrollOp, lines int)
 }
+
+// PaneScrollOp is one way to move a pane's scroll position.
+type PaneScrollOp uint8
+
+const (
+	PaneScrollUp       PaneScrollOp = iota // back toward older rows
+	PaneScrollDown                         // forward toward newer rows
+	PaneScrollToTop                        // to the oldest row
+	PaneScrollToBottom                     // back to live tailing
+)

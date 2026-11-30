@@ -219,17 +219,19 @@ func (m *Model) dispatch(msg tea.Msg) (render, layout bool) {
 
 	// Pane scrolling (from Lua). Every named pane follows the same pane
 	// contract.
-	case paneScrollUpMsg:
-		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollUp(msg.Lines) })
-		return true, false
-	case paneScrollDownMsg:
-		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollDown(msg.Lines) })
-		return true, false
-	case paneScrollToTopMsg:
-		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollToTop() })
-		return true, false
-	case paneScrollToBottomMsg:
-		m.scrollPane(msg.Name, func(pane namedPane) { pane.ScrollToBottom() })
+	case paneScrollMsg:
+		m.scrollPane(msg.name, func(pane namedPane) {
+			switch msg.op {
+			case ui.PaneScrollUp:
+				pane.ScrollUp(msg.lines)
+			case ui.PaneScrollDown:
+				pane.ScrollDown(msg.lines)
+			case ui.PaneScrollToTop:
+				pane.ScrollToTop()
+			case ui.PaneScrollToBottom:
+				pane.ScrollToBottom()
+			}
+		})
 		return true, false
 	default:
 		return false, false

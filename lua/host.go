@@ -44,11 +44,8 @@ type Host interface {
 	InputSetCursor(pos int)
 	OpenEditor(initial string) (string, bool)
 
-	// Pane scrolling
-	PaneScrollUp(name string, lines int)
-	PaneScrollDown(name string, lines int)
-	PaneScrollToTop(name string)
-	PaneScrollToBottom(name string)
+	// Pane scrolling. Lines applies to PaneScrollUp and PaneScrollDown only.
+	ScrollPane(name string, op ui.PaneScrollOp, lines int)
 
 	// Clock
 	Now() time.Time

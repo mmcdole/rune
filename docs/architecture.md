@@ -427,10 +427,10 @@ text and cursor so Lua can inspect them without calling the UI goroutine.
 Script edits (`rune.input.set`, `set_cursor`) update the mirror immediately and
 carry an increasing revision to the UI. Every draft report the UI sends back
 names the latest revision it had applied, and Session ignores reports with an
-older one: they describe text that the newer edit replaces on screen. Without
-this, a second script edit queued before the UI applied the first would be
-rolled back by the first one's acknowledgement. Built-in editing actions such
-as `input.delete_word` run in the UI and need no round trip at all.
+older one: they describe text that the newer edit replaces on screen. Applying
+a script edit sends nothing back, since Session already mirrors it. Built-in
+editing actions such as `input.delete_word` run in the UI and need no round
+trip at all.
 
 `Session.submit` is the complete accepted-submission sequence:
 
@@ -461,16 +461,15 @@ fallback. `/quit` stops subsequent lines; `/reload` waits until submission ends.
 History is saved after execution, even if a send failed. Hooks do not see the
 current entry; expansion and public reads do see explicit script additions.
 
-Draft callbacks and state acknowledgments have separate purposes:
+Draft edits flow one way per owner:
 
 - User edits travel UI → Session; Session mirrors the text/cursor and notifies
   `input_changed` observers.
 - Script edits update Session's mirror and queue a UI update. The Lua primitive
-  then notifies observers synchronously if the text changed. The UI acknowledges
-  applied text and cursor with `DraftAppliedMsg`, which only updates the mirror.
-  This reconciles older typing already queued behind the script callback;
-  it never invokes observers again.
-- External-editor results use the same update and acknowledgment, with notification
+  then notifies observers synchronously if the text changed. Older typing
+  already queued behind the script callback carries an older revision and is
+  ignored.
+- External-editor results use the same script-edit path, with notification
   explicit in the Session event handler. Submission carries its following draft
   atomically, so it needs no separate UI change event.
 

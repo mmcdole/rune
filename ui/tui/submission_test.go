@@ -149,21 +149,16 @@ func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
 	}
 }
 
-func TestPushedDraftAcknowledgesStateWithoutReportingUserEdit(t *testing.T) {
+func TestPushedDraftSendsNothingBack(t *testing.T) {
 	m := newBareModel(t)
 	events := make(chan ui.UIEvent, 10)
 	m.events = events
 	m.Update(setInputMsg{text: "script edit", rev: 1})
 	m.Update(inputSetCursorMsg{pos: 3, rev: 2})
-	for i, cursor := range []int{11, 3} {
-		select {
-		case event := <-events:
-			if event != (ui.DraftAppliedMsg{Text: "script edit", Cursor: cursor, Rev: uint64(i + 1)}) {
-				t.Fatalf("pushed draft editor state produced %#v", event)
-			}
-		default:
-			t.Fatal("missing applied-state acknowledgment")
-		}
+	select {
+	case event := <-events:
+		t.Fatalf("pushed draft produced %#v; Session already mirrors it", event)
+	default:
 	}
 	if m.input.Value() != "script edit" || m.input.Position() != 3 {
 		t.Fatalf("draft = %q at %d", m.input.Value(), m.input.Position())

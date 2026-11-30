@@ -88,22 +88,7 @@ func (s *Session) OpenEditor(initial string) (string, bool) {
 	return s.ui.OpenEditor(initial)
 }
 
-// PaneScrollUp implements lua.Host.
-func (s *Session) PaneScrollUp(name string, lines int) {
-	s.ui.PaneScrollUp(name, lines)
-}
-
-// PaneScrollDown implements lua.Host.
-func (s *Session) PaneScrollDown(name string, lines int) {
-	s.ui.PaneScrollDown(name, lines)
-}
-
-// PaneScrollToTop implements lua.Host.
-func (s *Session) PaneScrollToTop(name string) {
-	s.ui.PaneScrollToTop(name)
-}
-
-// PaneScrollToBottom implements lua.Host.
-func (s *Session) PaneScrollToBottom(name string) {
-	s.ui.PaneScrollToBottom(name)
+// ScrollPane implements lua.Host.
+func (s *Session) ScrollPane(name string, op ui.PaneScrollOp, lines int) {
+	s.ui.ScrollPane(name, op, lines)
 }
