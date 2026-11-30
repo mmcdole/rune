@@ -396,7 +396,7 @@ func (m *Model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 			if i < len(boundaries) && boundaries[i].overlap {
 				required |= end
 			}
-			if required&^m.inputBorders(width, height) != 0 {
+			if required&^m.input.outerBorders(width, height) != 0 {
 				return fallbackAllocation(node.children, extent, axis, tracks)
 			}
 		}

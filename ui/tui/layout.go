@@ -155,7 +155,7 @@ func (m *Model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 			}
 		}
 		resolved.widget, resolved.hasInput = m.input, true
-		resolved.edges = m.inputBorders(availableWidth, height)
+		resolved.edges = m.input.outerBorders(availableWidth, height)
 	case ui.LayoutTypeSeparator:
 		resolved.widget = newSeparator(node.SeparatorChar, m.styles.PaneBorder)
 	case ui.LayoutTypePane:
@@ -184,7 +184,7 @@ func (m *Model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis s
 		edges := node.edges
 		if node.widget == m.input {
 			// Constrained input may drop borders at the allocated size.
-			edges = m.inputBorders(rect.Dx(), rect.Dy())
+			edges = m.input.outerBorders(rect.Dx(), rect.Dy())
 		}
 		node.edges = edges
 		node.outer, node.content = rect, insetBorders(rect, edges|shared)

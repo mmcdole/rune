@@ -145,31 +145,6 @@ func paneBorders(border ui.PaneBorder) borderEdges {
 	return borderAll
 }
 
-func (m *Model) inputBorders(width, height int) borderEdges {
-	if width <= 0 || height <= 0 {
-		return 0
-	}
-	// Preserve an editable row as borders degrade on tiny allocations.
-	top, bottom := height >= 3, height >= 2
-	if m.input.DraftEditorActive() {
-		top, bottom = height >= 2, height >= 3
-	}
-	if m.input.PickerActive() || m.input.SearchActive() {
-		top, bottom = height >= 5, height >= 3
-		if m.input.PickerInline() && m.input.DraftEditorActive() {
-			bottom = height >= 4
-		}
-	}
-	var edges borderEdges
-	if top {
-		edges |= borderTop
-	}
-	if bottom {
-		edges |= borderBottom
-	}
-	return edges
-}
-
 func insetBorders(rect image.Rectangle, edges borderEdges) image.Rectangle {
 	if edges&borderLeft != 0 && rect.Min.X < rect.Max.X {
 		rect.Min.X++
