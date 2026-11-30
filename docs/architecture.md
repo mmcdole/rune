@@ -126,7 +126,7 @@ implements by default and the LuaJIT backend implements under `-tags luajit`.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
 - **Submitted lines:** Session owns `submit` in `session/submission.go`. Its loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
-- **Staged config publication:** Go owns the typed config schema and defaults. Core scripts, user scripts, and ready hooks evaluate `rune.config.set` against a staged candidate during startup or reload; after they finish, Engine publishes one complete snapshot to Session. Later runtime updates publish immediately through a dedicated callback that does not re-enter Lua.
+- **Config publication:** Go owns the typed config schema and defaults. A change through `rune.config.set` marks config stale like any other UI snapshot; Session publishes the UI-facing settings once at the end of the event, and only when they differ from what the UI has. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 
 ## 2.4 Script Robustness
 
@@ -152,7 +152,7 @@ placement state. Pane names and region IDs address the same copy-on-write
 visibility operation.
 
 Session serializes Lua work. Presentation changes mark it dirty, and each event
-handler publishes its final snapshots on return. Layout, bars, and binds remain
+handler publishes its final snapshots on return. Config, layout, bars, and binds remain
 separate messages; the TUI never calls Lua during measurement or rendering.
 
 The TUI prunes inactive nodes, measures widgets without resizing them, and uses

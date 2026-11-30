@@ -64,6 +64,8 @@ type Session struct {
 	barTicker      *time.Ticker
 	// One stale flag per UI snapshot, set during an event and cleared by
 	// flushPresentation when it publishes that snapshot.
+	configDirty          bool
+	uiConfig             ui.Config // the settings the UI has; zero matches its start state
 	bindsDirty           bool
 	layoutDirty          bool
 	barsDirty            bool
@@ -441,6 +443,12 @@ func (s *Session) boot() error {
 	if err := s.initLua(); err != nil {
 		return err
 	}
+	// A rebuilt VM always republishes every snapshot, even one no script
+	// changed, and even if the rest of boot fails.
+	s.configDirty = true
+	s.bindsDirty = true
+	s.layoutDirty = true
+	s.barsDirty = true
 	// A rebuilt VM starts from default state; restore the live client
 	// state before any script runs so init.lua reads real dimensions
 	// and connection status from rune.state. No hook fires for this -
@@ -456,12 +464,6 @@ func (s *Session) boot() error {
 	// is reported individually and the rest of boot proceeds.
 	s.loadUserScript()
 	s.engine.NotifyReady()
-	s.engine.CommitConfig()
-	// A rebuilt VM always publishes every snapshot, even one no script
-	// changed.
-	s.bindsDirty = true
-	s.layoutDirty = true
-	s.barsDirty = true
 
 	// CLI connect target: routed through the /connect command so a
 	// world name, "host port", or address all resolve identically.

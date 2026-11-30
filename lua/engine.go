@@ -36,10 +36,9 @@ type Engine struct {
 	// rune._ui.layout before it is published to the UI.
 	layout ui.LayoutTree
 
-	// Application configuration, owned and validated by Go. Init starts a
-	// fresh candidate at the defaults; Session commits it after scripts load.
-	config        Config
-	configStaging bool
+	// Application configuration, owned and validated by Go. Init resets it
+	// to the defaults; each change notifies the host.
+	config Config
 
 	// Re-applied after every Init so reloads keep it visible.
 	configDir string
@@ -67,12 +66,11 @@ type Engine struct {
 // backend re-installs them.
 func NewEngine(host Host) *Engine {
 	e := &Engine{
-		host:          host,
-		vm:            newScriptEngine(),
-		layout:        ui.DefaultLayoutTree(),
-		config:        defaultConfig(),
-		configStaging: true,
-		CallTimeout:   DefaultCallTimeout,
+		host:        host,
+		vm:          newScriptEngine(),
+		layout:      ui.DefaultLayoutTree(),
+		config:      defaultConfig(),
+		CallTimeout: DefaultCallTimeout,
 	}
 	e.registerAPIs()
 	return e
@@ -192,7 +190,6 @@ func (e *Engine) Init() error {
 
 	e.layout = ui.DefaultLayoutTree()
 	e.config = defaultConfig()
-	e.configStaging = true
 	e.coreBrokenReported = false
 
 	if e.configDir != "" {
