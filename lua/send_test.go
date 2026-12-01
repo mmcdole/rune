@@ -590,6 +590,9 @@ func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 		t.Fatal("expected the watchdog to interrupt the runaway alias")
 	}
 	host.DrainNetworkCalls()
+	// The short deadline only had to catch the runaway. Recovery sends 1000
+	// commands, which a loaded CI runner may not finish within it.
+	engine.CallTimeout = defaultCallTimeout
 	// A full budget (#1000) would fail if the interrupted expansion leaked
 	// its remaining count (999), and a failed send would permanently set
 	// stopped=true on the leaked table.

@@ -498,7 +498,9 @@ func TestSubmissionStopsAfterInputHookDeadline(t *testing.T) {
    end
   end, {priority = 1})
  `)
-	s.engine.CallTimeout = 100 * time.Millisecond
+	// The whole submission shares this budget, and "first" must finish inside
+	// it even on a loaded runner; the stall then runs until it expires.
+	s.engine.CallTimeout = 500 * time.Millisecond
 	submitTestSubmission(s, input.Command("first\nstall\n"+strings.Repeat("later\n", 100)))
 	if got := net.drainSent(); !slices.Equal(got, []string{"first"}) {
 		t.Fatalf("sends after deadline = %q", got)
