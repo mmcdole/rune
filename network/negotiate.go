@@ -68,7 +68,7 @@ func (p *Protocol) ttypeReply(data []byte) []byte {
 	var answer string
 	switch p.ttypeIndex {
 	case 0:
-		answer = clientName()
+		answer = clientName
 	case 1:
 		answer = "XTERM"
 	default:
@@ -93,8 +93,8 @@ func charsetReply(data []byte) []byte {
 
 	// RFC 2066: REQUEST may carry "[TTABLE]" plus a version byte
 	// before the charset list. Skip it; we never accept a ttable.
-	if bytes.HasPrefix(rest, []byte("[TTABLE]")) {
-		rest = rest[len("[TTABLE]"):]
+	if after, ok := bytes.CutPrefix(rest, []byte("[TTABLE]")); ok {
+		rest = after
 		if len(rest) < 1 {
 			return subnegFrame(optCharset, []byte{charsetRejected})
 		}
@@ -159,9 +159,7 @@ func subnegFrame(option byte, payload []byte) []byte {
 }
 
 // clientName is the uppercase client name MTTS/MNES expect.
-func clientName() string {
-	return strings.ToUpper(version.Name)
-}
+var clientName = strings.ToUpper(version.Name)
 
 // mtts computes the MTTS bitvector. Honesty rule: every bit here must
 // reflect a real client capability.
@@ -221,7 +219,7 @@ func parseEnvironNames(data []byte) []environName {
 func (p *Protocol) environValue(name string) (string, bool) {
 	switch strings.ToUpper(name) {
 	case "CLIENT_NAME":
-		return clientName(), true
+		return clientName, true
 	case "CLIENT_VERSION":
 		return version.Number, true
 	case "CHARSET":

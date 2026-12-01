@@ -212,6 +212,18 @@ func TestEnvironSendSpecificVariables(t *testing.T) {
 // byte unconditionally, as a lexical rule. Inside a name the quoted
 // marker byte becomes data; before any VAR/USERVAR the quoted byte has
 // no name to attach to and is discarded; a trailing ESC quotes nothing.
+// An unknown requested name is echoed byte for byte, including bytes that
+// are not ASCII (RFC 1572 names are octets, not text).
+func TestEnvironReplyEchoesNonASCIINameBytes(t *testing.T) {
+	p := NewProtocol(80, 24)
+	request := []byte{environSEND, environVAR, 'N', 0xE9, 0xFF}
+	frame := p.environReply(request)
+	want := subnegFrame(optNewEnviron, []byte{environIS, environVAR, 'N', 0xE9, 0xFF})
+	if !bytes.Equal(frame, want) {
+		t.Fatalf("reply = % x, want % x", frame, want)
+	}
+}
+
 func TestEnvironEscapeQuoting(t *testing.T) {
 	cases := []struct {
 		name string
