@@ -228,9 +228,8 @@ local function trigger_context(data, matches, line)
 end
 
 -- Run one trigger action with context prepared by its caller. Returns whether
--- the line is gagged and the action's rewrite, if any. A once-trigger is
--- queued in to_remove and removed after the line.
-local function fire_trigger(data, matches, ctx, to_remove)
+-- the line is gagged and the action's rewrite, if any.
+local function fire_trigger(data, matches, ctx)
     local gagged = data.gag
     local replacement = nil
 
@@ -250,7 +249,7 @@ local function fire_trigger(data, matches, ctx, to_remove)
     end
 
     if data.once then
-        to_remove[#to_remove + 1] = data._handle
+        data._handle:remove()
     end
     return gagged, replacement
 end
@@ -268,17 +267,11 @@ end
 
 -- Fire a complete or explicitly closed span. Its lines have already passed
 -- through the display pipeline, so the action's gag or rewrite is ignored.
-local function fire_span(data, span_state, to_remove)
+local function fire_span(data, span_state)
     local ctx = trigger_context(data, span_state.matches, span_state.lines[1])
     ctx.lines = span_state.lines
     ctx.text = table.concat(span_state.pieces, " ")
-    fire_trigger(data, span_state.matches, ctx, to_remove)
-end
-
-local function remove_once_triggers(to_remove)
-    for _, handle in ipairs(to_remove) do
-        handle:remove()
-    end
+    fire_trigger(data, span_state.matches, ctx)
 end
 
 -- Fire and close every open span.
@@ -286,7 +279,6 @@ function rune.trigger._flush_spans()
     if next(open) == nil then return end
     drop_inactive_spans()
     if next(open) == nil then return end
-    local to_remove = {}
     for _, data in ipairs(registry:snapshot()) do
         local span_state = open[data]
         if span_state then
@@ -294,11 +286,10 @@ function rune.trigger._flush_spans()
             -- An earlier span action may have removed, disabled, or muted a
             -- later trigger from this snapshot.
             if registry:active(data) then
-                fire_span(data, span_state, to_remove)
+                fire_span(data, span_state)
             end
         end
     end
-    remove_once_triggers(to_remove)
 end
 
 -- Drop open spans without firing actions or removing once-triggers.
@@ -334,15 +325,15 @@ local function span_ends(data, span_state, raw_line, clean_line)
 end
 
 -- Advance one span trigger for this line. Returns whether the line was gagged.
-local function advance_span(data, matches, line, raw_line, clean_line, to_remove)
+local function advance_span(data, matches, line, raw_line, clean_line)
     local span_state = open[data]
     if span_state and matches then
         -- New header mid-span: flush the previous message, then start a new
         -- one from this line if the action left this trigger active.
         open[data] = nil
-        fire_span(data, span_state, to_remove)
+        fire_span(data, span_state)
         span_state = nil
-        if not data.once and registry:active(data) then
+        if registry:active(data) then
             span_state = new_span(data, matches, line, clean_line)
         end
     elseif span_state then
@@ -355,7 +346,7 @@ local function advance_span(data, matches, line, raw_line, clean_line, to_remove
     end
     if span_ends(data, span_state, raw_line, clean_line) then
         open[data] = nil
-        fire_span(data, span_state, to_remove)
+        fire_span(data, span_state)
     else
         open[data] = span_state
     end
@@ -410,7 +401,6 @@ local function process(on, line, confirmed)
     end
 
     local gagged = false
-    local to_remove = {}
     local order, matches_at = visits(pass, 1, positions, captures, is_output)
     local k = 1
     while k <= #order do
@@ -421,14 +411,14 @@ local function process(on, line, confirmed)
             local matches = matches_at[pos]
             local replacement
             if is_output and (open[data] or (matches and data.span)) then
-                if advance_span(data, matches, line, raw_line, clean_line, to_remove) then
+                if advance_span(data, matches, line, raw_line, clean_line) then
                     gagged = true
                 end
             elseif matches then
                 local ctx = trigger_context(data, matches, line)
                 ctx.confirmed = confirmed
                 local action_gagged
-                action_gagged, replacement = fire_trigger(data, matches, ctx, to_remove)
+                action_gagged, replacement = fire_trigger(data, matches, ctx)
                 if action_gagged then
                     gagged = true
                 end
@@ -449,7 +439,6 @@ local function process(on, line, confirmed)
         end
     end
 
-    remove_once_triggers(to_remove)
     if gagged then
         return false
     end
