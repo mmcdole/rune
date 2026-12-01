@@ -14,9 +14,27 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
+// paneCapacity bounds the logical lines a user-created pane retains.
+const paneCapacity = 1000
+
+// wheelScrollLines is how far one mouse-wheel tick scrolls the output window.
+// Matches the common terminal-emulator default.
+const wheelScrollLines = 3
+
+// searchViewState tracks output position and highlighting during a search.
+// The search widget owns query/results; inputField owns interaction mode.
+type searchViewState struct {
+	snapshot   scrollPos
+	focus      *searchMatch
+	priorFocus *searchMatch
+	// Navigation waits until Update has applied the final output window size.
+	positionPending bool
+	restore         bool
+}
+
 // model is the main Bubble Tea model for the TUI. It routes messages
-// between the session and the widgets; input-mode policy lives in the
-// inputController; layout planning and canvas rendering are separate.
+// between the session and the widgets; input-mode policy lives in
+// inputField; layout planning and canvas rendering are separate.
 type model struct {
 	// Layout
 	bars   map[string]*bar // bar namespace
@@ -25,10 +43,7 @@ type model struct {
 	// Widgets
 	output *pane
 	input  *inputField
-	panes  map[string]namedPane
-
-	// Input-mode state machine (normal / modal picker / inline picker / search)
-	inputCtl *inputController
+	panes  map[string]*pane
 
 	// Output geometry and focus for the active/committed search result.
 	searchView searchViewState
@@ -44,6 +59,7 @@ type model struct {
 	dirty          bool
 	screen         string
 	renders        int
+	layouts        int
 
 	// Renderer state reused between renders: the cell grid and the styled
 	// border cell for each junction glyph.
@@ -69,20 +85,20 @@ type model struct {
 func newModel(events chan<- ui.UIEvent) *model {
 	styles := defaultStyles()
 	output := newPane(ui.OutputPaneName, 100000, styles)
-	search := newSearch(output.Scrollback(), styles)
-	input := newInputField(styles, search)
+	s := newSearch(output.scrollback, styles)
+	in := newInputField(styles, s)
 
 	m := &model{
 		output:      output,
-		input:       input,
-		panes:       map[string]namedPane{ui.OutputPaneName: output},
+		input:       in,
+		panes:       map[string]*pane{ui.OutputPaneName: output},
 		events:      events,
 		bars:        make(map[string]*bar),
 		borderCells: make(map[string]*uv.Cell),
 		styles:      styles,
 		layout:      ui.DefaultLayoutTree(),
 	}
-	m.inputCtl = &inputController{input: input, host: m}
+	in.host = m
 
 	return m
 }
@@ -101,7 +117,13 @@ func (m *model) Init() tea.Cmd {
 // user's own typing is where latency is felt, and keys arrive at human rate,
 // so the window still bounds rendering under a server flood.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	beforeInput := m.input.layoutState()
+	beforeOutput := m.output.scrollback.appended
 	render, layout := m.dispatch(msg)
+	if !layout && (m.input.layoutState() != beforeInput ||
+		(m.output.scrollback.appended != beforeOutput && m.layoutPlan.autoPanes[ui.OutputPaneName])) {
+		layout = true
+	}
 
 	previousOutput := m.layoutPlan.output
 	if layout {
@@ -119,6 +141,30 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, m.renderIfDue()
 }
 
+// View implements tea.Model, returning the prepared screen and terminal options.
+func (m *model) View() tea.View {
+	view := tea.View{AltScreen: true}
+	if m.mouseEnabled {
+		view.MouseMode = tea.MouseModeCellMotion
+	}
+	if m.numpadMode {
+		// The default kitty disambiguation flag reports NumLock-on keypad
+		// digits as plain text, indistinguishable from the number row.
+		view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
+		view.KeyboardEnhancements.ReportAssociatedText = true
+	}
+	if !m.initialized {
+		view.Content = "Loading..."
+		return view
+	}
+	if m.width <= 0 || m.height <= 0 {
+		return view
+	}
+
+	view.Content = m.screen
+	return view
+}
+
 // dispatch applies one message to state. Nothing here renders, reports
 // scroll state, or schedules work: Update does that once, afterwards.
 // The return values describe changed pixels and changed geometry. Text arriving
@@ -130,85 +176,84 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 		m.width, m.height = msg.Width, msg.Height
 		m.initialized = true
 		m.notifySession(ui.WindowSizeChangedMsg{Width: msg.Width, Height: msg.Height})
+		return true, true
 	case renderTick:
 		// Allow pending pixels and scroll reports through. The scheduler
 		// ends the tick chain when neither needs more work.
 		m.throttled = false
 		return false, false
 	case tea.KeyPressMsg:
-		before := m.input.LayoutState()
-		m.inputCtl.HandleKey(msg)
-		// A rejected event or submission can append a warning to output.
-		return true, before != m.input.LayoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+		m.input.handleKey(msg)
+		return true, false
 	case tea.PasteMsg:
-		before := m.input.LayoutState()
-		m.inputCtl.HandlePaste(msg.Content)
-		return true, before != m.input.LayoutState() || m.layoutPlan.autoPanes[ui.OutputPaneName]
+		m.input.handlePaste(msg.Content)
+		return true, false
 	case tea.MouseWheelMsg:
 		m.handleMouseWheel(msg)
 		return true, false
 
 	// Session config updates
-	case updateBindsMsg:
-		m.input.SetBindings(input.Bindings(msg))
+	case input.Bindings:
+		m.input.setBindings(msg)
 		return true, false
 	case updateBarsMsg:
 		return m.syncBars(msg)
-	case updateLayoutMsg:
-		m.layout = ui.LayoutTree(msg)
-	case updateConfigMsg:
-		m.inputCtl.SetKeepOnSubmit(msg.KeepInput)
+	case ui.LayoutTree:
+		m.layout = msg
+		return true, true
+	case ui.Config:
+		m.input.setKeepOnSubmit(msg.KeepInput)
 		m.mouseEnabled = msg.Mouse
 		m.numpadMode = msg.Numpad
 		return true, false
 
 	// Scrollback appends and the prompt overlay.
 	case printLineMsg:
-		m.output.Write(string(msg))
+		m.output.write(string(msg))
 		return true, m.layoutPlan.autoPanes[ui.OutputPaneName]
 	case setPromptMsg:
-		changed := m.output.SetPrompt(string(msg))
+		changed := m.output.setPrompt(string(msg))
 		return changed, changed && m.layoutPlan.autoPanes[ui.OutputPaneName]
 	case commitPromptMsg:
-		changed := m.output.CommitPrompt(string(msg))
+		changed := m.output.commitPrompt(string(msg))
 		return changed, changed && m.layoutPlan.autoPanes[ui.OutputPaneName]
 
 	// Pane buffer content. Placement and visibility are layout-tree state
-	// and arrive as UpdateLayoutMsg instead.
+	// and arrive as ui.LayoutTree instead.
 	case paneWriteMsg:
-		m.pane(msg.Name).Write(msg.Text)
-		return true, m.layoutPlan.autoPanes[msg.Name]
+		m.pane(msg.name).write(msg.text)
+		return true, m.layoutPlan.autoPanes[msg.name]
 	case paneReplaceMsg:
-		m.dropOutputSearch(msg.Name)
-		p := m.pane(msg.Name)
-		p.Clear()
-		p.Write(msg.Text)
-		// Clearing output can also close search and resize the input area.
-		return true, msg.Name == ui.OutputPaneName || m.layoutPlan.autoPanes[msg.Name]
+		m.dropOutputSearch(msg.name)
+		p := m.pane(msg.name)
+		p.clear()
+		p.write(msg.text)
+		return true, m.layoutPlan.autoPanes[msg.name]
 	case paneClearMsg:
-		m.dropOutputSearch(msg.Name)
-		if p, ok := m.panes[msg.Name]; ok {
-			p.Clear()
+		m.dropOutputSearch(msg.name)
+		if p, ok := m.panes[msg.name]; ok {
+			p.clear()
 		}
-		return true, msg.Name == ui.OutputPaneName || m.layoutPlan.autoPanes[msg.Name]
+		return true, m.layoutPlan.autoPanes[msg.name]
 
 	// Input control
-	case showPickerMsg:
-		m.inputCtl.ShowPicker(msg.options)
-	case showSearchMsg:
-		m.inputCtl.ShowSearch(msg.options)
+	case ui.PickerOptions:
+		m.input.showPicker(msg)
+		return true, false
+	case ui.SearchOptions:
+		m.input.showSearch(msg)
+		return true, false
 	case setInputMsg:
-		m.inputCtl.rev = msg.rev
-		m.inputCtl.SetText(msg.text)
+		m.input.setText(msg.text, msg.rev)
+		return true, false
 	case setInputSubmissionMsg:
-		m.inputCtl.rev = msg.rev
-		m.inputCtl.SetSubmission(msg.submission)
+		m.input.setSubmission(msg.submission, msg.rev)
+		return true, false
 
 	// Input primitives (from Lua)
-	case inputSetCursorMsg:
-		m.inputCtl.rev = msg.rev
-		m.inputCtl.SetCursor(msg.pos)
-		return true, m.layoutPlan.autoPanes[ui.OutputPaneName]
+	case setInputCursorMsg:
+		m.input.setCursor(msg.pos, msg.rev)
+		return true, false
 
 	// Clipboard (from Lua). OSC 52 asks the terminal emulator to set
 	// the system clipboard; it renders nothing, so it bypasses the
@@ -220,33 +265,33 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 	// Pane scrolling (from Lua). Every named pane follows the same pane
 	// contract.
 	case paneScrollMsg:
-		m.scrollPane(msg.name, func(pane namedPane) {
-			switch msg.op {
-			case ui.PaneScrollUp:
-				pane.ScrollUp(msg.lines)
-			case ui.PaneScrollDown:
-				pane.ScrollDown(msg.lines)
-			case ui.PaneScrollToTop:
-				pane.ScrollToTop()
-			case ui.PaneScrollToBottom:
-				pane.ScrollToBottom()
-			}
-		})
+		m.scrollPane(msg.name, msg.op, msg.lines)
 		return true, false
+
 	default:
 		return false, false
 	}
-	return true, true
+}
+
+// pane creates a named pane on first use. The output pane is installed in
+// newModel, so looking it up always returns the same widget.
+func (m *model) pane(name string) *pane {
+	if p, ok := m.panes[name]; ok {
+		return p
+	}
+	p := newPane(name, paneCapacity, m.styles)
+	m.panes[name] = p
+	return p
 }
 
 // syncBars reconciles the bar registry with the latest successful Lua snapshot.
 // Panes and built-in widgets have separate owners and namespaces.
 func (m *model) syncBars(content map[string]ui.BarContent) (changed, layout bool) {
-	for name, bar := range m.bars {
+	for name, b := range m.bars {
 		if _, exists := content[name]; !exists {
 			delete(m.bars, name)
 			changed = true
-			layout = layout || bar.MeasureHeight(0, 1) != 0
+			layout = layout || b.measureHeight(0, 1) != 0
 		}
 	}
 
@@ -257,7 +302,7 @@ func (m *model) syncBars(content map[string]ui.BarContent) (changed, layout bool
 			m.bars[name] = b
 			changed = true
 		}
-		contentChanged, visibilityChanged := b.SetContent(barContent)
+		contentChanged, visibilityChanged := b.setContent(barContent)
 		changed = changed || contentChanged
 		layout = layout || visibilityChanged
 	}
@@ -270,27 +315,60 @@ func (m *model) dropOutputSearch(name string) {
 	if name != ui.OutputPaneName {
 		return
 	}
-	if m.input.SearchActive() {
-		m.inputCtl.closeSearch(false)
+	if m.input.mode == modeSearch {
+		m.input.hideSearch()
+		m.notifySession(ui.SearchStateChangedMsg(false))
 	}
 	m.searchView = searchViewState{}
 }
 
 // scrollPane applies one navigation operation to an existing pane.
-func (m *model) scrollPane(name string, scroll func(namedPane)) {
-	pane, ok := m.panes[name]
+func (m *model) scrollPane(name string, op ui.PaneScrollOp, lines int) {
+	p, ok := m.panes[name]
 	if !ok {
 		return
 	}
-	if pane == m.output {
+	if p == m.output {
 		m.clearCommittedSearchFocus()
 	}
-	scroll(pane)
+	switch op {
+	case ui.PaneScrollUp:
+		p.scrollUp(lines)
+	case ui.PaneScrollDown:
+		p.scrollDown(lines)
+	case ui.PaneScrollToTop:
+		p.scrollToTop()
+	case ui.PaneScrollToBottom:
+		p.scrollToBottom()
+	}
 }
 
-// wheelScrollLines is how far one mouse-wheel tick scrolls the output
-// output window. Matches the common terminal-emulator default.
-const wheelScrollLines = 3
+// handleMouseWheel scrolls the pane under the pointer when it is not the
+// output window. Elsewhere it moves the search selection while search is open
+// and scrolls the output window otherwise.
+func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
+	if name := m.wheelPane(msg.X, msg.Y); name != "" {
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.scrollPane(name, ui.PaneScrollUp, wheelScrollLines)
+		case tea.MouseWheelDown:
+			m.scrollPane(name, ui.PaneScrollDown, wheelScrollLines)
+		}
+		return
+	}
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		if !m.input.selectOlderSearch() {
+			m.clearCommittedSearchFocus()
+			m.output.scrollUp(wheelScrollLines)
+		}
+	case tea.MouseWheelDown:
+		if !m.input.selectNewerSearch() {
+			m.clearCommittedSearchFocus()
+			m.output.scrollDown(wheelScrollLines)
+		}
+	}
+}
 
 // wheelPane returns the name of the pane under the pointer, or "" when the
 // pointer is over the output window or a leaf that is not a pane.
@@ -308,41 +386,48 @@ func (m *model) wheelPane(x, y int) string {
 	return ""
 }
 
-// handleMouseWheel scrolls the pane under the pointer when it is not the
-// output window. Elsewhere it moves the search selection while search is open
-// and scrolls the output window otherwise.
-func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
-	if name := m.wheelPane(msg.X, msg.Y); name != "" {
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			m.scrollPane(name, func(p namedPane) { p.ScrollUp(wheelScrollLines) })
-		case tea.MouseWheelDown:
-			m.scrollPane(name, func(p namedPane) { p.ScrollDown(wheelScrollLines) })
-		}
-		return
-	}
-	switch msg.Button {
-	case tea.MouseWheelUp:
-		if !m.inputCtl.selectOlderSearch() {
-			m.clearCommittedSearchFocus()
-			m.output.ScrollUp(wheelScrollLines)
-		}
-	case tea.MouseWheelDown:
-		if !m.inputCtl.selectNewerSearch() {
-			m.clearCommittedSearchFocus()
-			m.output.ScrollDown(wheelScrollLines)
-		}
+func (m *model) tryPost(event ui.UIEvent) bool {
+	select {
+	case m.events <- event:
+		return true
+	default:
+		return false
 	}
 }
+
+func (m *model) showWarning(message string) {
+	m.output.write(text.Red("[WARNING] " + message))
+}
+
+// reportScrollState posts the output window's scroll state when it differs
+// from the last value Session accepted. It is derived state with one reporter:
+// nothing else posts it. A full queue is not a dropped event - the value is
+// simply still unreported - so it reports false and the caller retries.
+func (m *model) reportScrollState() bool {
+	state := ui.ScrollStateChangedMsg{
+		Scrolled: !m.output.live,
+		NewLines: m.output.newLines,
+	}
+	if state == m.reportedScroll {
+		return true
+	}
+	if !m.tryPost(state) {
+		return false
+	}
+	m.reportedScroll = state
+	return true
+}
+
+// --- inputHost implementation ---
 
 // submit offers a submission and its following draft to the session as one
 // transition. It rejects invalid command text or a busy engine with a
 // visible warning rather than blocking the render loop; false tells the
-// controller to retain the current local draft.
+// input field to retain the current local draft.
 func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
 		warning := "Command not run - invalid text or terminal controls."
-		if key := m.input.Bindings().Hint("toggle_mode"); key != "" {
+		if key := m.input.keys.Hint("toggle_mode"); key != "" {
 			warning += " Use " + key + " for verbatim."
 		}
 		m.showWarning(warning)
@@ -355,15 +440,6 @@ func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 	return false
 }
 
-func (m *model) tryPost(event ui.UIEvent) bool {
-	select {
-	case m.events <- event:
-		return true
-	default:
-		return false
-	}
-}
-
 func (m *model) notifySession(event ui.UIEvent) {
 	if m.tryPost(event) {
 		return
@@ -373,46 +449,114 @@ func (m *model) notifySession(event ui.UIEvent) {
 	m.showWarning("UI event dropped - engine lagging")
 }
 
-func (m *model) showWarning(message string) {
-	m.output.Write(text.Red("[WARNING] " + message))
-}
-
-// reportScrollState posts the output window's scroll state when it differs
-// from the last value Session accepted. It is derived state with one reporter:
-// nothing else posts it. A full queue is not a dropped event - the value is
-// simply still unreported - so it reports false and the caller retries.
-func (m *model) reportScrollState() bool {
-	state := ui.ScrollStateChangedMsg{
-		Scrolled: !m.output.Live(),
-		NewLines: m.output.NewLineCount(),
-	}
-	if state == m.reportedScroll {
-		return true
-	}
-	if !m.tryPost(state) {
-		return false
-	}
-	m.reportedScroll = state
-	return true
-}
-
 // handleScrollKey handles output window scrolling keys.
 // Returns true if the key was handled.
 func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
 	var move func()
 	switch {
 	case matchesKey(msg, tea.KeyPgUp, 0):
-		move = m.output.PageUp
+		move = m.output.pageUp
 	case matchesKey(msg, tea.KeyPgDown, 0):
-		move = m.output.PageDown
+		move = m.output.pageDown
 	case matchesKey(msg, tea.KeyHome, tea.ModCtrl):
-		move = m.output.ScrollToTop
+		move = m.output.scrollToTop
 	case matchesKey(msg, tea.KeyEnd, tea.ModCtrl):
-		move = m.output.ScrollToBottom
+		move = m.output.scrollToBottom
 	default:
 		return false
 	}
 	m.clearCommittedSearchFocus()
 	move()
 	return true
+}
+
+// Search-host effects: the output window half of scrollback search.
+// inputField drives the mode; these methods move the output window. They
+// never report scroll state themselves: renderIfDue reports whatever position
+// the update settles on.
+
+// openSearch snapshots the output window and committed highlight for cancel, then
+// returns the temporal origin the search widget should scan around.
+func (m *model) openSearch() searchScope {
+	m.searchView.snapshot = m.output.saveScroll()
+	m.searchView.priorFocus = m.searchView.focus
+	m.notifySession(ui.SearchStateChangedMsg(true))
+
+	scope := searchScope{}
+	if m.output.scrollback.len() > 0 {
+		scope.originSeq = m.searchView.snapshot.bottomSeq
+		scope.originSet = true
+	}
+	if m.searchView.focus != nil {
+		scope.resumeSeq = m.searchView.focus.seq
+		scope.resumeSet = true
+	}
+	return scope
+}
+
+// previewSearch centers and highlights the selected match; with no
+// match it returns the output window to the pre-search position.
+func (m *model) previewSearch(match searchMatch, ok bool) {
+	m.searchView.positionPending = true
+	m.searchView.restore = !ok
+	if ok {
+		m.setSearchFocus(&match)
+	} else {
+		m.setSearchFocus(nil)
+	}
+}
+
+// commitSearch keeps the accepted match centered and highlighted after the
+// navigator closes. Manual output window navigation clears the marker.
+func (m *model) commitSearch() {
+	m.searchView.positionPending = true
+	m.setSearchFocus(m.searchView.focus)
+	m.searchView.priorFocus = nil
+	m.notifySession(ui.SearchStateChangedMsg(false))
+}
+
+// cancelSearch restores both the position and any committed highlight that
+// existed when the navigator opened.
+func (m *model) cancelSearch() {
+	m.searchView.positionPending = true
+	m.searchView.restore = true
+	m.setSearchFocus(m.searchView.priorFocus)
+	m.searchView.priorFocus = nil
+	m.notifySession(ui.SearchStateChangedMsg(false))
+}
+
+// --- Search view helpers ---
+
+// clearCommittedSearchFocus retires the accepted marker before deliberate
+// output window navigation. An active search still owns its preview marker.
+func (m *model) clearCommittedSearchFocus() {
+	if m.input.mode == modeSearch || m.searchView.focus == nil {
+		return
+	}
+	m.setSearchFocus(nil)
+}
+
+// applySearchPosition runs after layout, keeping active previews centered and
+// settling a close against the final output window rather than an intermediate one.
+func (m *model) applySearchPosition(geometryChanged bool) {
+	state := &m.searchView
+	if !state.positionPending && !(m.input.mode == modeSearch && geometryChanged) {
+		return
+	}
+	if state.restore {
+		m.output.restoreScroll(state.snapshot)
+	} else if state.focus != nil {
+		m.output.centerOn(state.focus.seq, state.focus.col())
+	}
+	state.positionPending, state.restore = false, false
+}
+
+// setSearchFocus updates the highlighted search match in the output pane.
+func (m *model) setSearchFocus(focus *searchMatch) {
+	m.searchView.focus = focus
+	if focus != nil {
+		m.output.setHighlight(focus.seq, focus.ranges)
+	} else {
+		m.output.clearHighlight()
+	}
 }

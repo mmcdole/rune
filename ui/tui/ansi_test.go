@@ -132,10 +132,10 @@ func TestWrapSpans(t *testing.T) {
 				t.Fatalf("WrapSpans(%q, %d) = %v, want %v", tt.line, tt.width, got, tt.want)
 			}
 			// Each span cut from the line holds the same visible text as
-			// the WrapLine row it describes.
+			// the wrapLine row it describes.
 			rows := wrapLine(tt.line, tt.width)
 			for i, span := range got {
-				cut := ansi.Strip(ansi.Cut(tt.line, span.Start, span.End))
+				cut := ansi.Strip(ansi.Cut(tt.line, span.start, span.end))
 				if want := ansi.Strip(rows[i]); cut != want {
 					t.Errorf("span %d cuts %q, row is %q", i, cut, want)
 				}
@@ -156,6 +156,21 @@ func TestWrapLineCarriesStyleOntoContinuationRows(t *testing.T) {
 	rows := wrapLine("\x1b[31maaaaabbbbb\x1b[0m", 5)
 	if len(rows) != 2 || !strings.HasPrefix(rows[1], "\x1b[31m") {
 		t.Fatalf("rows = %q, want the second row to re-emit red", rows)
+	}
+}
+
+func TestClipRowTruncatesOverlongRows(t *testing.T) {
+	long := strings.Repeat("x", 50)
+	clipped := clipRow(long, 20)
+	if ansi.StringWidth(clipped) != 20 {
+		t.Errorf("clipped to %d cols, want 20", ansi.StringWidth(clipped))
+	}
+	if clipRow("short", 20) != "short" {
+		t.Error("short rows must pass through untouched")
+	}
+	styled := "\x1b[1;32m" + strings.Repeat("y", 50) + "\x1b[m"
+	if got := ansi.StringWidth(clipRow(styled, 20)); got != 20 {
+		t.Errorf("ANSI row clipped to %d cols, want 20", got)
 	}
 }
 

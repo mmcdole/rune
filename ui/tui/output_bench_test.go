@@ -96,7 +96,7 @@ func startOutputProbe(b *testing.B, draftLines int, layout string) (*BubbleTeaUI
 	}
 	m.events = adapter.events
 	if draftLines > 0 {
-		m.input.SetValue(strings.Repeat("say This is a representative pasted command.\n", draftLines))
+		m.input.setValue(strings.Repeat("say This is a representative pasted command.\n", draftLines))
 	}
 	m.applyLayout()
 	m.render()

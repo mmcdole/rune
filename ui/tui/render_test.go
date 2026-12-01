@@ -6,23 +6,11 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
 )
-
-// newThrottledModel builds a sized model with the production render interval,
-// then ends the throttle window its setup started so each test starts idle.
-func newThrottledModel(t testing.TB) *model {
-	t.Helper()
-	m := newModel(make(chan ui.UIEvent, 4096))
-	m.renderInterval = defaultRenderInterval
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m.Update(renderTick{})
-	if m.throttled || m.dirty {
-		t.Fatal("test setup did not settle the render throttle")
-	}
-	return m
-}
 
 // TestFirstChangeRendersImmediately verifies the idle->hot transition: a
 // change arriving while unthrottled is on screen right away (not parked
@@ -83,7 +71,7 @@ func TestThrottledChangesRenderOnce(t *testing.T) {
 		setPromptMsg("prompt-text"),
 		commitPromptMsg("committed-prompt"),
 		setInputMsg{text: "typed-draft"},
-		paneWriteMsg{Name: "unplaced", Text: "pane-row"},
+		paneWriteMsg{name: "unplaced", text: "pane-row"},
 		updateBarsMsg{},
 	} {
 		if _, cmd := m.Update(msg); cmd != nil {
@@ -144,24 +132,10 @@ func TestThrottleNeverShowsStaleGeometry(t *testing.T) {
 	m.Update(renderTick{})
 	assertExactBlock(t, m.View().Content, 40, 12)
 
-	m.Update(paneClearMsg{Name: ui.OutputPaneName})
+	m.Update(paneClearMsg{name: ui.OutputPaneName})
 	m.Update(renderTick{})
 	if strings.Contains(m.View().Content, "first-visible") {
 		t.Fatal("clear left dirty rows on screen")
-	}
-}
-
-// drainScrollReports empties the event queue and returns its scroll reports.
-func drainScrollReports(events chan ui.UIEvent) (reports []ui.ScrollStateChangedMsg) {
-	for {
-		select {
-		case event := <-events:
-			if report, ok := event.(ui.ScrollStateChangedMsg); ok {
-				reports = append(reports, report)
-			}
-		default:
-			return reports
-		}
 	}
 }
 
@@ -315,64 +289,371 @@ func TestZeroIntervalRetriesScrollReportOnNextUpdate(t *testing.T) {
 	}
 }
 
-// BenchmarkOutputFlood is the realistic flood shape: many server lines per
-// interval, each network batch ending in a prompt update, one tick.
-func BenchmarkOutputFlood(b *testing.B) {
-	m := newThrottledModel(b)
-	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(renderTick{})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := range b.N {
-		m.Update(printLineMsg("a line of MUD output"))
-		m.View()
-		if i%10 == 9 {
-			m.Update(setPromptMsg("HP:100 >"))
-			m.View()
-		}
-		if i%100 == 99 {
-			m.Update(renderTick{})
-			m.View()
-		}
+func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
+	for _, width := range []int{120, 40, 20, 3} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, 12)
+			m.input.openDraftEditor("first\nsecond", 0)
+			// Place input away from the origin and between shared borders.
+			// Its fixed height keeps geometry unchanged throughout the edits.
+			setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.Cells(5), 0))
+			m.render()
+
+			for _, step := range []struct {
+				name   string
+				change func()
+				want   string
+				absent string
+			}{
+				{"mode", func() { m.input.setSubmissionMode(input.ModeCommand) }, "COMMAND", "VERBATIM"},
+				{"discard", func() { m.input.discardPending = true }, "Esc again to discard", "Esc×2 discard"},
+				{"continue", func() { m.input.discardPending = false }, "Esc×2 discard", "Esc again to discard"},
+				{"line_count", func() { m.input.setValue("first\nsecond\nthird") }, "3 lines", "2 lines"},
+				{"remove_hints", func() { m.input.setBindings(nil) }, "COMMAND", "Enter run"},
+				{"remove_labels", m.input.reset, "", "COMMAND"},
+			} {
+				t.Run(step.name, func(t *testing.T) {
+					step.change()
+					// Repaint directly: no dispatch, layout, sizing, or canvas clear.
+					m.render()
+					got := m.screen
+					assertExactBlock(t, got, width, 12)
+					if width == 120 {
+						plain := ansi.Strip(got)
+						if !strings.Contains(plain, step.want) || strings.Contains(plain, step.absent) {
+							t.Fatalf("want %q without %q:\n%s", step.want, step.absent, plain)
+						}
+					}
+					// Reusing the plan and canvas must match a fresh layout/render,
+					// including colors, erased label tails, and shared junctions.
+					m.applyLayout()
+					m.render()
+					if got != m.screen {
+						t.Fatalf("reused layout left stale or misplaced labels\nreused:\n%s\nfresh:\n%s", got, m.screen)
+					}
+				})
+			}
+		})
 	}
 }
 
-// BenchmarkIdleMessage is the unthrottled cost: one change from idle, rendered
-// immediately.
-func BenchmarkIdleMessage(b *testing.B) {
-	m := newThrottledModel(b)
-	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(renderTick{})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		m.Update(printLineMsg("a line of MUD output"))
-		m.View()
-		m.Update(renderTick{})
+func TestInputLabelsTakePrecedenceOverPaneTitleOnSharedBorder(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 14)
+	m.input.openDraftEditor("first\nsecond", 0)
+	title := "Output Pane Title That Would Cover Input Hints"
+	setLayout(m, ui.LayoutNode{
+		Type: ui.LayoutTypeColumn,
+		Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypeInput, Size: ui.Cells(5)},
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderFull, Title: &title},
+		},
+	})
+	m.render()
+
+	inputLeaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	outputLeaf := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, ui.OutputPaneName)
+	sharedY := outputLeaf.outer.Min.Y
+	if inputLeaf.outer.Max.Y-1 != sharedY {
+		t.Fatalf("expected input bottom border and pane top border to share a row: input=%v output=%v",
+			inputLeaf.outer, outputLeaf.outer)
+	}
+
+	rows := strings.Split(ansi.Strip(m.screen), "\n")
+	sharedRow := rows[sharedY]
+	if !strings.Contains(sharedRow, "Enter send") || strings.Contains(sharedRow, "Output Pane Title") {
+		t.Fatalf("pane title overwrote input key hints on shared border %d: %q", sharedY, sharedRow)
 	}
 }
 
-// BenchmarkScreen is one full-screen render at a large terminal size: colored
-// scrollback, a bordered side pane with a title, dividers, and a prompt.
-func BenchmarkScreen(b *testing.B) {
-	m := newModel(make(chan ui.UIEvent, 4096))
-	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(updateLayoutMsg{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
-		{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(60)},
-		}},
+func TestLayoutChangeErasesUncoveredCells(t *testing.T) {
+	m := renderFixture(80, 24, false)
+	output := ui.LayoutNode{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone, Size: ui.Cells(3)}
+	chat := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Border: ui.PaneBorderNone, Size: ui.Cells(10)}
+	inputNode := ui.LayoutNode{Type: ui.LayoutTypeInput, Size: ui.Cells(3)}
+	m.layout.Root = ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{output, chat, inputNode}}
+	m.pane("chat").write(strings.Repeat("GAP-MARKER\n", 8))
+	m.applyLayout()
+	m.render()
+	if !strings.Contains(m.View().Content, "GAP-MARKER") {
+		t.Fatal("setup missing marker")
+	}
+	m.layout.Root.Children = []ui.LayoutNode{output, inputNode}
+	m.applyLayout()
+	// Preparing borders must not consume the pending canvas clear.
+	m.resolveBorderCells(&m.layoutPlan.borders)
+	m.render()
+	if strings.Contains(m.View().Content, "GAP-MARKER") {
+		t.Fatal("removed pane remains in uncovered cells")
+	}
+}
+
+func TestAppearanceChangesReuseLayout(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(4)},
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
 		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
-	}}})
-	for i := range 200 {
-		line := fmt.Sprintf("\x1b[32mline %d\x1b[0m some \x1b[1;31mcolored\x1b[0m output that is long enough to be realistic", i)
-		m.Update(printLineMsg(line))
-		m.Update(paneWriteMsg{Name: "chat", Text: line})
-	}
-	m.Update(setPromptMsg("HP:100 >"))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	}})
+	m.Update(setInputMsg{text: "unchanged\nmultiline draft"})
+	for _, msg := range []tea.Msg{
+		printLineMsg("server text"), printLineMsg("local echo"),
+		setPromptMsg("HP>"), commitPromptMsg("HP>"),
+		paneWriteMsg{name: "chat", text: "chat message"},
+		paneReplaceMsg{name: "chat", text: "replacement"},
+		paneClearMsg{name: "chat"},
+		printLineMsg(strings.Repeat("history\n", 40)),
+		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5},
+		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollDown, lines: 2},
+		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop},
+		paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToBottom},
+		tea.MouseWheelMsg{Button: tea.MouseWheelUp},
+		tea.MouseWheelMsg{Button: tea.MouseWheelDown},
+		input.Bindings{},
+		ui.Config{Mouse: true, Numpad: true},
+		renderTick{},
+	} {
+		before := m.layouts
+		m.Update(msg)
+		view := m.View()
+		if m.layouts != before {
+			t.Fatalf("%T resized unchanged widgets %d times", msg, m.layouts-before)
+		}
+		// Reusing geometry must paint exactly the same screen as a fresh
+		// layout, including changed labels and erased pane content.
+		m.applyLayout()
 		m.render()
+		if view.Content != m.screen {
+			t.Fatalf("%T reused layout produced a stale or misplaced view", msg)
+		}
+		if _, ok := msg.(ui.Config); ok && (view.MouseMode != tea.MouseModeCellMotion || !view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes) {
+			t.Fatal("config update did not apply terminal options")
+		}
+	}
+}
+
+func TestContentSizedPaneGrowsAndShrinks(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(map[bool]string{false: "pane", true: "container"}[nested], func(t *testing.T) {
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
+			auto := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize()}
+			if nested {
+				auto.Size = ui.Fraction(1)
+				auto = ui.LayoutNode{Type: ui.LayoutTypeColumn, Size: ui.AutoSize(), Children: []ui.LayoutNode{auto}}
+			}
+			setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+				auto,
+				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
+				{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+			}})
+			before := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
+			m.Update(paneWriteMsg{name: "chat", text: "one\ntwo\nthree"})
+			after := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
+			if after <= before {
+				t.Fatalf("auto-sized content did not grow: before=%d after=%d", before, after)
+			}
+			m.Update(paneReplaceMsg{name: "chat", text: "replacement"})
+			replaced := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
+			if replaced >= after || !strings.Contains(m.View().Content, "replacement") {
+				t.Fatalf("replacement did not shrink and repaint the pane: height=%d, previous=%d", replaced, after)
+			}
+			m.Update(paneClearMsg{name: "chat"})
+			cleared := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy()
+			if cleared != before || strings.Contains(m.View().Content, "replacement") {
+				t.Fatalf("clear did not restore the empty pane: height=%d, want=%d", cleared, before)
+			}
+		})
+	}
+}
+
+func TestUnchangedMessagesDoNotScheduleRender(t *testing.T) {
+	m := newThrottledModel(t)
+	m.Update(setPromptMsg("HP>"))
+	m.Update(updateBarsMsg{"status": {Left: "ready"}})
+	m.Update(renderTick{})
+	m.Update(renderTick{})
+	before := m.renders
+	for _, msg := range []tea.Msg{
+		setPromptMsg("HP>"), updateBarsMsg{"status": {Left: "ready"}},
+		tea.MouseClickMsg{Button: tea.MouseLeft}, renderTick{},
+	} {
+		if _, cmd := m.Update(msg); cmd != nil {
+			t.Fatalf("%T scheduled a render for unchanged pixels", msg)
+		}
+		m.View()
+	}
+	if m.renders != before {
+		t.Fatal("unchanged pixels were rerendered")
+	}
+}
+
+func TestLayoutChangeErasesRemovedPane(t *testing.T) {
+	m := renderFixture(80, 24, true)
+	m.Update(paneReplaceMsg{name: "chat", text: "REMOVED-PANE"})
+	if !strings.Contains(m.View().Content, "REMOVED-PANE") {
+		t.Fatal("setup did not render the pane")
+	}
+	m.Update(normalized(ui.DefaultLayoutTree()))
+	if strings.Contains(m.View().Content, "REMOVED-PANE") {
+		t.Fatal("removed pane left pixels on the reused canvas")
+	}
+}
+
+func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		for _, tc := range []struct {
+			name string
+			msg  tea.Msg
+			want bool
+		}{
+			{"output", printLineMsg("server text"), false},
+			{"echo", printLineMsg("local echo"), false},
+			{"prompt", setPromptMsg("HP>"), false},
+			{"commit", commitPromptMsg("HP>"), false},
+			{"auto", paneWriteMsg{name: "chat", text: "one\ntwo\nthree"}, true},
+			{"replace_auto", paneReplaceMsg{name: "chat", text: "replacement"}, true},
+			{"clear_auto", paneClearMsg{name: "chat"}, true},
+			{"hidden", paneWriteMsg{name: "hidden", text: "one\ntwo"}, false},
+			{"replace_hidden", paneReplaceMsg{name: "hidden", text: "replacement"}, false},
+			{"clear_hidden", paneClearMsg{name: "hidden"}, false},
+		} {
+			t.Run(fmt.Sprintf("%s/nested=%t", tc.name, nested), func(t *testing.T) {
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
+				auto := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize()}
+				if nested {
+					auto.Size = ui.Fraction(1)
+					auto = ui.LayoutNode{Type: ui.LayoutTypeColumn, Size: ui.AutoSize(), Children: []ui.LayoutNode{auto}}
+				}
+				setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+					{Type: ui.LayoutTypePane, Name: "fixed", Size: ui.Cells(3)},
+					auto, {Type: ui.LayoutTypePane, Name: ui.OutputPaneName}, {Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+				}})
+				before := m.layouts
+				m.Update(tc.msg)
+				if got := m.layouts > before; got != tc.want {
+					t.Fatalf("layout applied = %t, want %t", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestInputNavigationReusesLayout(t *testing.T) {
+	for _, mode := range []string{"normal", "draft", "picker", "search"} {
+		t.Run(mode, func(t *testing.T) {
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 16)
+			setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+				{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
+				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
+				{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+			}})
+			m.Update(printLineMsg("north one\nnorth two\nnorth three"))
+			switch mode {
+			case "normal":
+				m.Update(setInputMsg{text: "look north"})
+			case "draft":
+				m.Update(setInputMsg{text: strings.Repeat("one two three\n", 20)})
+			case "picker":
+				m.Update(ui.PickerOptions{Items: pickerTestItems})
+			case "search":
+				m.Update(ui.SearchOptions{Query: "north"})
+			}
+			for _, key := range []rune{tea.KeyLeft, tea.KeyRight, tea.KeyUp, tea.KeyDown, tea.KeyF12} {
+				before := m.layouts
+				m.Update(keyPress(key))
+				if m.layouts != before {
+					t.Fatalf("%v rebuilt layout", key)
+				}
+				view := m.View().Content
+				m.applyLayout()
+				m.render()
+				if view != m.View().Content {
+					t.Fatalf("%v differed from a fresh layout", key)
+				}
+			}
+		})
+	}
+}
+
+func TestInputTransitionsMatchFreshLayout(t *testing.T) {
+	for _, size := range [][2]int{{40, 16}, {20, 3}, {1, 1}} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), size[0], size[1])
+			fresh := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), size[0], size[1])
+			// The second model reapplies layout after every message, including
+			// cursor movement, to preserve the old navigation and scroll behavior.
+			messages := []tea.Msg{
+				printLineMsg("north one\nsouth two\nnorth three"),
+				setInputMsg{text: "look"}, textPress("!"), tea.PasteMsg{Content: " north"},
+				ctrlPress('j'), textPress("界"),
+				setInputMsg{text: strings.Repeat("numbered draft line\n", 20)},
+				ctrlPress(tea.KeyHome), keyPress(tea.KeyDown), keyPress(tea.KeyDown),
+				ctrlPress(tea.KeyEnd), keyPress(tea.KeyUp), keyPress(tea.KeyUp),
+				setInputCursorMsg{pos: 0}, keyPress(tea.KeyDown), keyPress(tea.KeyUp),
+				keyPress(tea.KeyBackspace), keyPress(tea.KeyEsc), keyPress(tea.KeyEsc),
+				ui.PickerOptions{Items: pickerTestItems}, textPress("disconnect"),
+				keyPress(tea.KeyBackspace), keyPress(tea.KeyEsc),
+				ui.SearchOptions{Query: "north"}, keyPress(tea.KeyUp),
+				textPress(" missing"), keyPress(tea.KeyEsc),
+			}
+			for _, msg := range messages {
+				m.Update(msg)
+				fresh.Update(msg)
+				fresh.applyLayout()
+				fresh.applySearchPosition(true)
+				fresh.render()
+				if m.View().Content != fresh.View().Content {
+					t.Fatalf("%T (%v) differed from a fresh layout", msg, msg)
+				}
+			}
+		})
+	}
+}
+
+func TestBarTextReusesLayoutAndVisibilityResizes(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 16)
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
+		{Type: ui.LayoutTypeBar, Name: "status", Size: ui.AutoSize()},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}})
+	for _, tc := range []struct {
+		content updateBarsMsg
+		layout  bool
+	}{
+		{updateBarsMsg{"status": {Left: "ready"}}, true},
+		{updateBarsMsg{"status": {Center: "busy"}}, false},
+		{updateBarsMsg{"status": {Right: "界"}}, false},
+		{updateBarsMsg{"status": {Left: "\x1b[31m"}}, true},
+		{updateBarsMsg{"status": {}}, false},
+		{updateBarsMsg{}, false},
+		{updateBarsMsg{"status": {Left: "back"}}, true},
+		{updateBarsMsg{}, true},
+	} {
+		before := m.layouts
+		m.Update(tc.content)
+		if got := m.layouts > before; got != tc.layout {
+			t.Fatalf("%v: layout = %t, want %t", tc.content, got, tc.layout)
+		}
+		view := m.View().Content
+		m.applyLayout()
+		m.render()
+		if view != m.View().Content {
+			t.Fatalf("%v differed from a fresh layout", tc.content)
+		}
+	}
+}
+
+// drainScrollReports empties the event queue and returns its scroll reports.
+func drainScrollReports(events chan ui.UIEvent) (reports []ui.ScrollStateChangedMsg) {
+	for {
+		select {
+		case event := <-events:
+			if report, ok := event.(ui.ScrollStateChangedMsg); ok {
+				reports = append(reports, report)
+			}
+		default:
+			return reports
+		}
 	}
 }

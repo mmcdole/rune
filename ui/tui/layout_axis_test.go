@@ -23,90 +23,90 @@ func TestAllocateAxis(t *testing.T) {
 		{
 			name:   "equal fractions split an odd remainder toward the first child",
 			extent: 9,
-			tracks: []axisTrack{{Size: ui.Fraction(1)}, {Size: ui.Fraction(1)}},
+			tracks: []axisTrack{{size: ui.Fraction(1)}, {size: ui.Fraction(1)}},
 			want:   []int{5, 4},
 		},
 		{
 			name:   "weighted fractions use largest remainder rounding",
 			extent: 101,
-			tracks: []axisTrack{{Size: ui.Fraction(7)}, {Size: ui.Fraction(3)}},
+			tracks: []axisTrack{{size: ui.Fraction(7)}, {size: ui.Fraction(3)}},
 			want:   []int{71, 30},
 		},
 		{
 			name:   "fixed is removed before fractions",
 			extent: 99,
-			tracks: []axisTrack{{Size: ui.Cells(40)}, {Size: ui.Fraction(1)}},
+			tracks: []axisTrack{{size: ui.Cells(40)}, {size: ui.Fraction(1)}},
 			want:   []int{40, 59},
 		},
 		{
 			name:   "percentage uses available extent",
 			extent: 100,
-			tracks: []axisTrack{{Size: ui.Percent(50)}, {Size: ui.Percent(50)}},
+			tracks: []axisTrack{{size: ui.Percent(50)}, {size: ui.Percent(50)}},
 			want:   []int{50, 50},
 		},
 		{
 			name:   "fraction gets remainder after fixed and percentage",
 			extent: 100,
-			tracks: []axisTrack{{Size: ui.Percent(30)}, {Size: ui.Cells(20)}, {Size: ui.Fraction(1)}},
+			tracks: []axisTrack{{size: ui.Percent(30)}, {size: ui.Cells(20)}, {size: ui.Fraction(1)}},
 			want:   []int{30, 20, 50},
 		},
 		{
 			name:   "auto uses measured preference",
 			extent: 20,
-			tracks: []axisTrack{{Size: ui.Fraction(1)}, {Size: ui.AutoSize(), Auto: 3, Max: 5}},
+			tracks: []axisTrack{{size: ui.Fraction(1)}, {size: ui.AutoSize(), auto: 3, max: 5}},
 			want:   []int{17, 3},
 		},
 		{
 			name:   "fraction maximum redistributes remainder",
 			extent: 100,
-			tracks: []axisTrack{{Size: ui.Fraction(1), Max: 30}, {Size: ui.Fraction(1)}},
+			tracks: []axisTrack{{size: ui.Fraction(1), max: 30}, {size: ui.Fraction(1)}},
 			want:   []int{30, 70},
 		},
 		{
 			name:   "all capped fractions leave a trailing tail",
 			extent: 100,
-			tracks: []axisTrack{{Size: ui.Fraction(1), Max: 30}, {Size: ui.Fraction(1), Max: 40}},
+			tracks: []axisTrack{{size: ui.Fraction(1), max: 30}, {size: ui.Fraction(1), max: 40}},
 			want:   []int{30, 40},
 		},
 		{
 			name:   "fixed-only underfill leaves a trailing tail",
 			extent: 50,
-			tracks: []axisTrack{{Size: ui.Cells(20)}, {Size: ui.Cells(10)}},
+			tracks: []axisTrack{{size: ui.Cells(20)}, {size: ui.Cells(10)}},
 			want:   []int{20, 10},
 		},
 		{
 			name:   "fraction minimum repins and redistributes",
 			extent: 20,
-			tracks: []axisTrack{{Size: ui.Fraction(1), Min: 15}, {Size: ui.Fraction(1)}},
+			tracks: []axisTrack{{size: ui.Fraction(1), min: 15}, {size: ui.Fraction(1)}},
 			want:   []int{15, 5},
 		},
 		{
 			name:   "overcommit shrinks fractions before percentage and fixed",
 			extent: 100,
 			tracks: []axisTrack{
-				{Size: ui.Percent(50)}, {Size: ui.Cells(20)},
-				{Size: ui.Fraction(1), Min: 30}, {Size: ui.Fraction(1)},
+				{size: ui.Percent(50)}, {size: ui.Cells(20)},
+				{size: ui.Fraction(1), min: 30}, {size: ui.Fraction(1)},
 			},
 			want: []int{50, 20, 30, 0},
 		},
 		{
 			name:   "overcommit shrinks percentage before fixed",
 			extent: 100,
-			tracks: []axisTrack{{Size: ui.Percent(70), Min: 60}, {Size: ui.Cells(50)}},
+			tracks: []axisTrack{{size: ui.Percent(70), min: 60}, {size: ui.Cells(50)}},
 			want:   []int{60, 40},
 		},
 		{
 			name:   "percentage rounding cannot overrun one cell",
 			extent: 1,
-			tracks: []axisTrack{{Size: ui.Percent(50)}, {Size: ui.Percent(50)}, {Size: ui.Percent(50)}},
+			tracks: []axisTrack{{size: ui.Percent(50)}, {size: ui.Percent(50)}, {size: ui.Percent(50)}},
 			want:   []int{0, 0, 1},
 		},
 		{
 			name:   "capped fixed and auto shrink together after fraction and percentage minima",
 			extent: 9,
 			tracks: []axisTrack{
-				{Size: ui.Cells(4), Max: 4}, {Size: ui.AutoSize(), Auto: 10, Max: 4},
-				{Size: ui.Fraction(1), Min: 2}, {Size: ui.Percent(10), Min: 2},
+				{size: ui.Cells(4), max: 4}, {size: ui.AutoSize(), auto: 10, max: 4},
+				{size: ui.Fraction(1), min: 2}, {size: ui.Percent(10), min: 2},
 			},
 			want: []int{2, 3, 2, 2},
 		},
@@ -134,12 +134,12 @@ func BenchmarkAllocateAxis(b *testing.B) {
 			name string
 			pair [2]axisTrack
 		}{
-			{"unconstrained", [2]axisTrack{{Size: ui.Cells(10)}, {Size: ui.Fraction(1)}}},
+			{"unconstrained", [2]axisTrack{{size: ui.Cells(10)}, {size: ui.Fraction(1)}}},
 			// Raising every other fraction above its equal share forces fraction shrink.
-			{"shrink_fraction", [2]axisTrack{{Size: ui.Fraction(1), Min: 25}, {Size: ui.Fraction(1)}}},
-			{"shrink_percent", [2]axisTrack{{Size: ui.Percent(80)}, {Size: ui.Percent(80)}}},
+			{"shrink_fraction", [2]axisTrack{{size: ui.Fraction(1), min: 25}, {size: ui.Fraction(1)}}},
+			{"shrink_percent", [2]axisTrack{{size: ui.Percent(80)}, {size: ui.Percent(80)}}},
 			// No earlier kind can absorb the excess; both fixed and auto must shrink.
-			{"shrink_fixed_auto", [2]axisTrack{{Size: ui.Cells(30)}, {Size: ui.AutoSize(), Auto: 30, Max: 25}}},
+			{"shrink_fixed_auto", [2]axisTrack{{size: ui.Cells(30)}, {size: ui.AutoSize(), auto: 30, max: 25}}},
 		} {
 			b.Run(workload.name+"/tracks="+strconv.Itoa(count), func(b *testing.B) {
 				tracks := make([]axisTrack, count)
@@ -160,7 +160,7 @@ func BenchmarkAllocateAxis(b *testing.B) {
 func TestAllocateAxisReportsImpossibleMinimums(t *testing.T) {
 	t.Parallel()
 
-	_, err := allocateAxis(9, []axisTrack{{Min: 5}, {Min: 5}})
+	_, err := allocateAxis(9, []axisTrack{{min: 5}, {min: 5}})
 	if !errors.Is(err, errLayoutTooSmall) {
 		t.Fatalf("allocateAxis() error = %v, want errLayoutTooSmall", err)
 	}
@@ -169,7 +169,7 @@ func TestAllocateAxisReportsImpossibleMinimums(t *testing.T) {
 func TestAllocateAxisRejectsNegativeExtent(t *testing.T) {
 	t.Parallel()
 
-	_, err := allocateAxis(-1, []axisTrack{{Size: ui.Fraction(1)}})
+	_, err := allocateAxis(-1, []axisTrack{{size: ui.Fraction(1)}})
 	if err == nil || !strings.Contains(err.Error(), "extent must not be negative") {
 		t.Fatalf("allocateAxis() error = %v, want negative extent", err)
 	}
@@ -179,8 +179,8 @@ func TestAllocateAxisIgnoresAutoMeasurementOnOtherSizeKinds(t *testing.T) {
 	t.Parallel()
 
 	got, err := allocateAxis(10, []axisTrack{
-		{Size: ui.Cells(4), Auto: -1},
-		{Size: ui.Fraction(1), Auto: ui.MaxLayoutCells + 1},
+		{size: ui.Cells(4), auto: -1},
+		{size: ui.Fraction(1), auto: ui.MaxLayoutCells + 1},
 	})
 	if err != nil {
 		t.Fatalf("allocateAxis() rejected irrelevant auto measurements: %v", err)
@@ -199,23 +199,23 @@ func TestAllocateAxisDeterministicProperties(t *testing.T) {
 		tracks := make([]axisTrack, 1+random.Intn(6))
 		hasUncappedFraction := false
 		for i := range tracks {
-			track := axisTrack{Min: random.Intn(11), Auto: random.Intn(31)}
+			track := axisTrack{min: random.Intn(11), auto: random.Intn(31)}
 			if random.Intn(3) == 0 {
-				track.Max = track.Min + 1 + random.Intn(31)
+				track.max = track.min + 1 + random.Intn(31)
 			}
 			switch random.Intn(5) {
 			case 0:
-				track.Size = ui.Fraction(1)
-				hasUncappedFraction = hasUncappedFraction || track.Max == 0
+				track.size = ui.Fraction(1)
+				hasUncappedFraction = hasUncappedFraction || track.max == 0
 			case 1:
-				track.Size = ui.Cells(1 + random.Intn(100))
+				track.size = ui.Cells(1 + random.Intn(100))
 			case 2:
-				track.Size = ui.Fraction(1 + random.Intn(10))
-				hasUncappedFraction = hasUncappedFraction || track.Max == 0
+				track.size = ui.Fraction(1 + random.Intn(10))
+				hasUncappedFraction = hasUncappedFraction || track.max == 0
 			case 3:
-				track.Size = ui.Percent(1 + random.Intn(100))
+				track.size = ui.Percent(1 + random.Intn(100))
 			case 4:
-				track.Size = ui.AutoSize()
+				track.size = ui.AutoSize()
 			}
 			tracks[i] = track
 		}
@@ -235,8 +235,8 @@ func TestAllocateAxisDeterministicProperties(t *testing.T) {
 			t.Fatalf("iteration %d: got %d sizes for %d tracks", iteration, len(got), len(tracks))
 		}
 		for i, size := range got {
-			if size < tracks[i].Min || (tracks[i].Max > 0 && size > tracks[i].Max) {
-				t.Fatalf("iteration %d track %d: size %d violates [%d,%d]", iteration, i, size, tracks[i].Min, tracks[i].Max)
+			if size < tracks[i].min || (tracks[i].max > 0 && size > tracks[i].max) {
+				t.Fatalf("iteration %d track %d: size %d violates [%d,%d]", iteration, i, size, tracks[i].min, tracks[i].max)
 			}
 		}
 		used := sumInts(got)

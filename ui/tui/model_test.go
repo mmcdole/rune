@@ -29,7 +29,7 @@ func TestTerminalStateIsDeclaredOnInitialView(t *testing.T) {
 func TestMouseModeFollowsRuntimeConfig(t *testing.T) {
 	m := newModel(make(chan ui.UIEvent, 1))
 
-	next, _ := m.Update(updateConfigMsg{Mouse: true})
+	next, _ := m.Update(ui.Config{Mouse: true})
 	m = next.(*model)
 	view := m.View()
 	if !view.AltScreen {
@@ -39,7 +39,7 @@ func TestMouseModeFollowsRuntimeConfig(t *testing.T) {
 		t.Fatalf("enabled mouse mode = %v, want cell motion", view.MouseMode)
 	}
 
-	next, _ = m.Update(updateConfigMsg{Mouse: false})
+	next, _ = m.Update(ui.Config{Mouse: false})
 	m = next.(*model)
 	view = m.View()
 	if !view.AltScreen {
@@ -59,14 +59,14 @@ func TestKeyboardEnhancementsFollowNumpadConfig(t *testing.T) {
 		t.Fatal("numpad-off view enables enhanced key mode")
 	}
 
-	next, _ := m.Update(updateConfigMsg{Numpad: true})
+	next, _ := m.Update(ui.Config{Numpad: true})
 	m = next.(*model)
 	ke := m.View().KeyboardEnhancements
 	if !ke.ReportAllKeysAsEscapeCodes || !ke.ReportAssociatedText {
 		t.Fatalf("numpad-on view enhancements = %+v, want all keys as escape codes with associated text", ke)
 	}
 
-	next, _ = m.Update(updateConfigMsg{Numpad: false})
+	next, _ = m.Update(ui.Config{Numpad: false})
 	m = next.(*model)
 	if ke := m.View().KeyboardEnhancements; ke.ReportAllKeysAsEscapeCodes || ke.ReportAssociatedText {
 		t.Fatal("numpad-off view still enables enhanced key mode")
@@ -74,25 +74,25 @@ func TestKeyboardEnhancementsFollowNumpadConfig(t *testing.T) {
 }
 
 // TestMouseWheelScrollsOutputWindow verifies wheel events scroll the output
-// output window - the reason the terminal mouse is captured at all.
+// window - the reason the terminal mouse is captured at all.
 func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	m := newTestModel(t)
-	next, _ := m.Update(updateConfigMsg{Mouse: true})
+	next, _ := m.Update(ui.Config{Mouse: true})
 	m = next.(*model)
 
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("expected output window to start at bottom")
 	}
-	liveBottom := m.output.SaveScroll().BottomSeq
+	liveBottom := m.output.saveScroll().bottomSeq
 
 	wheelUp := tea.MouseWheelMsg{Button: tea.MouseWheelUp}
 	next, _ = m.Update(wheelUp)
 	m = next.(*model)
 
-	if m.output.Live() {
+	if m.output.live {
 		t.Fatal("wheel up did not scroll the output window")
 	}
-	if got := liveBottom - m.output.SaveScroll().BottomSeq; got != wheelScrollLines {
+	if got := liveBottom - m.output.saveScroll().bottomSeq; got != wheelScrollLines {
 		t.Fatalf("wheel up scrolled %d lines, want %d", got, wheelScrollLines)
 	}
 
@@ -101,7 +101,7 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 	next, _ = m.Update(wheelDown)
 	m = next.(*model)
 
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("wheel down did not scroll back to bottom")
 	}
 }
@@ -110,14 +110,14 @@ func TestMouseWheelScrollsOutputWindow(t *testing.T) {
 // disturb the output window.
 func TestMouseNonWheelEventsIgnored(t *testing.T) {
 	m := newTestModel(t)
-	next, _ := m.Update(updateConfigMsg{Mouse: true})
+	next, _ := m.Update(ui.Config{Mouse: true})
 	m = next.(*model)
 
 	click := tea.MouseClickMsg{Button: tea.MouseLeft}
 	next, _ = m.Update(click)
 	m = next.(*model)
 
-	if !m.output.Live() {
+	if !m.output.live {
 		t.Fatal("non-wheel mouse event moved the output window")
 	}
 }

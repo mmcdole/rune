@@ -48,38 +48,6 @@ func (m *model) renderIfDue() tea.Cmd {
 	return tea.Tick(m.renderInterval, func(time.Time) tea.Msg { return renderTick{} })
 }
 
-// View implements tea.Model, returning the prepared screen and terminal options.
-func (m *model) View() tea.View {
-	view := tea.View{AltScreen: true}
-	if m.mouseEnabled {
-		view.MouseMode = tea.MouseModeCellMotion
-	}
-	if m.numpadMode {
-		// The default kitty disambiguation flag reports NumLock-on keypad
-		// digits as plain text, indistinguishable from the number row.
-		view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
-		view.KeyboardEnhancements.ReportAssociatedText = true
-	}
-	if !m.initialized {
-		view.Content = "Loading..."
-		return view
-	}
-	if m.width <= 0 || m.height <= 0 {
-		return view
-	}
-
-	view.Content = m.screen
-	return view
-}
-
-// newCanvas returns a blank cell grid. A ScreenBuffer renders every cell, so
-// the rendered block is exactly its size with no trimming to undo.
-func newCanvas(width, height int) uv.ScreenBuffer {
-	canvas := uv.NewScreenBuffer(width, height)
-	canvas.Method = ansi.GraphemeWidth
-	return canvas
-}
-
 // render draws leaf content, resolved borders, and their labels.
 // renderIfDue decides when and owns the dirty flag.
 func (m *model) render() {
@@ -103,7 +71,7 @@ func (m *model) render() {
 	canvas := m.canvas
 	for _, leaf := range plan.leaves {
 		if !leaf.content.Empty() {
-			drawStyled(canvas, leaf.widget.View(), leaf.content)
+			drawStyled(canvas, leaf.widget.view(), leaf.content)
 		}
 	}
 
@@ -114,14 +82,24 @@ func (m *model) render() {
 	m.screen = canvas.Render()
 }
 
+// newCanvas returns a blank cell grid. A ScreenBuffer renders every cell, so
+// the rendered block is exactly its size with no trimming to undo.
+func newCanvas(width, height int) uv.ScreenBuffer {
+	canvas := uv.NewScreenBuffer(width, height)
+	canvas.Method = ansi.GraphemeWidth
+	return canvas
+}
+
 // drawLabels fetches current pane titles and input labels after borders have
 // been restored. Label-only changes do not need a new layout plan.
+// Pane titles are drawn before input labels so input key hints and status
+// take precedence whenever a pane and the input share a border.
 func (m *model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 	for _, leaf := range plan.leaves {
 		if leaf.node.Type != ui.LayoutTypePane || leaf.edges&borderTop == 0 {
 			continue
 		}
-		title := leaf.widget.(namedPane).Title()
+		title := leaf.widget.(*pane).title()
 		if leaf.node.Title != nil {
 			title = *leaf.node.Title
 		}
@@ -136,35 +114,21 @@ func (m *model) drawLabels(canvas uv.ScreenBuffer, plan layoutPlan) {
 			right--
 		}
 		title = " " + runetext.VisualizeTerminalControls(title, false) + " "
-		drawLabel(canvas, plan.borders, m.styles.PaneHeader.Render(title), left, right, leaf.outer.Min.Y)
+		drawLabel(canvas, plan.borders, m.styles.paneHeader.Render(title), left, right, leaf.outer.Min.Y)
 	}
 	for _, leaf := range plan.leaves {
 		if leaf.widget != m.input || leaf.content.Empty() {
 			continue
 		}
-		for _, label := range m.input.Labels() {
-			if (label.Position.Y < 0 && leaf.edges&borderTop == 0) ||
-				(label.Position.Y >= leaf.content.Dy() && leaf.edges&borderBottom == 0) {
+		for _, lbl := range m.input.labels() {
+			if (lbl.position.Y < 0 && leaf.edges&borderTop == 0) ||
+				(lbl.position.Y >= leaf.content.Dy() && leaf.edges&borderBottom == 0) {
 				continue
 			}
-			position := label.Position.Add(leaf.content.Min)
-			drawLabel(canvas, plan.borders, label.Text, position.X, leaf.outer.Max.X, position.Y)
+			position := lbl.position.Add(leaf.content.Min)
+			drawLabel(canvas, plan.borders, lbl.text, position.X, leaf.outer.Max.X, position.Y)
 		}
 	}
-}
-
-func drawStyled(canvas uv.ScreenBuffer, content string, rect image.Rectangle) {
-	rect = rect.Intersect(canvas.Bounds())
-	if rect.Empty() {
-		return
-	}
-	uv.NewStyledString(content).Draw(canvas, rect)
-}
-
-func styledCell(rendered string) *uv.Cell {
-	canvas := newCanvas(1, 1)
-	drawStyled(canvas, rendered, canvas.Bounds())
-	return canvas.CellAt(0, 0)
 }
 
 // Labels cover only their text cells, never the remaining rule or a junction.
@@ -180,4 +144,12 @@ func drawLabel(canvas uv.ScreenBuffer, borders borderGrid, label string, left, r
 	}
 	label = ansi.Truncate(label, right-left, "")
 	drawStyled(canvas, label, image.Rect(left, y, left+ansi.StringWidth(label), y+1))
+}
+
+func drawStyled(canvas uv.ScreenBuffer, content string, rect image.Rectangle) {
+	rect = rect.Intersect(canvas.Bounds())
+	if rect.Empty() {
+		return
+	}
+	uv.NewStyledString(content).Draw(canvas, rect)
 }

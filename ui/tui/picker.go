@@ -1,66 +1,74 @@
 package tui
 
 import (
+	"cmp"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
 
-// pickerConfig holds picker configuration.
-type pickerConfig struct {
-	MaxVisible int
-	Header     string
-}
-
 // picker is a fuzzy-filtering selector for PickerItems.
 type picker struct {
-	items     []ui.PickerItem
-	filtered  []ui.PickerItem
-	matches   []fuzzyMatch
-	query     string
-	selected  int
-	scrollOff int
-	config    pickerConfig
-	styles    styleSet
-	matchDesc bool // fuzzy-match descriptions too
+	items      []ui.PickerItem
+	filtered   []ui.PickerItem
+	matches    []fuzzyMatch
+	query      string
+	matchDesc  bool
+	selected   int
+	scrollOff  int
+	maxVisible int
+	header     string
+	styles     styleSet
+}
+
+// fuzzyMatch represents a scored fuzzy match result.
+type fuzzyMatch struct {
+	index     int   // Original index in input slice
+	score     int   // Match quality (higher = better)
+	positions []int // Matched character positions (for highlighting)
 }
 
 // newPicker creates a new picker.
-func newPicker(config pickerConfig, styles styleSet) *picker {
-	if config.MaxVisible == 0 {
-		config.MaxVisible = 10
+func newPicker(maxVisible int, styles styleSet) *picker {
+	if maxVisible <= 0 {
+		maxVisible = 10
 	}
 	return &picker{
-		config: config,
-		styles: styles,
+		maxVisible: maxVisible,
+		styles:     styles,
 	}
 }
 
-// SetItems sets the items to filter.
-func (p *picker) SetItems(items []ui.PickerItem) {
+func (p *picker) setItems(items []ui.PickerItem, matchDesc bool) {
 	p.items = items
-	p.Reset()
+	p.matchDesc = matchDesc
+	p.reset()
 }
 
-// SetHeader updates the header text.
-func (p *picker) SetHeader(header string) {
-	p.config.Header = header
+func (p *picker) setHeader(header string) {
+	p.header = header
 }
 
-// Query returns the current filter query.
-func (p *picker) Query() string {
-	return p.query
+// typeText appends text to the query and refilters.
+func (p *picker) typeText(s string) {
+	p.filter(p.query + s)
 }
 
-// filterValue returns the string an item is fuzzy-matched against.
-func filterValue(item ui.PickerItem, matchDesc bool) string {
-	if matchDesc && item.Description != "" {
-		return item.Text + " " + item.Description
+// backspace deletes the last rune of the query and refilters.
+func (p *picker) backspace() {
+	if p.query == "" {
+		return
 	}
-	return item.Text
+	_, sz := utf8.DecodeLastRuneInString(p.query)
+	p.filter(p.query[:len(p.query)-sz])
 }
 
-// Filter updates the filtered list based on query.
-func (p *picker) Filter(query string) {
+// filter updates the filtered list based on query.
+func (p *picker) filter(query string) {
 	p.query = query
 
 	if query == "" {
@@ -74,7 +82,7 @@ func (p *picker) Filter(query string) {
 
 	searchStrings := make([]string, len(p.items))
 	for i, item := range p.items {
-		searchStrings[i] = filterValue(item, p.matchDesc)
+		searchStrings[i] = p.filterValue(item)
 	}
 
 	rawMatches := fuzzyFilter(query, searchStrings)
@@ -82,7 +90,7 @@ func (p *picker) Filter(query string) {
 	p.filtered = make([]ui.PickerItem, len(rawMatches))
 	p.matches = rawMatches
 	for i, match := range rawMatches {
-		p.filtered[i] = p.items[match.Index]
+		p.filtered[i] = p.items[match.index]
 	}
 
 	if p.selected >= len(p.filtered) {
@@ -92,8 +100,8 @@ func (p *picker) Filter(query string) {
 	p.adjustScroll()
 }
 
-// SelectUp moves selection up with wraparound.
-func (p *picker) SelectUp() {
+// selectUp moves selection up with wraparound.
+func (p *picker) selectUp() {
 	if len(p.filtered) == 0 {
 		return
 	}
@@ -104,8 +112,8 @@ func (p *picker) SelectUp() {
 	p.adjustScroll()
 }
 
-// SelectDown moves selection down with wraparound.
-func (p *picker) SelectDown() {
+// selectDown moves selection down with wraparound.
+func (p *picker) selectDown() {
 	if len(p.filtered) == 0 {
 		return
 	}
@@ -116,16 +124,7 @@ func (p *picker) SelectDown() {
 	p.adjustScroll()
 }
 
-func (p *picker) adjustScroll() {
-	if p.selected < p.scrollOff {
-		p.scrollOff = p.selected
-	} else if p.selected >= p.scrollOff+p.config.MaxVisible {
-		p.scrollOff = p.selected - p.config.MaxVisible + 1
-	}
-}
-
-// Reset clears the picker state.
-func (p *picker) Reset() {
+func (p *picker) reset() {
 	p.query = ""
 	p.filtered = p.items
 	p.matches = nil
@@ -133,8 +132,8 @@ func (p *picker) Reset() {
 	p.scrollOff = 0
 }
 
-// Selected returns the currently selected item.
-func (p *picker) Selected() (ui.PickerItem, bool) {
+// selectedItem returns the currently selected item.
+func (p *picker) selectedItem() (ui.PickerItem, bool) {
 	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {
 		return ui.PickerItem{}, false
 	}
@@ -143,7 +142,7 @@ func (p *picker) Selected() (ui.PickerItem, bool) {
 
 // resultHeight excludes the query and decoration owned by the input widget.
 func (p *picker) resultHeight() int {
-	return max(1, min(len(p.filtered), p.config.MaxVisible))
+	return max(1, min(len(p.filtered), p.maxVisible))
 }
 
 func (p *picker) resultRows(width, height int) []string {
@@ -152,7 +151,7 @@ func (p *picker) resultRows(width, height int) []string {
 	}
 	rows := make([]string, height)
 	if len(p.filtered) == 0 {
-		rows[0] = clipRow(p.styles.Muted.Render("  No matches"), width)
+		rows[0] = clipRow(p.styles.muted.Render("  No matches"), width)
 		return rows
 	}
 	visible := min(height, len(p.filtered))
@@ -161,7 +160,7 @@ func (p *picker) resultRows(width, height int) []string {
 		index := start + n
 		var positions []int
 		if index < len(p.matches) {
-			positions = p.matches[index].Positions
+			positions = p.matches[index].positions
 		}
 		rows[n] = p.renderItem(p.filtered[index], width, index == p.selected, positions)
 	}
@@ -169,8 +168,22 @@ func (p *picker) resultRows(width, height int) []string {
 }
 
 func (p *picker) queryLine(width int) string {
-	field, _ := queryField(p.styles.Muted, text.VisualizeTerminalControls(p.config.Header, false), p.query, width)
+	field, _ := queryField(p.styles.muted, text.VisualizeTerminalControls(p.header, false), p.query, width)
 	return field
+}
+
+// --- Helpers and fuzzy matching ---
+
+// filterValue returns the string an item is fuzzy-matched against.
+func (p *picker) filterValue(item ui.PickerItem) string {
+	if p.matchDesc && item.Description != "" {
+		return item.Text + " " + item.Description
+	}
+	return item.Text
+}
+
+func (p *picker) adjustScroll() {
+	p.scrollOff = visibleStart(p.scrollOff, p.selected, p.maxVisible, len(p.filtered))
 }
 
 func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matches []int) string {
@@ -200,5 +213,159 @@ func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matche
 			row.write(string(r), p.matchDesc && matchSet[descOffset+idx])
 		}
 	}
-	return row.String(width)
+	return row.render(width)
+}
+
+// fuzzyFilter filters and ranks items by fuzzy match quality against pattern.
+// Returns matches sorted by score (best first).
+//
+// Pattern is split on spaces - each term must match (AND logic), but order doesn't matter.
+// This matches fzf behavior: "test this" matches "this is a test".
+func fuzzyFilter(pattern string, items []string) []fuzzyMatch {
+	// Split pattern into terms (fzf-style: space separates AND terms)
+	terms := strings.Fields(pattern)
+
+	var matches []fuzzyMatch
+	for i, item := range items {
+		score, positions := fuzzyScoreMulti(terms, item)
+		if score > 0 {
+			matches = append(matches, fuzzyMatch{
+				index:     i,
+				score:     score,
+				positions: positions,
+			})
+		}
+	}
+
+	// Sort by score descending, then by original index for stability
+	slices.SortStableFunc(matches, func(a, b fuzzyMatch) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.index, b.index)
+	})
+
+	return matches
+}
+
+// fuzzyScoreMulti scores text against multiple terms (AND logic).
+// All terms must match for a positive score.
+func fuzzyScoreMulti(terms []string, text string) (int, []int) {
+	if len(terms) == 0 {
+		return 0, nil
+	}
+
+	// Single term - use regular scoring
+	if len(terms) == 1 {
+		return fuzzyScore(terms[0], text)
+	}
+
+	// Multiple terms - all must match
+	totalScore := 0
+	var allPositions []int
+	positionSet := make(map[int]bool) // Avoid duplicate positions
+
+	for _, term := range terms {
+		score, positions := fuzzyScore(term, text)
+		if score == 0 {
+			return 0, nil // Term didn't match - fail
+		}
+		totalScore += score
+		for _, p := range positions {
+			if !positionSet[p] {
+				positionSet[p] = true
+				allPositions = append(allPositions, p)
+			}
+		}
+	}
+
+	// Sort positions for consistent highlighting
+	slices.Sort(allPositions)
+
+	return totalScore, allPositions
+}
+
+// fuzzyScore computes a fuzzy match score for pattern against text.
+// Returns (score, positions). Score of 0 means no match.
+// Higher scores indicate better matches.
+//
+// Uses fzf-style algorithm: forward scan to verify match exists,
+// then backward scan to find the tightest cluster of matches.
+func fuzzyScore(pattern, text string) (int, []int) {
+	if pattern == "" || text == "" {
+		return 0, nil
+	}
+
+	patternLower := strings.ToLower(pattern)
+	textLower := strings.ToLower(text)
+	textRunes := []rune(text)
+	textLowerRunes := []rune(textLower)
+	patternRunes := []rune(patternLower)
+
+	// Phase 1: Forward scan - verify all pattern chars exist in order
+	// Find the LAST position where full pattern can match
+	pIdx := 0
+	endIdx := -1
+	for i := 0; i < len(textLowerRunes) && pIdx < len(patternRunes); i++ {
+		if textLowerRunes[i] == patternRunes[pIdx] {
+			endIdx = i
+			pIdx++
+		}
+	}
+
+	// Pattern didn't fully match
+	if pIdx < len(patternRunes) {
+		return 0, nil
+	}
+
+	// Phase 2: Backward scan - find tightest match ending at endIdx
+	// This finds the shortest substring containing all pattern chars
+	positions := make([]int, len(patternRunes))
+	pIdx = len(patternRunes) - 1
+	for i := endIdx; i >= 0 && pIdx >= 0; i-- {
+		if textLowerRunes[i] == patternRunes[pIdx] {
+			positions[pIdx] = i
+			pIdx--
+		}
+	}
+
+	// Phase 3: Score the match
+	score := 0
+	firstPos := positions[0]
+
+	// Big bonus for match starting early in the string
+	// This heavily favors command name matches over description matches
+	score += max(0, 50-firstPos*3)
+
+	for i, pos := range positions {
+		// Boundary bonuses
+		if pos == 0 {
+			score += 16 // Start of string
+		} else {
+			prevChar := textRunes[pos-1]
+			if prevChar == ' ' || prevChar == '/' || prevChar == '_' || prevChar == '-' || prevChar == '.' {
+				score += 8 // Word boundary
+			} else if unicode.IsLower(prevChar) && unicode.IsUpper(textRunes[pos]) {
+				score += 7 // CamelCase boundary
+			}
+		}
+
+		// Consecutive match bonus
+		if i > 0 && positions[i] == positions[i-1]+1 {
+			score += 8
+		}
+
+		// Gap penalty
+		if i > 0 && positions[i] > positions[i-1]+1 {
+			gap := positions[i] - positions[i-1] - 1
+			score -= 3 + gap // Gap start + extension
+		}
+	}
+
+	// Ensure minimum score of 1 for valid matches
+	if score <= 0 {
+		score = 1
+	}
+
+	return score, positions
 }
