@@ -27,7 +27,7 @@ func corpusSeeds(f *testing.F) [][]byte {
 
 // parserTrace renders parser output in a chunking-independent form: adjacent
 // data events merge, every other event is printed in order.
-func parserTrace(feed func(p *Parser) []TelnetEvent) string {
+func parserTrace(feed func(p *Parser) ([]telnetEvent, []byte, bool)) string {
 	p := NewParser()
 	var out bytes.Buffer
 	var data []byte
@@ -37,15 +37,19 @@ func parserTrace(feed func(p *Parser) []TelnetEvent) string {
 			data = nil
 		}
 	}
-	for _, ev := range feed(p) {
-		if ev.Kind == TelnetEventData {
-			data = append(data, ev.Data...)
+	evs, mccpRest, startMCCP := feed(p)
+	for _, ev := range evs {
+		if ev.kind == telnetEventData {
+			data = append(data, ev.data...)
 			continue
 		}
 		flush()
-		fmt.Fprintf(&out, "%d %d %d %q\n", ev.Kind, ev.Command, ev.Option, ev.Data)
+		fmt.Fprintf(&out, "%d %d %d %q\n", ev.kind, ev.command, ev.option, ev.data)
 	}
 	flush()
+	if startMCCP {
+		fmt.Fprintf(&out, "mccp %q\n", mccpRest)
+	}
 	fmt.Fprintf(&out, "buffered %q discarding %v\n", p.buffer, p.discarding)
 	return out.String()
 }
@@ -58,21 +62,32 @@ func FuzzParserChunking(f *testing.F) {
 	for _, seed := range corpusSeeds(f) {
 		f.Add(seed, uint16(len(seed)/3), uint16(len(seed)/2))
 	}
-	f.Add([]byte{CmdIAC, CmdSB, OptGMCP, 'a', CmdIAC, CmdIAC, CmdSE, 'b', CmdIAC, CmdSE, 'c'}, uint16(5), uint16(7))
+	f.Add([]byte{cmdIAC, cmdSB, optGMCP, 'a', cmdIAC, cmdIAC, cmdSE, 'b', cmdIAC, cmdSE, 'c'}, uint16(5), uint16(7))
 	f.Fuzz(func(t *testing.T, data []byte, a, b uint16) {
 		i, j := int(a)%(len(data)+1), int(b)%(len(data)+1)
 		if i > j {
 			i, j = j, i
 		}
-		whole := parserTrace(func(p *Parser) []TelnetEvent {
-			return append([]TelnetEvent(nil), p.Receive(bytes.Clone(data))...)
+		whole := parserTrace(func(p *Parser) ([]telnetEvent, []byte, bool) {
+			evs, rest, startMCCP := p.receive(bytes.Clone(data))
+			return append([]telnetEvent(nil), evs...), rest, startMCCP
 		})
-		split := parserTrace(func(p *Parser) []TelnetEvent {
-			var evs []TelnetEvent
-			for _, part := range [][]byte{data[:i], data[i:j], data[j:]} {
-				evs = append(evs, p.Receive(bytes.Clone(part))...)
+		split := parserTrace(func(p *Parser) ([]telnetEvent, []byte, bool) {
+			var evs []telnetEvent
+			parts := [][]byte{data[:i], data[i:j], data[j:]}
+			for idx, part := range parts {
+				partEvs, rest, startMCCP := p.receive(bytes.Clone(part))
+				evs = append(evs, partEvs...)
+				if startMCCP {
+					var mccpRest []byte
+					mccpRest = append(mccpRest, rest...)
+					for _, tail := range parts[idx+1:] {
+						mccpRest = append(mccpRest, tail...)
+					}
+					return evs, mccpRest, true
+				}
 			}
-			return evs
+			return evs, nil, false
 		})
 		if whole != split {
 			t.Fatalf("split at %d,%d changed parser output\nwhole:\n%s\nsplit:\n%s", i, j, whole, split)
@@ -92,7 +107,7 @@ func BenchmarkParserReceive(b *testing.B) {
 	for b.Loop() {
 		p := NewParser()
 		for off := 0; off < len(data); off += 1460 {
-			p.Receive(data[off:min(len(data), off+1460)])
+			p.receive(data[off:min(len(data), off+1460)])
 		}
 	}
 }
@@ -108,9 +123,9 @@ func BenchmarkParserUnterminatedSubnegotiation(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				p := NewParser()
-				p.Receive([]byte{CmdIAC, CmdSB, OptGMCP})
+				p.receive([]byte{cmdIAC, cmdSB, optGMCP})
 				for range total / len(chunk) {
-					if evs := p.Receive(chunk); len(evs) != 0 {
+					if evs, _, _ := p.receive(chunk); len(evs) != 0 {
 						b.Fatal("unterminated subnegotiation produced events")
 					}
 				}

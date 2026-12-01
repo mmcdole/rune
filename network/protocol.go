@@ -5,6 +5,31 @@ import (
 	"strings"
 )
 
+// InboundKind identifies a message produced by a transport connection.
+type InboundKind uint8
+
+const (
+	// InboundBatch carries the Session-facing events from one parser call. The
+	// event slice keeps the order in which bytes appeared on the wire.
+	InboundBatch InboundKind = iota
+	// InboundDisconnect reports that the connection can no longer be read.
+	InboundDisconnect
+)
+
+// EventBatch owns the Session-facing events from one parser call.
+type EventBatch struct {
+	secure bool
+	events []telnetEvent
+}
+
+// Inbound is one transport message to Session: an event batch or a
+// disconnect, tagged with the connection that produced it.
+type Inbound struct {
+	Kind         InboundKind
+	ConnectionID uint64
+	Batch        EventBatch
+}
+
 // EffectKind identifies one ordered consequence of a Telnet event.
 type EffectKind uint8
 
@@ -37,7 +62,11 @@ type Effect struct {
 // callback handling one effect observes negotiation state exactly as of that
 // point in wire order - never state from later in the batch.
 type Protocol struct {
-	handshake  *handshake
+	secure     bool
+	width      int
+	height     int
+	ttypeIndex int
+	nawsActive bool
 	gmcpLocal  bool
 	gmcpRemote bool
 	localEcho  bool
@@ -50,7 +79,8 @@ type Protocol struct {
 // event does.
 func NewProtocol(width, height int) *Protocol {
 	return &Protocol{
-		handshake: newHandshake(width, height),
+		width:     width,
+		height:    height,
 		localEcho: true,
 	}
 }
@@ -59,31 +89,28 @@ func NewProtocol(width, height int) *Protocol {
 // synchronously for each externally visible effect. Returning false from emit
 // stops the batch, allowing Session to abandon stale or failed connections.
 func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
-	p.handshake.setSecure(batch.Secure)
+	p.secure = batch.secure
 
-	for _, event := range batch.Events {
-		switch event.Kind {
-		case TelnetEventSendFrame:
-			if !emit(Effect{Kind: EffectSendFrame, Data: event.Data}) {
+	for _, event := range batch.events {
+		switch event.kind {
+		case telnetEventSendFrame:
+			if !emit(Effect{Kind: EffectSendFrame, Data: event.data}) {
 				return false
 			}
 
-		case TelnetEventData:
-			if !emit(Effect{Kind: EffectServerData, Data: event.Data}) {
+		case telnetEventData:
+			if !emit(Effect{Kind: EffectServerData, Data: event.data}) {
 				return false
 			}
 
-		case TelnetEventIAC:
-			if event.Command != CmdGA && event.Command != CmdEOR {
-				continue
-			}
+		case telnetEventIAC:
 			if !emit(Effect{Kind: EffectPromptBoundary}) {
 				return false
 			}
 
-		case TelnetEventNegotiation:
-			gmcpJustEnabled := p.applyNegotiation(event.Command, event.Option)
-			if frame := p.handshake.onNegotiation(event.Command, event.Option); frame != nil {
+		case telnetEventNegotiation:
+			frame, gmcpJustEnabled := p.applyNegotiation(event.command, event.option)
+			if frame != nil {
 				if !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
 					return false
 				}
@@ -94,21 +121,26 @@ func (p *Protocol) Process(batch EventBatch, emit func(Effect) bool) bool {
 				}
 			}
 
-		case TelnetEventSubnegotiation:
-			if event.Option == OptGMCP {
+		case telnetEventSubnegotiation:
+			var frame []byte
+			switch event.option {
+			case optGMCP:
 				if !p.GMCPActive() {
 					continue
 				}
-				pkg, payload := splitGMCP(event.Data)
+				pkg, payload := splitGMCP(event.data)
 				if pkg != "" && !emit(Effect{Kind: EffectGMCPMessage, Package: pkg, Payload: payload}) {
 					return false
 				}
-				continue
+			case optTTYPE:
+				frame = p.ttypeReply(event.data)
+			case optCharset:
+				frame = charsetReply(event.data)
+			case optNewEnviron:
+				frame = p.environReply(event.data)
 			}
-			if frame := p.handshake.onSubnegotiation(event.Option, event.Data); frame != nil {
-				if !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
-					return false
-				}
+			if frame != nil && !emit(Effect{Kind: EffectSendFrame, Data: frame}) {
+				return false
 			}
 		}
 	}
@@ -134,44 +166,64 @@ func (p *Protocol) GMCPFrame(pkg, data string) ([]byte, error) {
 	if data != "" {
 		payload += " " + data
 	}
-	return subnegFrame(OptGMCP, []byte(payload)), nil
+	return subnegFrame(optGMCP, []byte(payload)), nil
 }
 
 // SetWindowSize records the terminal size and returns a NAWS report when the
 // server has enabled that option.
 func (p *Protocol) SetWindowSize(width, height int) []byte {
-	return p.handshake.setWindowSize(width, height)
+	p.width, p.height = width, height
+	if !p.nawsActive {
+		return nil
+	}
+	return p.nawsFrame()
 }
 
-func (p *Protocol) applyNegotiation(command, option byte) (gmcpJustEnabled bool) {
-	wasGMCPActive := p.GMCPActive()
+func (p *Protocol) applyNegotiation(command, option byte) (frame []byte, gmcpJustEnabled bool) {
 	switch option {
-	case OptEcho:
+	case optEcho:
 		switch command {
-		case CmdWILL:
+		case cmdWILL:
 			p.localEcho = false
-		case CmdWONT:
+		case cmdWONT:
 			p.localEcho = true
 		}
 
-	case OptGMCP:
+	case optGMCP:
+		wasActive := p.GMCPActive()
 		switch command {
-		case CmdWILL:
+		case cmdWILL:
 			p.gmcpRemote = true
-		case CmdWONT:
+		case cmdWONT:
 			p.gmcpRemote = false
-		case CmdDO:
+		case cmdDO:
 			p.gmcpLocal = true
-		case CmdDONT:
+		case cmdDONT:
 			p.gmcpLocal = false
 		}
+		return nil, !wasActive && p.GMCPActive()
+
+	case optNAWS:
+		switch command {
+		case cmdDO:
+			p.nawsActive = true
+			return p.nawsFrame(), false
+		case cmdDONT:
+			p.nawsActive = false
+		}
 	}
-	return option == OptGMCP && !wasGMCPActive && p.GMCPActive()
+	return nil, false
 }
 
 // splitGMCP separates "Package.SubPackage <json>" into the package
 // name and the raw JSON payload (which may be empty).
 func splitGMCP(data []byte) (pkg, payload string) {
-	pkg, payload, _ = strings.Cut(strings.TrimSpace(string(data)), " ")
-	return pkg, strings.TrimSpace(payload)
+	msg := strings.TrimSpace(string(data))
+	if msg == "" {
+		return "", ""
+	}
+	if i := strings.IndexByte(msg, ' '); i >= 0 {
+		return msg[:i], strings.TrimSpace(msg[i+1:])
+	}
+	return msg, ""
 }

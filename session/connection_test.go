@@ -157,10 +157,10 @@ func TestStaleInboundBatchCannotChangeCurrentConnection(t *testing.T) {
 	serverData(s, "new Username:")
 	uiMock.drainPrompts()
 
-	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: network.EventBatch{Events: []network.TelnetEvent{
-		{Kind: network.TelnetEventData, Data: []byte("old")},
-		{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-	}}})
+	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: network.BatchOf(
+		network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("old")},
+		network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
+	)})
 	if got := s.partialLine.peek(); got != "new Username:" {
 		t.Fatalf("stale facts changed partial line to %q", got)
 	}
@@ -178,10 +178,10 @@ func TestRequiredProtocolReplyFailureDisconnectsAndStopsBatch(t *testing.T) {
 	s.handleInbound(network.Inbound{
 		Kind:         network.InboundBatch,
 		ConnectionID: connectionID,
-		Batch: network.EventBatch{Events: []network.TelnetEvent{
-			{Kind: network.TelnetEventSendFrame, Data: []byte{network.CmdIAC, network.CmdDO, network.OptEcho}},
-			{Kind: network.TelnetEventData, Data: []byte("must not print\r\n")},
-		}},
+		Batch: network.BatchOf(
+			network.TelnetEvent{Kind: network.TelnetEventSendFrame, Data: []byte{network.CmdIAC, network.CmdDO, network.OptEcho}},
+			network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("must not print\r\n")},
+		),
 	})
 
 	if s.connectionID == connectionID || s.clientState.Connected {

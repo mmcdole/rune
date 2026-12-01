@@ -6,62 +6,62 @@ import "bytes"
 
 // Telnet command codes.
 const (
-	CmdIAC  byte = 255 // Interpret As Command
-	CmdWILL byte = 251 // Will use option
-	CmdWONT byte = 252 // Won't use option
-	CmdDO   byte = 253 // Do use option
-	CmdDONT byte = 254 // Don't use option
-	CmdNOP  byte = 241 // No operation
-	CmdDM   byte = 242 // Data mark
-	CmdAYT  byte = 246 // Are you there
-	CmdSB   byte = 250 // Subnegotiation begin
-	CmdSE   byte = 240 // Subnegotiation end
-	CmdIS   byte = 0   // Subnegotiation IS
-	CmdSEND byte = 1   // Subnegotiation SEND
-	CmdGA   byte = 249 // Go ahead
-	CmdEOR  byte = 239 // End of record
+	cmdIAC  byte = 255 // Interpret As Command
+	cmdWILL byte = 251 // Will use option
+	cmdWONT byte = 252 // Won't use option
+	cmdDO   byte = 253 // Do use option
+	cmdDONT byte = 254 // Don't use option
+	cmdSB   byte = 250 // Subnegotiation begin
+	cmdSE   byte = 240 // Subnegotiation end
+	cmdIS   byte = 0   // Subnegotiation IS
+	cmdSEND byte = 1   // Subnegotiation SEND
+	cmdGA   byte = 249 // Go ahead
+	cmdEOR  byte = 239 // End of record
 )
 
 // Telnet option codes.
 const (
-	OptEcho       byte = 1
-	OptSGA        byte = 3 // Suppress Go Ahead
-	OptTTYPE      byte = 24
-	OptEOR        byte = 25
-	OptNAWS       byte = 31
-	OptLinemode   byte = 34
-	OptNewEnviron byte = 39
-	OptCharset    byte = 42
-	OptMSSP       byte = 70
-	OptMCCP2      byte = 86
-	OptMCCP3      byte = 87
-	OptZMP        byte = 93
-	OptGMCP       byte = 201
+	optEcho       byte = 1
+	optSGA        byte = 3 // Suppress Go Ahead
+	optTTYPE      byte = 24
+	optEOR        byte = 25
+	optNAWS       byte = 31
+	optLinemode   byte = 34
+	optNewEnviron byte = 39
+	optCharset    byte = 42
+	optMSSP       byte = 70
+	optMCCP2      byte = 86
+	optMCCP3      byte = 87
+	optZMP        byte = 93
+	optGMCP       byte = 201
 )
 
-// TelnetEventKind represents the type of telnet event.
-type TelnetEventKind int
+// maxSubnegotiation bounds one buffered IAC SB ... IAC SE. Real payloads,
+// including large GMCP room and map messages, are far smaller. Past the cap
+// the parser stops buffering and skips to the closing IAC SE, so an oversized
+// or unterminated subnegotiation costs no memory and never leaks its payload
+// into game text.
+const maxSubnegotiation = 1 << 20
+
+// telnetEventKind represents the type of telnet event.
+type telnetEventKind int
 
 const (
-	// TelnetEventData is received application data.
-	TelnetEventData TelnetEventKind = iota
-	// TelnetEventSendFrame is a negotiation reply the client must send.
-	TelnetEventSendFrame
-	TelnetEventIAC
-	TelnetEventNegotiation
-	TelnetEventSubnegotiation
-	// TelnetEventCompressStart marks the start of a negotiated MCCP2 stream.
-	// Data holds the bytes that followed it in the same read, possibly none;
-	// they and every later byte are compressed.
-	TelnetEventCompressStart
+	// telnetEventData is received application data.
+	telnetEventData telnetEventKind = iota
+	// telnetEventSendFrame is a negotiation reply the client must send.
+	telnetEventSendFrame
+	telnetEventIAC
+	telnetEventNegotiation
+	telnetEventSubnegotiation
 )
 
-// TelnetEvent carries parser output.
-type TelnetEvent struct {
-	Kind    TelnetEventKind
-	Command byte   // For IAC, Negotiation
-	Option  byte   // For Negotiation, Subnegotiation
-	Data    []byte // For Data, SendFrame, Subnegotiation, CompressStart
+// telnetEvent carries parser output.
+type telnetEvent struct {
+	kind    telnetEventKind
+	command byte   // For IAC, Negotiation
+	option  byte   // For Negotiation, Subnegotiation
+	data    []byte // For Data, SendFrame, Subnegotiation
 }
 
 // compatibilityEntry represents the negotiation state for a single telnet option.
@@ -75,27 +75,7 @@ type compatibilityEntry struct {
 // compatibilityTable tracks negotiation state for all 256 telnet options.
 type compatibilityTable [256]compatibilityEntry
 
-func (t *compatibilityTable) supportLocal(option byte) {
-	t[option].Local = true
-}
-
-func (t *compatibilityTable) supportRemote(option byte) {
-	t[option].Remote = true
-}
-
-func (t *compatibilityTable) support(option byte) {
-	t.supportLocal(option)
-	t.supportRemote(option)
-}
-
-// maxSubnegotiation bounds one buffered IAC SB ... IAC SE. Real payloads,
-// including large GMCP room and map messages, are far smaller. Past the cap
-// the parser stops buffering and skips to the closing IAC SE, so an oversized
-// or unterminated subnegotiation costs no memory and never leaks its payload
-// into game text.
-const maxSubnegotiation = 1 << 20
-
-// scanState is extract's position in the Telnet command grammar.
+// scanState is receive's position in the Telnet command grammar.
 type scanState int
 
 const (
@@ -126,6 +106,12 @@ func NewParser() *Parser {
 	return newParser(defaultCompatibility())
 }
 
+// Receive parses wire bytes into an EventBatch for Protocol.Process.
+func (p *Parser) Receive(data []byte) EventBatch {
+	events, _, _ := p.receive(data)
+	return EventBatch{events: events}
+}
+
 // newParser creates a parser over an explicit compatibility table; tests use
 // it to exercise non-default negotiation states.
 func newParser(table compatibilityTable) *Parser {
@@ -135,97 +121,67 @@ func newParser(table compatibilityTable) *Parser {
 	}
 }
 
-func (p *Parser) Receive(data []byte) []TelnetEvent {
+// defaultCompatibility advertises ONLY options the client actually
+// implements. Advertising an option we cannot honor is worse than
+// refusing it: agreeing to MCCP means the server starts sending
+// compressed data we cannot decompress, agreeing to TTYPE/NAWS means
+// the server waits for subnegotiation replies that never come. Add
+// options here only together with their implementation.
+func defaultCompatibility() compatibilityTable {
+	var t compatibilityTable
+	t.supportRemote(optEcho)      // WILL/WONT ECHO controls local echo (protocol.go); we never echo to the server
+	t.support(optSGA)             // Suppress Go Ahead: full-duplex handshake
+	t.supportRemote(optEOR)       // End of Record: servers mark prompts; we never send them
+	t.supportLocal(optTTYPE)      // Terminal type + MTTS cycle (negotiate.go)
+	t.supportLocal(optNAWS)       // Window size reports (negotiate.go, protocol.go)
+	t.support(optCharset)         // UTF-8 charset negotiation (negotiate.go)
+	t.supportLocal(optNewEnviron) // MNES client identification (negotiate.go)
+	t.supportRemote(optMCCP2)     // Server->client zlib compression (client.go)
+	t.support(optGMCP)            // Out-of-band JSON messages (protocol.go, Lua rune.gmcp)
+	return t
+}
+
+func (t *compatibilityTable) supportLocal(option byte) {
+	t[option].Local = true
+}
+
+func (t *compatibilityTable) supportRemote(option byte) {
+	t[option].Remote = true
+}
+
+func (t *compatibilityTable) support(option byte) {
+	t.supportLocal(option)
+	t.supportRemote(option)
+}
+
+func (p *Parser) receive(data []byte) (events []telnetEvent, mccpRest []byte, startMCCP bool) {
 	p.buffer = append(p.buffer, data...)
-	return p.process()
-}
 
-// escapeIAC doubles IAC bytes for outbound data: [255 1] -> [255 255 1].
-func escapeIAC(data []byte) []byte {
-	return bytes.ReplaceAll(data, []byte{CmdIAC}, []byte{CmdIAC, CmdIAC})
-}
-
-// unescapeIAC collapses doubled IAC bytes in received data:
-// [255 255 1] -> [255 1].
-func unescapeIAC(data []byte) []byte {
-	return bytes.ReplaceAll(data, []byte{CmdIAC, CmdIAC}, []byte{CmdIAC})
-}
-
-type eventType int
-
-const (
-	evNone eventType = iota
-	evIAC
-	evNeg
-	evSub
-)
-
-type parsedSlice struct {
-	kind      eventType
-	buf       []byte
-	remaining []byte
-}
-
-func (p *Parser) process() []TelnetEvent {
-	var out []TelnetEvent
-	events := p.extract()
-	for i := 0; i < len(events); {
-		ev := events[i]
-		if ev.kind == evNone {
-			end := i + 1
-			total := len(ev.buf)
-			for end < len(events) && events[end].kind == evNone {
-				total += len(events[end].buf)
-				end++
-			}
-
-			data := ev.buf
-			if end > i+1 {
-				data = make([]byte, 0, total)
-				for _, part := range events[i:end] {
-					data = append(data, part.buf...)
-				}
-			}
-			if len(data) > 0 {
-				out = append(out, TelnetEvent{Kind: TelnetEventData, Data: data})
-			}
-			i = end
-			continue
+	appendData := func(chunk []byte) {
+		if len(chunk) == 0 {
+			return
 		}
-
-		switch ev.kind {
-		case evIAC:
-			// A stray SE outside a subnegotiation is ignored.
-			if cmd := ev.buf[1]; cmd != CmdSE {
-				out = append(out, TelnetEvent{Kind: TelnetEventIAC, Command: cmd})
-			}
-		case evNeg:
-			out = append(out, p.processNegotiation(ev.buf[1], ev.buf[2])...)
-		case evSub:
-			if event, ok := p.processSub(ev.buf, ev.remaining); ok {
-				out = append(out, event)
-			}
+		if n := len(events); n > 0 && events[n-1].kind == telnetEventData {
+			events[n-1].data = append(events[n-1].data, chunk...)
+			return
 		}
-		i++
+		events = append(events, telnetEvent{kind: telnetEventData, data: chunk})
 	}
-	return out
-}
 
-func (p *Parser) extract() []parsedSlice {
-	var res []parsedSlice
 	state, subOpt, discarding := p.state, p.subOpt, p.discarding
 	cmdBegin := 0
 	buf := p.buffer
 	start := p.scanned
 	p.buffer, p.scanned, p.state, p.discarding = nil, 0, stateNormal, false // Take ownership of buffer
 
+scan:
 	for i := start; i < len(buf); i++ {
 		val := buf[i]
 		switch state {
 		case stateNormal:
-			if val == CmdIAC {
+			if val == cmdIAC {
 				if cmdBegin != i {
-					res = append(res, parsedSlice{kind: evNone, buf: buf[cmdBegin:i]})
+					appendData(buf[cmdBegin:i:i])
 				}
 				state = stateIAC
 				cmdBegin = i
@@ -233,23 +189,27 @@ func (p *Parser) extract() []parsedSlice {
 
 		case stateIAC:
 			switch val {
-			case CmdIAC:
+			case cmdIAC:
 				// Double IAC encodes one literal 255 data byte.
-				res = append(res, parsedSlice{kind: evNone, buf: buf[cmdBegin:i]})
+				appendData(buf[cmdBegin:i:i])
 				state = stateNormal
 				cmdBegin = i + 1
-			case CmdSB:
+			case cmdSB:
 				state = stateSub
-			case CmdWILL, CmdWONT, CmdDO, CmdDONT:
+			case cmdWILL, cmdWONT, cmdDO, cmdDONT:
 				state = stateNeg
+			case cmdGA, cmdEOR:
+				events = append(events, telnetEvent{kind: telnetEventIAC, command: val})
+				state = stateNormal
+				cmdBegin = i + 1
 			default:
-				res = append(res, parsedSlice{kind: evIAC, buf: buf[cmdBegin : i+1]})
+				// Ignore other standalone 2-byte IAC commands (NOP, DM, AYT, stray SE, etc.).
 				state = stateNormal
 				cmdBegin = i + 1
 			}
 
 		case stateNeg:
-			res = append(res, parsedSlice{kind: evNeg, buf: buf[cmdBegin : i+1]})
+			events = p.processNegotiation(events, buf[cmdBegin+1], val)
 			state = stateNormal
 			cmdBegin = i + 1
 
@@ -258,32 +218,31 @@ func (p *Parser) extract() []parsedSlice {
 			state = stateSubOpt
 
 		case stateSubOpt:
-			if val == CmdIAC {
+			if val == cmdIAC {
 				state = stateSubIAC
 			}
 
 		case stateSubIAC:
-			if val == CmdSE {
+			if val == cmdSE {
 				// Negotiated MCCP2: everything after SE is compressed, so
 				// parsing stops here. An unsolicited MCCP2 subnegotiation is
 				// dropped without discarding the plaintext behind it, and
 				// MCCP3 (client->server compression, always refused) never
 				// changes the read path.
-				mccp2 := p.options[OptMCCP2]
+				mccp2 := p.options[optMCCP2]
 				if discarding {
 					discarding = false
 					state = stateNormal
 					cmdBegin = i + 1
-				} else if subOpt == OptMCCP2 && mccp2.Remote && mccp2.RemoteState {
-					res = append(res, parsedSlice{
-						kind:      evSub,
-						buf:       buf[cmdBegin : i+1],
-						remaining: buf[i+1:],
-					})
+				} else if subOpt == optMCCP2 && mccp2.Remote && mccp2.RemoteState {
+					startMCCP = true
+					mccpRest = buf[i+1:]
 					cmdBegin = len(buf)
-					i = len(buf) - 1 // Will be incremented to len(buf)
+					break scan
 				} else {
-					res = append(res, parsedSlice{kind: evSub, buf: buf[cmdBegin : i+1]})
+					if ev, ok := p.processSub(buf[cmdBegin : i+1]); ok {
+						events = append(events, ev)
+					}
 					state = stateNormal
 					cmdBegin = i + 1
 				}
@@ -314,135 +273,122 @@ func (p *Parser) extract() []parsedSlice {
 			p.scanned = len(p.buffer)
 			p.state, p.subOpt = state, subOpt
 		default:
-			res = append(res, parsedSlice{kind: evNone, buf: buf[cmdBegin:]})
+			appendData(buf[cmdBegin:len(buf):len(buf)])
 		}
 	}
 	if discarding {
 		p.state, p.subOpt, p.discarding = state, subOpt, true
 	}
 
-	return res
+	return events, mccpRest, startMCCP
 }
 
-// processSub interprets one complete IAC SB ... IAC SE slice; extract only
-// emits evSub after IAC SE, so buf always has that shape.
-func (p *Parser) processSub(buf, remaining []byte) (TelnetEvent, bool) {
-	// Accept subnegotiations for options enabled on either side.
-	// Server-offered protocols (GMCP, MCCP) are enabled remotely
-	// (WILL from the server, DO from us); client-answered options
-	// (TTYPE, NAWS) are enabled locally (DO from the server, WILL
-	// from us). Both directions legitimately carry subnegotiations.
-	opt := buf[2]
-	entry := p.options[opt]
-	localOn := entry.Local && entry.LocalState
-	remoteOn := entry.Remote && entry.RemoteState
-	if !localOn && !remoteOn {
-		return TelnetEvent{}, false
-	}
-
-	if opt == OptMCCP2 {
-		return TelnetEvent{Kind: TelnetEventCompressStart, Data: remaining}, true
-	}
-	return TelnetEvent{
-		Kind:   TelnetEventSubnegotiation,
-		Option: opt,
-		Data:   unescapeIAC(buf[3 : len(buf)-2]),
-	}, true
-}
-
-func (p *Parser) processNegotiation(command, opt byte) []TelnetEvent {
+func (p *Parser) processNegotiation(out []telnetEvent, command, opt byte) []telnetEvent {
 	entry := &p.options[opt]
-	var responses []TelnetEvent
 
 	switch command {
-	case CmdWILL:
+	case cmdWILL:
 		if entry.Remote && !entry.RemoteState {
 			entry.RemoteState = true
-			responses = append(responses, TelnetEvent{
-				Kind: TelnetEventSendFrame,
-				Data: []byte{CmdIAC, CmdDO, opt},
-			})
-			responses = append(responses, TelnetEvent{
-				Kind:    TelnetEventNegotiation,
-				Command: command,
-				Option:  opt,
+			out = append(out, telnetEvent{
+				kind: telnetEventSendFrame,
+				data: []byte{cmdIAC, cmdDO, opt},
+			}, telnetEvent{
+				kind:    telnetEventNegotiation,
+				command: command,
+				option:  opt,
 			})
 		} else if !entry.Remote {
-			responses = append(responses, TelnetEvent{
-				Kind: TelnetEventSendFrame,
-				Data: []byte{CmdIAC, CmdDONT, opt},
+			out = append(out, telnetEvent{
+				kind: telnetEventSendFrame,
+				data: []byte{cmdIAC, cmdDONT, opt},
 			})
 		}
 
-	case CmdWONT:
+	case cmdWONT:
 		if entry.RemoteState {
 			entry.RemoteState = false
-			responses = append(responses, TelnetEvent{
-				Kind: TelnetEventSendFrame,
-				Data: []byte{CmdIAC, CmdDONT, opt},
+			out = append(out, telnetEvent{
+				kind: telnetEventSendFrame,
+				data: []byte{cmdIAC, cmdDONT, opt},
 			})
 		}
-		responses = append(responses, TelnetEvent{
-			Kind:    TelnetEventNegotiation,
-			Command: command,
-			Option:  opt,
+		out = append(out, telnetEvent{
+			kind:    telnetEventNegotiation,
+			command: command,
+			option:  opt,
 		})
 
-	case CmdDO:
+	case cmdDO:
 		if entry.Local && !entry.LocalState {
 			// DO enables our side only; the remote side needs the
 			// server's own WILL.
 			entry.LocalState = true
-			responses = append(responses, TelnetEvent{
-				Kind: TelnetEventSendFrame,
-				Data: []byte{CmdIAC, CmdWILL, opt},
-			})
-			responses = append(responses, TelnetEvent{
-				Kind:    TelnetEventNegotiation,
-				Command: command,
-				Option:  opt,
+			out = append(out, telnetEvent{
+				kind: telnetEventSendFrame,
+				data: []byte{cmdIAC, cmdWILL, opt},
+			}, telnetEvent{
+				kind:    telnetEventNegotiation,
+				command: command,
+				option:  opt,
 			})
 		} else if !entry.Local {
-			responses = append(responses, TelnetEvent{
-				Kind: TelnetEventSendFrame,
-				Data: []byte{CmdIAC, CmdWONT, opt},
+			out = append(out, telnetEvent{
+				kind: telnetEventSendFrame,
+				data: []byte{cmdIAC, cmdWONT, opt},
 			})
 		}
 
-	case CmdDONT:
+	case cmdDONT:
 		if entry.LocalState {
 			entry.LocalState = false
-			responses = append(responses, TelnetEvent{
-				Kind: TelnetEventSendFrame,
-				Data: []byte{CmdIAC, CmdWONT, opt},
+			out = append(out, telnetEvent{
+				kind: telnetEventSendFrame,
+				data: []byte{cmdIAC, cmdWONT, opt},
 			})
 		}
-		responses = append(responses, TelnetEvent{
-			Kind:    TelnetEventNegotiation,
-			Command: command,
-			Option:  opt,
+		out = append(out, telnetEvent{
+			kind:    telnetEventNegotiation,
+			command: command,
+			option:  opt,
 		})
 	}
 
-	return responses
+	return out
 }
 
-// defaultCompatibility advertises ONLY options the client actually
-// implements. Advertising an option we cannot honor is worse than
-// refusing it: agreeing to MCCP means the server starts sending
-// compressed data we cannot decompress, agreeing to TTYPE/NAWS means
-// the server waits for subnegotiation replies that never come. Add
-// options here only together with their implementation.
-func defaultCompatibility() compatibilityTable {
-	var t compatibilityTable
-	t.supportRemote(OptEcho)      // WILL/WONT ECHO controls local echo (protocol.go); we never echo to the server
-	t.support(OptSGA)             // Suppress Go Ahead: full-duplex handshake
-	t.supportRemote(OptEOR)       // End of Record: servers mark prompts; we never send them
-	t.supportLocal(OptTTYPE)      // Terminal type + MTTS cycle (negotiate.go)
-	t.supportLocal(OptNAWS)       // Window size reports (negotiate.go, protocol.go)
-	t.support(OptCharset)         // UTF-8 charset negotiation (negotiate.go)
-	t.supportLocal(OptNewEnviron) // MNES client identification (negotiate.go)
-	t.supportRemote(OptMCCP2)     // Server->client zlib compression (client.go)
-	t.support(OptGMCP)            // Out-of-band JSON messages (protocol.go, Lua rune.gmcp)
-	return t
+// processSub interprets one complete IAC SB ... IAC SE slice.
+func (p *Parser) processSub(buf []byte) (telnetEvent, bool) {
+	// Accept subnegotiations for options enabled on either side.
+	// Server-offered protocols (GMCP) are enabled remotely
+	// (WILL from the server, DO from us); client-answered options
+	// (TTYPE, NAWS) are enabled locally (DO from the server, WILL
+	// from us). Both directions legitimately carry subnegotiations.
+	opt := buf[2]
+	if opt == optMCCP2 {
+		return telnetEvent{}, false
+	}
+	entry := p.options[opt]
+	localOn := entry.Local && entry.LocalState
+	remoteOn := entry.Remote && entry.RemoteState
+	if !localOn && !remoteOn {
+		return telnetEvent{}, false
+	}
+
+	return telnetEvent{
+		kind:   telnetEventSubnegotiation,
+		option: opt,
+		data:   unescapeIAC(buf[3 : len(buf)-2]),
+	}, true
+}
+
+// escapeIAC doubles IAC bytes for outbound data: [255 1] -> [255 255 1].
+func escapeIAC(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte{cmdIAC}, []byte{cmdIAC, cmdIAC})
+}
+
+// unescapeIAC collapses doubled IAC bytes in received data:
+// [255 255 1] -> [255 1].
+func unescapeIAC(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte{cmdIAC, cmdIAC}, []byte{cmdIAC})
 }

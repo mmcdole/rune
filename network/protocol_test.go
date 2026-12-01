@@ -33,14 +33,32 @@ func TestGMCPFrameRequiresNegotiation(t *testing.T) {
 	}
 }
 
+// TestGMCPSplit verifies package/payload separation.
+func TestGMCPSplit(t *testing.T) {
+	cases := []struct {
+		in, pkg, payload string
+	}{
+		{`Char.Vitals {"hp":10}`, "Char.Vitals", `{"hp":10}`},
+		{"Core.Ping", "Core.Ping", ""},
+		{"  Room.Info   {}  ", "Room.Info", "{}"},
+		{"", "", ""},
+	}
+	for _, c := range cases {
+		pkg, payload := splitGMCP([]byte(c.in))
+		if pkg != c.pkg || payload != c.payload {
+			t.Errorf("splitGMCP(%q) = (%q, %q), want (%q, %q)", c.in, pkg, payload, c.pkg, c.payload)
+		}
+	}
+}
+
 func TestProtocolEmitsGMCPEnabledOncePerActivation(t *testing.T) {
 	p := NewProtocol(80, 24)
-	batch := EventBatch{Events: []TelnetEvent{
-		{Kind: TelnetEventNegotiation, Command: CmdWILL, Option: OptGMCP},
-		{Kind: TelnetEventNegotiation, Command: CmdDO, Option: OptGMCP},
-		{Kind: TelnetEventNegotiation, Command: CmdWONT, Option: OptGMCP},
-		{Kind: TelnetEventNegotiation, Command: CmdDONT, Option: OptGMCP},
-		{Kind: TelnetEventNegotiation, Command: CmdWILL, Option: OptGMCP},
+	batch := EventBatch{events: []telnetEvent{
+		{kind: telnetEventNegotiation, command: cmdWILL, option: optGMCP},
+		{kind: telnetEventNegotiation, command: cmdDO, option: optGMCP},
+		{kind: telnetEventNegotiation, command: cmdWONT, option: optGMCP},
+		{kind: telnetEventNegotiation, command: cmdDONT, option: optGMCP},
+		{kind: telnetEventNegotiation, command: cmdWILL, option: optGMCP},
 	}}
 
 	enabled := 0
@@ -57,13 +75,13 @@ func TestProtocolEmitsGMCPEnabledOncePerActivation(t *testing.T) {
 
 func TestProtocolTracksGMCPDirectionsIndependently(t *testing.T) {
 	p := NewProtocol(80, 24)
-	events := []TelnetEvent{
-		{Kind: TelnetEventNegotiation, Command: CmdWILL, Option: OptGMCP},
-		{Kind: TelnetEventNegotiation, Command: CmdDO, Option: OptGMCP},
-		{Kind: TelnetEventNegotiation, Command: CmdWONT, Option: OptGMCP},
+	events := []telnetEvent{
+		{kind: telnetEventNegotiation, command: cmdWILL, option: optGMCP},
+		{kind: telnetEventNegotiation, command: cmdDO, option: optGMCP},
+		{kind: telnetEventNegotiation, command: cmdWONT, option: optGMCP},
 	}
 	enabled := 0
-	p.Process(EventBatch{Events: events}, func(effect Effect) bool {
+	p.Process(EventBatch{events: events}, func(effect Effect) bool {
 		if effect.Kind == EffectGMCPEnabled {
 			enabled++
 		}
@@ -76,8 +94,8 @@ func TestProtocolTracksGMCPDirectionsIndependently(t *testing.T) {
 		t.Fatal("WONT disabled GMCP while the local DO direction remained active")
 	}
 
-	p.Process(EventBatch{Events: []TelnetEvent{
-		{Kind: TelnetEventNegotiation, Command: CmdDONT, Option: OptGMCP},
+	p.Process(EventBatch{events: []telnetEvent{
+		{kind: telnetEventNegotiation, command: cmdDONT, option: optGMCP},
 	}}, func(Effect) bool { return true })
 	if p.GMCPActive() {
 		t.Fatal("GMCP remained active after both directions were disabled")
@@ -88,8 +106,8 @@ func TestProtocolLocalEchoFollowsOnlyRemoteEchoDirection(t *testing.T) {
 	p := NewProtocol(80, 24)
 	emit := func(Effect) bool { return true }
 
-	p.Process(EventBatch{Events: []TelnetEvent{
-		{Kind: TelnetEventNegotiation, Command: CmdWILL, Option: OptEcho},
+	p.Process(EventBatch{events: []telnetEvent{
+		{kind: telnetEventNegotiation, command: cmdWILL, option: optEcho},
 	}}, emit)
 	if p.LocalEchoEnabled() {
 		t.Fatal("local echo remained enabled after server WILL ECHO")
@@ -97,16 +115,16 @@ func TestProtocolLocalEchoFollowsOnlyRemoteEchoDirection(t *testing.T) {
 
 	// DO/DONT concern our side of the option. They cannot change whether the
 	// remote server is echoing our input.
-	p.Process(EventBatch{Events: []TelnetEvent{
-		{Kind: TelnetEventNegotiation, Command: CmdDO, Option: OptEcho},
-		{Kind: TelnetEventNegotiation, Command: CmdDONT, Option: OptEcho},
+	p.Process(EventBatch{events: []telnetEvent{
+		{kind: telnetEventNegotiation, command: cmdDO, option: optEcho},
+		{kind: telnetEventNegotiation, command: cmdDONT, option: optEcho},
 	}}, emit)
 	if p.LocalEchoEnabled() {
 		t.Fatal("local echo followed the orthogonal local ECHO direction")
 	}
 
-	p.Process(EventBatch{Events: []TelnetEvent{
-		{Kind: TelnetEventNegotiation, Command: CmdWONT, Option: OptEcho},
+	p.Process(EventBatch{events: []telnetEvent{
+		{kind: telnetEventNegotiation, command: cmdWONT, option: optEcho},
 	}}, emit)
 	if !p.LocalEchoEnabled() {
 		t.Fatal("local echo remained disabled after server WONT ECHO")
@@ -115,9 +133,9 @@ func TestProtocolLocalEchoFollowsOnlyRemoteEchoDirection(t *testing.T) {
 
 func TestProtocolUsesBatchSecurityForIdentityReplies(t *testing.T) {
 	p := NewProtocol(80, 24)
-	request := TelnetEvent{Kind: TelnetEventSubnegotiation, Option: OptTTYPE, Data: []byte{CmdSEND}}
+	request := telnetEvent{kind: telnetEventSubnegotiation, option: optTTYPE, data: []byte{cmdSEND}}
 	var frames [][]byte
-	p.Process(EventBatch{Secure: true, Events: []TelnetEvent{request, request, request}}, func(effect Effect) bool {
+	p.Process(EventBatch{secure: true, events: []telnetEvent{request, request, request}}, func(effect Effect) bool {
 		if effect.Kind == EffectSendFrame {
 			frames = append(frames, effect.Data)
 		}
@@ -134,10 +152,10 @@ func TestProtocolUsesBatchSecurityForIdentityReplies(t *testing.T) {
 
 func TestProtocolStopsWhenEmitterRejectsAnEffect(t *testing.T) {
 	p := NewProtocol(80, 24)
-	batch := EventBatch{Events: []TelnetEvent{
-		{Kind: TelnetEventData, Data: []byte("first")},
-		{Kind: TelnetEventIAC, Command: CmdGA},
-		{Kind: TelnetEventData, Data: []byte("second")},
+	batch := EventBatch{events: []telnetEvent{
+		{kind: telnetEventData, data: []byte("first")},
+		{kind: telnetEventIAC, command: cmdGA},
+		{kind: telnetEventData, data: []byte("second")},
 	}}
 
 	var got []Effect
@@ -158,12 +176,12 @@ func TestProtocolRecordMarksDoNotDependOnReadSplits(t *testing.T) {
 		name    string
 		command byte
 	}{
-		{name: "GA", command: CmdGA},
-		{name: "EOR", command: CmdEOR},
+		{name: "GA", command: cmdGA},
+		{name: "EOR", command: cmdEOR},
 	}
 
 	for _, tt := range tests {
-		wire := append([]byte("Username:"), CmdIAC, tt.command)
+		wire := append([]byte("Username:"), cmdIAC, tt.command)
 		for _, partition := range readPartitions(wire) {
 			t.Run(tt.name+"/"+partition.name, func(t *testing.T) {
 				parser := newParser(compatibilityTable{})
@@ -172,7 +190,7 @@ func TestProtocolRecordMarksDoNotDependOnReadSplits(t *testing.T) {
 				boundaries := 0
 
 				for _, chunk := range partition.chunks {
-					ok := protocol.Process(EventBatch{Events: parser.Receive(chunk)}, func(effect Effect) bool {
+					ok := protocol.Process(parser.Receive(chunk), func(effect Effect) bool {
 						switch effect.Kind {
 						case EffectServerData:
 							if boundaries != 0 {
@@ -206,17 +224,17 @@ func TestProtocolRecordMarksDoNotDependOnReadSplits(t *testing.T) {
 }
 
 func TestProtocolGMCPWireOrderDoesNotDependOnReadSplits(t *testing.T) {
-	wire := append([]byte{CmdIAC, CmdWILL, OptGMCP},
-		subnegFrame(OptGMCP, []byte(`Char.Vitals {"hp":100}`))...)
-	wire = append(wire, CmdIAC, CmdWONT, OptGMCP)
+	wire := append([]byte{cmdIAC, cmdWILL, optGMCP},
+		subnegFrame(optGMCP, []byte(`Char.Vitals {"hp":100}`))...)
+	wire = append(wire, cmdIAC, cmdWONT, optGMCP)
 
 	want := []Effect{
-		{Kind: EffectSendFrame, Data: []byte{CmdIAC, CmdDO, OptGMCP}},
+		{Kind: EffectSendFrame, Data: []byte{cmdIAC, cmdDO, optGMCP}},
 		{Kind: EffectGMCPEnabled},
-		{Kind: EffectSendFrame, Data: subnegFrame(OptGMCP, []byte(`Core.Hello {}`))},
+		{Kind: EffectSendFrame, Data: subnegFrame(optGMCP, []byte(`Core.Hello {}`))},
 		{Kind: EffectGMCPMessage, Package: "Char.Vitals", Payload: `{"hp":100}`},
-		{Kind: EffectSendFrame, Data: subnegFrame(OptGMCP, []byte(`Char.Response {}`))},
-		{Kind: EffectSendFrame, Data: []byte{CmdIAC, CmdDONT, OptGMCP}},
+		{Kind: EffectSendFrame, Data: subnegFrame(optGMCP, []byte(`Char.Response {}`))},
+		{Kind: EffectSendFrame, Data: []byte{cmdIAC, cmdDONT, optGMCP}},
 	}
 	run := func(t *testing.T, chunks ...[]byte) {
 		t.Helper()
@@ -224,8 +242,7 @@ func TestProtocolGMCPWireOrderDoesNotDependOnReadSplits(t *testing.T) {
 		protocol := NewProtocol(80, 24)
 		var got []Effect
 		for _, chunk := range chunks {
-			batch := EventBatch{Events: parser.Receive(chunk)}
-			if !protocol.Process(batch, func(effect Effect) bool {
+			if !protocol.Process(parser.Receive(chunk), func(effect Effect) bool {
 				got = append(got, effect)
 				if effect.Kind == EffectGMCPEnabled {
 					frame, err := protocol.GMCPFrame("Core.Hello", "{}")

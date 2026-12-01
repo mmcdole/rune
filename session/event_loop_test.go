@@ -24,9 +24,9 @@ func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 			net.inbound <- network.Inbound{
 				Kind:         network.InboundBatch,
 				ConnectionID: s.connectionID,
-				Batch: network.EventBatch{Events: []network.TelnetEvent{
-					{Kind: network.TelnetEventData, Data: []byte(line + "\r\n")},
-				}},
+				Batch: network.BatchOf(
+					network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte(line + "\r\n")},
+				),
 			}
 		}
 		uiMock.events <- ui.InputSubmittedMsg{Submission: input.Command("look")}

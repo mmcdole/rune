@@ -373,34 +373,34 @@ func TestIdentityNegotiationLoopback(t *testing.T) {
 		defer close(done)
 
 		// TTYPE: DO -> WILL, SEND -> IS RUNE
-		conn.Write([]byte{CmdIAC, CmdDO, OptTTYPE})
-		expectBytes(t, conn, []byte{CmdIAC, CmdWILL, OptTTYPE}, "WILL TTYPE")
-		conn.Write(subnegFrame(OptTTYPE, []byte{CmdSEND}))
-		wantTTYPE := subnegFrame(OptTTYPE, append([]byte{CmdIS}, []byte("RUNE")...))
+		conn.Write([]byte{cmdIAC, cmdDO, optTTYPE})
+		expectBytes(t, conn, []byte{cmdIAC, cmdWILL, optTTYPE}, "WILL TTYPE")
+		conn.Write(subnegFrame(optTTYPE, []byte{cmdSEND}))
+		wantTTYPE := subnegFrame(optTTYPE, append([]byte{cmdIS}, []byte("RUNE")...))
 		expectBytes(t, conn, wantTTYPE, "TTYPE IS RUNE")
 
 		// NAWS: DO -> WILL + size report (set before connect)
-		conn.Write([]byte{CmdIAC, CmdDO, OptNAWS})
-		expectBytes(t, conn, subnegFrame(OptNAWS, []byte{0, 100, 0, 30}), "NAWS 100x30")
+		conn.Write([]byte{cmdIAC, cmdDO, optNAWS})
+		expectBytes(t, conn, subnegFrame(optNAWS, []byte{0, 100, 0, 30}), "NAWS 100x30")
 
 		// CHARSET: server WILL, then REQUEST -> ACCEPTED UTF-8
-		conn.Write([]byte{CmdIAC, CmdWILL, OptCharset})
-		expectBytes(t, conn, []byte{CmdIAC, CmdDO, OptCharset}, "DO CHARSET")
-		conn.Write(subnegFrame(OptCharset, append([]byte{charsetRequest}, []byte(";UTF-8")...)))
-		wantCharset := subnegFrame(OptCharset, append([]byte{charsetAccepted}, []byte("UTF-8")...))
+		conn.Write([]byte{cmdIAC, cmdWILL, optCharset})
+		expectBytes(t, conn, []byte{cmdIAC, cmdDO, optCharset}, "DO CHARSET")
+		conn.Write(subnegFrame(optCharset, append([]byte{charsetRequest}, []byte(";UTF-8")...)))
+		wantCharset := subnegFrame(optCharset, append([]byte{charsetAccepted}, []byte("UTF-8")...))
 		expectBytes(t, conn, wantCharset, "CHARSET ACCEPTED UTF-8")
 
 		// NEW-ENVIRON: DO -> WILL, SEND CLIENT_NAME -> IS ... RUNE
-		conn.Write([]byte{CmdIAC, CmdDO, OptNewEnviron})
-		expectBytes(t, conn, []byte{CmdIAC, CmdWILL, OptNewEnviron}, "WILL NEW-ENVIRON")
+		conn.Write([]byte{cmdIAC, cmdDO, optNewEnviron})
+		expectBytes(t, conn, []byte{cmdIAC, cmdWILL, optNewEnviron}, "WILL NEW-ENVIRON")
 		req := append([]byte{environSEND, environVAR}, []byte("CLIENT_NAME")...)
-		conn.Write(subnegFrame(OptNewEnviron, req))
+		conn.Write(subnegFrame(optNewEnviron, req))
 		var reply []byte
 		reply = append(reply, environIS, environVAR)
 		reply = append(reply, []byte("CLIENT_NAME")...)
 		reply = append(reply, environVALUE)
 		reply = append(reply, []byte("RUNE")...)
-		expectBytes(t, conn, subnegFrame(OptNewEnviron, reply), "NEW-ENVIRON IS CLIENT_NAME")
+		expectBytes(t, conn, subnegFrame(optNewEnviron, reply), "NEW-ENVIRON IS CLIENT_NAME")
 	})
 
 	connectLoopbackSize(t, addr, 100, 30)
@@ -419,13 +419,13 @@ func TestIdentityNegotiationLoopback(t *testing.T) {
 // end resuming plain telnet without losing the bytes that follow.
 func TestMCCP2DecompressAndResume(t *testing.T) {
 	addr := telnetServer(t, func(t *testing.T, conn net.Conn) {
-		conn.Write([]byte{CmdIAC, CmdWILL, OptMCCP2})
-		expectBytes(t, conn, []byte{CmdIAC, CmdDO, OptMCCP2}, "DO MCCP2")
+		conn.Write([]byte{cmdIAC, cmdWILL, optMCCP2})
+		expectBytes(t, conn, []byte{cmdIAC, cmdDO, optMCCP2}, "DO MCCP2")
 
 		// Compression marker + complete zlib stream + plain trailer,
 		// all in one burst - exercises the byte-exact handoff.
 		var payload bytes.Buffer
-		payload.Write([]byte{CmdIAC, CmdSB, OptMCCP2, CmdIAC, CmdSE})
+		payload.Write([]byte{cmdIAC, cmdSB, optMCCP2, cmdIAC, cmdSE})
 		zw := zlib.NewWriter(&payload)
 		zw.Write([]byte("compressed one\r\ncompressed two\r\n"))
 		zw.Close() // Z_STREAM_END: compression over
@@ -452,7 +452,7 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 	const compressed = "compressed one\r\ncompressed two\r\n"
 	const trailer = "plain after stream\r\n"
 	var wire bytes.Buffer
-	wire.Write([]byte{CmdIAC, CmdSB, OptMCCP2, CmdIAC, CmdSE})
+	wire.Write([]byte{cmdIAC, cmdSB, optMCCP2, cmdIAC, cmdSE})
 	zw := zlib.NewWriter(&wire)
 	if _, err := zw.Write([]byte(compressed)); err != nil {
 		t.Fatal(err)
@@ -490,14 +490,14 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 			defer peer.Close()
 			// Complete WILL/DO before activation, as an MCCP server must.
 			parser := NewParser()
-			negotiation := parser.Receive([]byte{CmdIAC, CmdWILL, OptMCCP2})
-			if len(negotiation) != 2 || negotiation[0].Kind != TelnetEventSendFrame ||
-				!bytes.Equal(negotiation[0].Data, []byte{CmdIAC, CmdDO, OptMCCP2}) {
+			negotiation, _, _ := parser.receive([]byte{cmdIAC, cmdWILL, optMCCP2})
+			if len(negotiation) != 2 || negotiation[0].kind != telnetEventSendFrame ||
+				!bytes.Equal(negotiation[0].data, []byte{cmdIAC, cmdDO, optMCCP2}) {
 				t.Fatalf("MCCP negotiation = %+v, want DO MCCP2", negotiation)
 			}
 			cx := &connection{
 				conn: conn, connectionID: 1, parser: parser,
-				raw: source, done: make(chan struct{}),
+				reader: source, raw: source, done: make(chan struct{}),
 			}
 			// Capacity bounds every possible byte-sized batch plus EOF, so
 			// the real read loop can run synchronously to completion.
@@ -515,21 +515,21 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 					disconnects++
 					continue
 				}
-				if inbound.Kind != InboundBatch || len(inbound.Batch.Events) == 0 {
+				if inbound.Kind != InboundBatch || len(inbound.Batch.events) == 0 {
 					t.Fatalf("expected a nonempty data batch: %+v", inbound)
 				}
-				for _, event := range inbound.Batch.Events {
-					if event.Kind != TelnetEventData {
+				for _, event := range inbound.Batch.events {
+					if event.kind != telnetEventData {
 						t.Fatalf("transport-local compression event escaped: %+v", event)
 					}
-					got.Write(event.Data)
+					got.Write(event.data)
 				}
 			}
 			if got.String() != compressed+trailer {
 				t.Fatalf("data = %q, want %q", got.String(), compressed+trailer)
 			}
-			if cx.zr != nil || disconnects != 1 || c.current != nil {
-				t.Fatalf("unclean stream end: compressed=%t disconnects=%d current=%p", cx.zr != nil, disconnects, c.current)
+			if cx.compressed || disconnects != 1 || c.current != nil {
+				t.Fatalf("unclean stream end: compressed=%t disconnects=%d current=%p", cx.compressed, disconnects, c.current)
 			}
 		})
 	}
@@ -540,9 +540,9 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 // not a hang or a crash.
 func TestMCCP2CorruptStreamDisconnects(t *testing.T) {
 	addr := telnetServer(t, func(t *testing.T, conn net.Conn) {
-		conn.Write([]byte{CmdIAC, CmdWILL, OptMCCP2})
-		expectBytes(t, conn, []byte{CmdIAC, CmdDO, OptMCCP2}, "DO MCCP2")
-		conn.Write([]byte{CmdIAC, CmdSB, OptMCCP2, CmdIAC, CmdSE})
+		conn.Write([]byte{cmdIAC, cmdWILL, optMCCP2})
+		expectBytes(t, conn, []byte{cmdIAC, cmdDO, optMCCP2}, "DO MCCP2")
+		conn.Write([]byte{cmdIAC, cmdSB, optMCCP2, cmdIAC, cmdSE})
 		conn.Write([]byte("this is not zlib data"))
 
 		buf := make([]byte, 1)
@@ -562,13 +562,13 @@ func TestMCCP2CorruptStreamDisconnects(t *testing.T) {
 
 func TestGMCPLoopback(t *testing.T) {
 	addr := telnetServer(t, func(t *testing.T, conn net.Conn) {
-		conn.Write([]byte{CmdIAC, CmdWILL, OptGMCP})
-		expectBytes(t, conn, []byte{CmdIAC, CmdDO, OptGMCP}, "DO GMCP")
+		conn.Write([]byte{cmdIAC, cmdWILL, optGMCP})
+		expectBytes(t, conn, []byte{cmdIAC, cmdDO, optGMCP}, "DO GMCP")
 
-		conn.Write(subnegFrame(OptGMCP, []byte(`Char.Vitals {"hp":100,"maxhp":200}`)))
+		conn.Write(subnegFrame(optGMCP, []byte(`Char.Vitals {"hp":100,"maxhp":200}`)))
 
 		// Then wait for the client's own GMCP message
-		want := subnegFrame(OptGMCP, []byte(`Core.Hello {"client":"Rune"}`))
+		want := subnegFrame(optGMCP, []byte(`Core.Hello {"client":"Rune"}`))
 		expectBytes(t, conn, want, "client Core.Hello frame")
 		conn.Write([]byte("GMCP-send-marker\r\n"))
 	})
@@ -638,14 +638,14 @@ func TestSendsStayOnTheIdentifiedConnectionAndOwnFrameBytes(t *testing.T) {
 	if err := c.SendLine(1, "look"); err == nil {
 		t.Fatal("stale connection ID sent a game line")
 	}
-	frame := []byte{CmdIAC, CmdDO, OptEOR}
+	frame := []byte{cmdIAC, cmdDO, optEOR}
 	if err := c.SendFrame(2, frame); err != nil {
 		t.Fatalf("SendFrame: %v", err)
 	}
-	frame[2] = OptEcho
+	frame[2] = optEcho
 
 	queued := <-c.current.sendQueue
-	if want := []byte{CmdIAC, CmdDO, OptEOR}; !bytes.Equal(queued, want) {
+	if want := []byte{cmdIAC, cmdDO, optEOR}; !bytes.Equal(queued, want) {
 		t.Fatalf("queued frame = %v, want owned bytes %v", queued, want)
 	}
 }
@@ -655,8 +655,8 @@ func TestPromptBoundariesStayInTheirEventBatch(t *testing.T) {
 		name    string
 		command byte
 	}{
-		{name: "GA", command: CmdGA},
-		{name: "EOR", command: CmdEOR},
+		{name: "GA", command: cmdGA},
+		{name: "EOR", command: cmdEOR},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := &TCPClient{inboundChan: make(chan Inbound, 1)}
@@ -666,7 +666,7 @@ func TestPromptBoundariesStayInTheirEventBatch(t *testing.T) {
 				done:         make(chan struct{}),
 			}
 
-			wire := append([]byte("the sun rises\r\nHP:100> "), CmdIAC, tt.command)
+			wire := append([]byte("the sun rises\r\nHP:100> "), cmdIAC, tt.command)
 			if !c.processIncoming(cx, wire) {
 				t.Fatal("processIncoming stopped")
 			}
@@ -674,48 +674,43 @@ func TestPromptBoundariesStayInTheirEventBatch(t *testing.T) {
 			if got.Kind != InboundBatch || got.ConnectionID != 7 {
 				t.Fatalf("inbound envelope = %+v", got)
 			}
-			if len(got.Batch.Events) != 2 {
-				t.Fatalf("events = %+v, want data and mark in one batch", got.Batch.Events)
+			if len(got.Batch.events) != 2 {
+				t.Fatalf("events = %+v, want data and mark in one batch", got.Batch.events)
 			}
-			if event := got.Batch.Events[0]; event.Kind != TelnetEventData || string(event.Data) != "the sun rises\r\nHP:100> " {
+			if event := got.Batch.events[0]; event.kind != telnetEventData || string(event.data) != "the sun rises\r\nHP:100> " {
 				t.Fatalf("first event = %+v, want prompt data", event)
 			}
-			if event := got.Batch.Events[1]; event.Kind != TelnetEventIAC || event.Command != tt.command {
+			if event := got.Batch.events[1]; event.kind != telnetEventIAC || event.command != tt.command {
 				t.Fatalf("second event = %+v, want mark %d", event, tt.command)
 			}
 		})
 	}
 }
 
-func TestCloneEventsOwnsEventStructsAndData(t *testing.T) {
-	sourceData := []byte("payload")
-	source := []TelnetEvent{{
-		Kind:    TelnetEventSubnegotiation,
-		Command: CmdSB,
-		Option:  OptGMCP,
-		Data:    sourceData,
-	}}
-
-	cloned := cloneEvents(source)
-	source[0].Kind = TelnetEventIAC
-	source[0].Command = CmdGA
-	source[0].Option = OptEcho
-	sourceData[0] = 'X'
-
-	want := TelnetEvent{
-		Kind:    TelnetEventSubnegotiation,
-		Command: CmdSB,
-		Option:  OptGMCP,
-		Data:    []byte("payload"),
-	}
-	got := cloned[0]
-	if got.Kind != want.Kind || got.Command != want.Command || got.Option != want.Option || !bytes.Equal(got.Data, want.Data) {
-		t.Fatalf("cloned event = %+v, want %+v", got, want)
+func TestProcessIncomingOwnsPublishedEventData(t *testing.T) {
+	c := &TCPClient{inboundChan: make(chan Inbound, 2)}
+	cx := &connection{
+		connectionID: 1,
+		parser:       NewParser(),
+		done:         make(chan struct{}),
 	}
 
-	cloned[0].Data[1] = 'Y'
-	if sourceData[1] == 'Y' {
-		t.Fatal("cloned data aliases the source storage")
+	wire := []byte("payload")
+	if !c.processIncoming(cx, wire) {
+		t.Fatal("processIncoming stopped")
+	}
+	wire[0] = 'X'
+	if !c.processIncoming(cx, []byte("next")) {
+		t.Fatal("second processIncoming stopped")
+	}
+
+	first := <-c.Inbound()
+	if len(first.Batch.events) != 1 || first.Batch.events[0].kind != telnetEventData || string(first.Batch.events[0].data) != "payload" {
+		t.Fatalf("first batch = %+v, want owned payload", first.Batch.events)
+	}
+	first.Batch.events[0].data[1] = 'Y'
+	if wire[1] == 'Y' {
+		t.Fatal("published data aliases the caller buffer")
 	}
 }
 
@@ -727,7 +722,7 @@ func TestIncompleteTelnetCommandDoesNotPublishAnEmptyBatch(t *testing.T) {
 		done:         make(chan struct{}),
 	}
 
-	if !c.processIncoming(cx, []byte{CmdIAC}) {
+	if !c.processIncoming(cx, []byte{cmdIAC}) {
 		t.Fatal("processIncoming stopped")
 	}
 	select {
@@ -736,19 +731,19 @@ func TestIncompleteTelnetCommandDoesNotPublishAnEmptyBatch(t *testing.T) {
 	default:
 	}
 
-	if !c.processIncoming(cx, []byte{CmdGA}) {
+	if !c.processIncoming(cx, []byte{cmdGA}) {
 		t.Fatal("processIncoming stopped after command completed")
 	}
 	got := <-c.Inbound()
-	if len(got.Batch.Events) != 1 || got.Batch.Events[0].Kind != TelnetEventIAC || got.Batch.Events[0].Command != CmdGA {
-		t.Fatalf("completed command batch = %+v", got.Batch.Events)
+	if len(got.Batch.events) != 1 || got.Batch.events[0].kind != telnetEventIAC || got.Batch.events[0].command != cmdGA {
+		t.Fatalf("completed command batch = %+v", got.Batch.events)
 	}
 }
 
 func TestDataReadsRemainIncrementalAfterGA(t *testing.T) {
 	advance := make(chan struct{})
 	addr := telnetServer(t, func(t *testing.T, conn net.Conn) {
-		conn.Write(append([]byte("HP:100> "), CmdIAC, CmdGA))
+		conn.Write(append([]byte("HP:100> "), cmdIAC, cmdGA))
 		<-advance
 		conn.Write([]byte("User"))
 		<-advance
@@ -805,9 +800,9 @@ func TestBlockedLineWriteDoesNotStopIncomingParsing(t *testing.T) {
 
 	select {
 	case inbound := <-c.inboundChan:
-		if inbound.Kind != InboundBatch || len(inbound.Batch.Events) != 1 ||
-			inbound.Batch.Events[0].Kind != TelnetEventData ||
-			string(inbound.Batch.Events[0].Data) != "write-block-marker\r\n" {
+		if inbound.Kind != InboundBatch || len(inbound.Batch.events) != 1 ||
+			inbound.Batch.events[0].kind != telnetEventData ||
+			string(inbound.Batch.events[0].data) != "write-block-marker\r\n" {
 			t.Fatalf("incoming batch during blocked write = %+v", inbound)
 		}
 	case <-time.After(time.Second):
@@ -902,4 +897,55 @@ func TestSupersededDialIsRejectedBeforeNetworkIO(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("stale dial = %v, want context.Canceled", err)
 	}
+}
+
+func TestDialOverride(t *testing.T) {
+	cases := []struct {
+		name     string
+		env      string
+		hostport string
+		want     string
+	}{
+		{"unset env passes through", "", "mud.example.com:4000", "mud.example.com:4000"},
+		{"no match passes through", "other.example.com:23=127.0.0.1:9", "mud.example.com:4000", "mud.example.com:4000"},
+		{"match rewrites", "mud.example.com:4000=127.0.0.1:2101", "mud.example.com:4000", "127.0.0.1:2101"},
+		{"port is part of the key", "mud.example.com:4000=127.0.0.1:2101", "mud.example.com:4001", "mud.example.com:4001"},
+		{"second pair matches", "a.example.com:1=127.0.0.1:2, mud.example.com:4000=127.0.0.1:2101", "mud.example.com:4000", "127.0.0.1:2101"},
+		{"malformed pair ignored", "garbage,mud.example.com:4000=127.0.0.1:2101", "mud.example.com:4000", "127.0.0.1:2101"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("RUNE_DIAL_OVERRIDES", tc.env)
+			if got := dialOverride(tc.hostport); got != tc.want {
+				t.Errorf("dialOverride(%q) = %q, want %q", tc.hostport, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestConnectHonorsDialOverride verifies that a canonical address dials the
+// configured local endpoint.
+func TestConnectHonorsDialOverride(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			conn.Close()
+		}
+	}()
+
+	t.Setenv("RUNE_DIAL_OVERRIDES", "mud.invalid:4000="+ln.Addr().String())
+
+	c := NewTCPClient()
+	c.BeginConnect(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx, "mud.invalid:4000", 1); err != nil {
+		t.Fatalf("Connect via override: %v", err)
+	}
+	defer c.Disconnect()
 }

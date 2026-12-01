@@ -53,7 +53,7 @@ func serverBatch(s *Session, events ...network.TelnetEvent) {
 	s.handleInbound(network.Inbound{
 		Kind:         network.InboundBatch,
 		ConnectionID: s.connectionID,
-		Batch:        network.EventBatch{Events: events},
+		Batch:        network.BatchOf(events...),
 	})
 }
 
