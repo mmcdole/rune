@@ -1,3 +1,4 @@
+// Package timer manages one-shot and repeating timers for Session.
 package timer
 
 import (
@@ -70,6 +71,28 @@ func (s *Service) Remaining(id int) time.Duration {
 	return 0
 }
 
+// Cancel stops a timer and removes it.
+func (s *Service) Cancel(id int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if e, ok := s.timers[id]; ok {
+		e.timer.Stop()
+		delete(s.timers, id)
+	}
+}
+
+// CancelAll stops all timers and clears the map.
+func (s *Service) CancelAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, e := range s.timers {
+		e.timer.Stop()
+	}
+	clear(s.timers)
+}
+
 func (s *Service) schedule(d, interval time.Duration) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,11 +100,10 @@ func (s *Service) schedule(d, interval time.Duration) int {
 	s.nextID++
 	id := s.nextID
 
-	deadline := time.Now().Add(d)
 	s.timers[id] = &entry{
 		interval: interval,
-		deadline: deadline,
-		timer:    time.AfterFunc(time.Until(deadline), func() { s.fire(id) }),
+		deadline: time.Now().Add(d),
+		timer:    time.AfterFunc(d, func() { s.fire(id) }),
 	}
 
 	return id
@@ -127,26 +149,4 @@ func (s *Service) fire(id int) {
 	case s.events <- ev:
 	case <-s.done:
 	}
-}
-
-// Cancel stops a timer and removes it.
-func (s *Service) Cancel(id int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if e, ok := s.timers[id]; ok {
-		e.timer.Stop()
-		delete(s.timers, id)
-	}
-}
-
-// CancelAll stops all timers and clears the map.
-func (s *Service) CancelAll() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for _, e := range s.timers {
-		e.timer.Stop()
-	}
-	clear(s.timers)
 }
