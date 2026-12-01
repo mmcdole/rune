@@ -1,3 +1,4 @@
+// Package timer manages one-shot and repeating timers for Session.
 package timer
 
 import (

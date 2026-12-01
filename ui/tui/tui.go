@@ -38,6 +38,74 @@ type BubbleTeaUI struct {
 	keypadEnabled    bool
 }
 
+// Private Bubble Tea messages for Session -> UI updates that do not already
+// have a distinct public payload type.
+
+// printLineMsg carries text to append to scrollback: server lines, Lua
+// output, and local echoes alike. It may contain newlines; the TUI splits
+// and wraps it into rows.
+type printLineMsg string
+
+// setPromptMsg replaces the prompt overlay with a partial line or confirmed prompt.
+type setPromptMsg string
+
+// commitPromptMsg moves the prompt overlay to scrollback in one update.
+type commitPromptMsg string
+
+// paneWriteMsg appends a line to a named pane.
+type paneWriteMsg struct {
+	name string
+	text string
+}
+
+// paneReplaceMsg empties a named pane and writes text in one update, so a
+// redrawn status pane never renders an intermediate empty frame.
+type paneReplaceMsg struct {
+	name string
+	text string
+}
+
+// paneClearMsg clears the contents of a named pane.
+type paneClearMsg struct {
+	name string
+}
+
+// paneScrollMsg moves a named pane's scroll position.
+type paneScrollMsg struct {
+	name  string
+	op    ui.PaneScrollOp
+	lines int
+}
+
+// updateBarsMsg pushes rendered bar content from Session to UI.
+// Session runs Lua bar renderers and sends the result; UI just displays it.
+type updateBarsMsg map[string]ui.BarContent
+
+// setClipboardMsg asks the terminal to set the system clipboard
+// (OSC 52). Sent from Session when Lua calls rune.clipboard.set().
+type setClipboardMsg string
+
+// setInputMsg sets the input line content.
+// Sent from Session when Lua calls rune.input.set().
+type setInputMsg struct {
+	text string
+	rev  uint64
+}
+
+// setInputSubmissionMsg restores both draft text and interpretation.
+// History recall uses this for one-line verbatim entries that have no
+// structural character from which the UI could infer draft editor mode.
+type setInputSubmissionMsg struct {
+	submission input.Submission
+	rev        uint64
+}
+
+// setInputCursorMsg sets the widget cursor to a zero-based rune offset.
+type setInputCursorMsg struct {
+	pos int
+	rev uint64
+}
+
 // NewBubbleTeaUI creates a new Bubble Tea-based UI.
 func NewBubbleTeaUI() *BubbleTeaUI {
 	return &BubbleTeaUI{
@@ -275,16 +343,16 @@ func (b *BubbleTeaUI) send(msg tea.Msg) {
 	}
 }
 
+func (b *BubbleTeaUI) writeKeypadMode(enabled bool) error {
+	_, err := io.WriteString(b.output, keypadModeSequence(enabled))
+	return err
+}
+
 func keypadModeSequence(enabled bool) string {
 	if enabled {
 		return ansi.KeypadApplicationMode
 	}
 	return ansi.KeypadNumericMode
-}
-
-func (b *BubbleTeaUI) writeKeypadMode(enabled bool) error {
-	_, err := io.WriteString(b.output, keypadModeSequence(enabled))
-	return err
 }
 
 func (b *BubbleTeaUI) updateKeypadMode(enabled bool) bool {
@@ -308,72 +376,4 @@ func (b *BubbleTeaUI) keypadMode() bool {
 // lines remain intact.
 func normalizeEditorText(content string) string {
 	return strings.TrimSuffix(input.NormalizeDraftText(content), "\n")
-}
-
-// Private Bubble Tea messages for Session -> UI updates that do not already
-// have a distinct public payload type.
-
-// printLineMsg carries text to append to scrollback: server lines, Lua
-// output, and local echoes alike. It may contain newlines; the TUI splits
-// and wraps it into rows.
-type printLineMsg string
-
-// setPromptMsg replaces the prompt overlay with a partial line or confirmed prompt.
-type setPromptMsg string
-
-// commitPromptMsg moves the prompt overlay to scrollback in one update.
-type commitPromptMsg string
-
-// paneWriteMsg appends a line to a named pane.
-type paneWriteMsg struct {
-	name string
-	text string
-}
-
-// paneReplaceMsg empties a named pane and writes text in one update, so a
-// redrawn status pane never renders an intermediate empty frame.
-type paneReplaceMsg struct {
-	name string
-	text string
-}
-
-// paneClearMsg clears the contents of a named pane.
-type paneClearMsg struct {
-	name string
-}
-
-// updateBarsMsg pushes rendered bar content from Session to UI.
-// Session runs Lua bar renderers and sends the result; UI just displays it.
-type updateBarsMsg map[string]ui.BarContent
-
-// setClipboardMsg asks the terminal to set the system clipboard
-// (OSC 52). Sent from Session when Lua calls rune.clipboard.set().
-type setClipboardMsg string
-
-// setInputMsg sets the input line content.
-// Sent from Session when Lua calls rune.input.set().
-type setInputMsg struct {
-	text string
-	rev  uint64
-}
-
-// setInputSubmissionMsg restores both draft text and interpretation.
-// History recall uses this for one-line verbatim entries that have no
-// structural character from which the UI could infer draft editor mode.
-type setInputSubmissionMsg struct {
-	submission input.Submission
-	rev        uint64
-}
-
-// setInputCursorMsg sets the widget cursor to a zero-based rune offset.
-type setInputCursorMsg struct {
-	pos int
-	rev uint64
-}
-
-// paneScrollMsg moves a named pane's scroll position.
-type paneScrollMsg struct {
-	name  string
-	op    ui.PaneScrollOp
-	lines int
 }

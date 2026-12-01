@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/text"
 )
 
@@ -132,4 +133,37 @@ func BenchmarkHotpathTextLine(b *testing.B) {
 		line := text.NewLine(combatLine)
 		_ = text.SanitizeDisplay(line.Raw)
 	}
+}
+
+// BenchmarkHistoryKeys is the cost of one Up or Down press with a full
+// 10,000-entry history.
+func BenchmarkHistoryKeys(b *testing.B) {
+	host := NewMockHost()
+	for i := range 10000 {
+		host.History = append(host.History, input.Command(fmt.Sprintf("cmd %d", i)))
+	}
+	engine := NewEngine(host)
+	if err := engine.Init(); err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(engine.Close)
+	if err := engine.LoadCore(); err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("up-down", func(b *testing.B) {
+		for b.Loop() {
+			engine.HandleKeyBind("up")   // draft -> newest
+			engine.HandleKeyBind("down") // newest -> draft
+		}
+	})
+	b.Run("up-no-match", func(b *testing.B) {
+		// Worst case: a prefix no entry has, so the whole history is scanned.
+		if err := engine.DoString("draft.lua", `rune._input.restore("nomatch", "command")`); err != nil {
+			b.Fatal(err)
+		}
+		for b.Loop() {
+			engine.HandleKeyBind("up")
+		}
+	})
 }

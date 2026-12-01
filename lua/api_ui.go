@@ -8,6 +8,85 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
+// HandleKeyBind dispatches a pressed key to the Lua bind module.
+// found=false (bind module unavailable, e.g. core failed to load) is
+// ignored silently.
+func (e *Engine) HandleKeyBind(key string) {
+	e.dispatch("keybind '"+key+"'", "rune.binds", "_dispatch", key)
+}
+
+// Bindings snapshots the bind registry for local action routing and
+// callback transport. Nil means unavailable; an empty non-nil map means all
+// keys were unbound.
+func (e *Engine) Bindings() input.Bindings {
+	var bindings input.Bindings
+	_, err := e.callModule("rune.binds", "_bindings", 1, nil, func(vals []script.Value) error {
+		tbl := vals[0].Table()
+		if tbl == nil {
+			return nil
+		}
+		bindings = input.Bindings{}
+		tbl.Each(func(k, v script.Value) bool {
+			row := v.Table()
+			if row != nil {
+				bindings[k.Str()] = input.Binding{
+					Action:  row.Field("action").Str(),
+					Enabled: row.Field("enabled").Bool(),
+					Order:   int(row.Field("order").Num()),
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		e.reportError("bind listing", err)
+		return nil
+	}
+	return bindings
+}
+
+// RenderBars asks the Lua bar module to render every active bar at the given
+// width. A non-nil empty map is a successful empty snapshot; nil means the
+// render pass failed and callers should retain their last good snapshot.
+// Must be called from the Session goroutine (single Lua owner).
+func (e *Engine) RenderBars(width int) map[string]ui.BarContent {
+	result := make(map[string]ui.BarContent)
+	_, err := e.callModule("rune.bars", "_render_all", 1, []any{width}, func(vals []script.Value) error {
+		tbl := vals[0].Table()
+		if tbl == nil {
+			return nil
+		}
+		tbl.Each(func(k, v script.Value) bool {
+			name := k.Str()
+			switch v.Kind() {
+			case script.KindString:
+				result[name] = ui.BarContent{Left: v.Str()}
+			case script.KindTable:
+				t := v.Table()
+				result[name] = ui.BarContent{
+					Left:   t.Field("left").Str(),
+					Center: t.Field("center").Str(),
+					Right:  t.Field("right").Str(),
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		e.reportError("bar render", err)
+		return nil
+	}
+	return result
+}
+
+// OnPickerResult settles the Lua callback for a closed picker: on_select
+// runs with value when accepted, and the callback is dropped otherwise.
+func (e *Engine) OnPickerResult(id int, value string, accepted bool) {
+	e.dispatch("picker callback", "rune.ui.picker", "_settle", id, accepted, value)
+}
+
 // registerUIFuncs registers all UI-related primitive modules: rune._ui and
 // rune._pane. Layout installation and visibility state are owned by
 // api_layout.go and wired into these tables here.
@@ -145,114 +224,6 @@ func (e *Engine) registerPaneFuncs() {
 	}, nil)
 }
 
-// paneScroll builds rune._pane.<operation>(name[, lines]).
-func (e *Engine) paneScroll(operation string, op ui.PaneScrollOp, takesLines bool) script.GoFunc {
-	return func(c *script.Call) error {
-		name, err := nonEmptyStringArg(c, "rune.pane."+operation, "name")
-		if err != nil {
-			return err
-		}
-		lines := 0
-		if takesLines {
-			if lines, err = paneScrollLines(c, operation); err != nil {
-				return err
-			}
-		}
-		e.host.ScrollPane(name, op, lines)
-		return nil
-	}
-}
-
-func paneScrollLines(c *script.Call, operation string) (int, error) {
-	if c.Arg(2).Kind() == script.KindNil {
-		return 1, nil
-	}
-	n, ok := finiteInt(c.Arg(2), 1, math.MaxInt)
-	if !ok {
-		return 0, c.Errorf("rune.pane.%s: lines must be a positive integer", operation)
-	}
-	return n, nil
-}
-
-// HandleKeyBind dispatches a pressed key to the Lua bind module.
-// found=false (bind module unavailable, e.g. core failed to load) is
-// ignored silently.
-func (e *Engine) HandleKeyBind(key string) {
-	e.dispatch("keybind '"+key+"'", "rune.binds", "_dispatch", key)
-}
-
-// Bindings snapshots the bind registry for local action routing and
-// callback transport. Nil means unavailable; an empty non-nil map means all
-// keys were unbound.
-func (e *Engine) Bindings() input.Bindings {
-	var bindings input.Bindings
-	_, err := e.callModule("rune.binds", "_bindings", 1, nil, func(vals []script.Value) error {
-		tbl := vals[0].Table()
-		if tbl == nil {
-			return nil
-		}
-		bindings = input.Bindings{}
-		tbl.Each(func(k, v script.Value) bool {
-			row := v.Table()
-			if row != nil {
-				bindings[k.Str()] = input.Binding{
-					Action:  row.Field("action").Str(),
-					Enabled: row.Field("enabled").Bool(),
-					Order:   int(row.Field("order").Num()),
-				}
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		e.reportError("bind listing", err)
-		return nil
-	}
-	return bindings
-}
-
-// RenderBars asks the Lua bar module to render every active bar at the given
-// width. A non-nil empty map is a successful empty snapshot; nil means the
-// render pass failed and callers should retain their last good snapshot.
-// Must be called from the Session goroutine (single Lua owner).
-func (e *Engine) RenderBars(width int) map[string]ui.BarContent {
-	result := make(map[string]ui.BarContent)
-	_, err := e.callModule("rune.bars", "_render_all", 1, []any{width}, func(vals []script.Value) error {
-		tbl := vals[0].Table()
-		if tbl == nil {
-			return nil
-		}
-		tbl.Each(func(k, v script.Value) bool {
-			name := k.Str()
-			switch v.Kind() {
-			case script.KindString:
-				result[name] = ui.BarContent{Left: v.Str()}
-			case script.KindTable:
-				t := v.Table()
-				result[name] = ui.BarContent{
-					Left:   t.Field("left").Str(),
-					Center: t.Field("center").Str(),
-					Right:  t.Field("right").Str(),
-				}
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		e.reportError("bar render", err)
-		return nil
-	}
-	return result
-}
-
-// OnPickerResult settles the Lua callback for a closed picker: on_select
-// runs with value when accepted, and the callback is dropped otherwise.
-func (e *Engine) OnPickerResult(id int, value string, accepted bool) {
-	e.dispatch("picker callback", "rune.ui.picker", "_settle", id, accepted, value)
-}
-
 // parsePickerItems parses a script table into []ui.PickerItem.
 // Supports both simple strings and tables with text/value/desc fields.
 // Item order is semantic, so read the array part by index (Each
@@ -280,4 +251,33 @@ func parsePickerItems(tbl script.TableView) []ui.PickerItem {
 		}
 	}
 	return items
+}
+
+// paneScroll builds rune._pane.<operation>(name[, lines]).
+func (e *Engine) paneScroll(operation string, op ui.PaneScrollOp, takesLines bool) script.GoFunc {
+	return func(c *script.Call) error {
+		name, err := nonEmptyStringArg(c, "rune.pane."+operation, "name")
+		if err != nil {
+			return err
+		}
+		lines := 0
+		if takesLines {
+			if lines, err = paneScrollLines(c, operation); err != nil {
+				return err
+			}
+		}
+		e.host.PaneScroll(name, op, lines)
+		return nil
+	}
+}
+
+func paneScrollLines(c *script.Call, operation string) (int, error) {
+	if c.Arg(2).Kind() == script.KindNil {
+		return 1, nil
+	}
+	n, ok := finiteInt(c.Arg(2), 1, math.MaxInt)
+	if !ok {
+		return 0, c.Errorf("rune.pane.%s: lines must be a positive integer", operation)
+	}
+	return n, nil
 }

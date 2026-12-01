@@ -319,7 +319,7 @@ func TestDefaultWordActionsEditInputDirectly(t *testing.T) {
 		{tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModCtrl}, "say there", 9},
 	} {
 		h.in.handleKey(step.key)
-		if got, pos := h.in.value(), h.in.position(); got != step.text || pos != step.cursor {
+		if got, pos := h.in.value(), h.in.cursor(); got != step.text || pos != step.cursor {
 			t.Fatalf("after %v: %q at %d, want %q at %d", step.key, got, pos, step.text, step.cursor)
 		}
 	}

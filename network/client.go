@@ -63,47 +63,16 @@ func NewTCPClient() *TCPClient {
 	}
 }
 
-// splitAddress separates an optional scheme prefix from host:port.
-// Supported schemes: "telnet://" (plain TCP, the default when no
-// scheme is given), "tls://" (TLS with certificate verification), and
-// "tls+insecure://" (TLS without verification - many MUDs run
-// self-signed certificates).
-func splitAddress(address string) (hostport string, useTLS, insecure bool, err error) {
-	scheme, rest, found := strings.Cut(address, "://")
-	if !found {
-		return address, false, false, nil
+// BeginConnect records the next connection ID before its asynchronous dial,
+// cancelling older dials so they cannot replace it.
+func (c *TCPClient) BeginConnect(connectionID uint64) {
+	c.mu.Lock()
+	c.desiredConnectionID = connectionID
+	old := c.detachLocked()
+	c.mu.Unlock()
+	if old != nil {
+		old.close()
 	}
-	switch scheme {
-	case "telnet", "tcp":
-		return rest, false, false, nil
-	case "tls":
-		return rest, true, false, nil
-	case "tls+insecure":
-		return rest, true, true, nil
-	default:
-		return "", false, false, fmt.Errorf("unknown scheme %q (use telnet://, tls:// or tls+insecure://)", scheme)
-	}
-}
-
-// dialOverride maps a canonical host:port to an alternate dial target via
-// RUNE_DIAL_OVERRIDES, a comma-separated list of canonical=actual pairs
-// (e.g. "mud.example.com:4000=127.0.0.1:4000"). The override changes only
-// where the TCP connection goes: the canonical address remains the
-// connection's identity for display, reconnect state, and TLS SNI. It is a
-// development seam - demo recordings and tests stand up a local scripted
-// server under a real-looking address - and is unset in normal use.
-func dialOverride(hostport string) string {
-	overrides := os.Getenv("RUNE_DIAL_OVERRIDES")
-	if overrides == "" {
-		return hostport
-	}
-	for _, pair := range strings.Split(overrides, ",") {
-		canonical, actual, found := strings.Cut(strings.TrimSpace(pair), "=")
-		if found && canonical == hostport {
-			return actual
-		}
-	}
-	return hostport
 }
 
 // Connect dials address and installs it unless connectionID was superseded.
@@ -184,18 +153,6 @@ func (c *TCPClient) Connect(ctx context.Context, address string, connectionID ui
 	return nil
 }
 
-// BeginConnect records the next connection ID before its asynchronous dial,
-// cancelling older dials so they cannot replace it.
-func (c *TCPClient) BeginConnect(connectionID uint64) {
-	c.mu.Lock()
-	c.desiredConnectionID = connectionID
-	old := c.detachLocked()
-	c.mu.Unlock()
-	if old != nil {
-		old.close()
-	}
-}
-
 // Disconnect cancels pending dials and closes the active connection.
 func (c *TCPClient) Disconnect() {
 	c.mu.Lock()
@@ -205,18 +162,6 @@ func (c *TCPClient) Disconnect() {
 	if old != nil {
 		old.close()
 	}
-}
-
-// detachLocked cancels any pending dial and detaches the active connection
-// for the caller to close after unlocking. c.mu must be held.
-func (c *TCPClient) detachLocked() *connection {
-	if c.cancelDial != nil {
-		c.cancelDial()
-		c.cancelDial = nil
-	}
-	old := c.current
-	c.current = nil
-	return old
 }
 
 // SendLine queues one game line for the identified connection. Line data is
@@ -240,6 +185,68 @@ func (c *TCPClient) SendFrame(connectionID uint64, frame []byte) error {
 	return c.enqueue(connectionID, bytes.Clone(frame))
 }
 
+// Inbound returns event batches and disconnect notifications from every
+// connection. Each message carries its connection ID so Session can reject
+// stale work.
+func (c *TCPClient) Inbound() <-chan Inbound {
+	return c.inboundChan
+}
+
+// splitAddress separates an optional scheme prefix from host:port.
+// Supported schemes: "telnet://" (plain TCP, the default when no
+// scheme is given), "tls://" (TLS with certificate verification), and
+// "tls+insecure://" (TLS without verification - many MUDs run
+// self-signed certificates).
+func splitAddress(address string) (hostport string, useTLS, insecure bool, err error) {
+	scheme, rest, found := strings.Cut(address, "://")
+	if !found {
+		return address, false, false, nil
+	}
+	switch scheme {
+	case "telnet", "tcp":
+		return rest, false, false, nil
+	case "tls":
+		return rest, true, false, nil
+	case "tls+insecure":
+		return rest, true, true, nil
+	default:
+		return "", false, false, fmt.Errorf("unknown scheme %q (use telnet://, tls:// or tls+insecure://)", scheme)
+	}
+}
+
+// dialOverride maps a canonical host:port to an alternate dial target via
+// RUNE_DIAL_OVERRIDES, a comma-separated list of canonical=actual pairs
+// (e.g. "mud.example.com:4000=127.0.0.1:4000"). The override changes only
+// where the TCP connection goes: the canonical address remains the
+// connection's identity for display, reconnect state, and TLS SNI. It is a
+// development seam - demo recordings and tests stand up a local scripted
+// server under a real-looking address - and is unset in normal use.
+func dialOverride(hostport string) string {
+	overrides := os.Getenv("RUNE_DIAL_OVERRIDES")
+	if overrides == "" {
+		return hostport
+	}
+	for _, pair := range strings.Split(overrides, ",") {
+		canonical, actual, found := strings.Cut(strings.TrimSpace(pair), "=")
+		if found && canonical == hostport {
+			return actual
+		}
+	}
+	return hostport
+}
+
+// detachLocked cancels any pending dial and detaches the active connection
+// for the caller to close after unlocking. c.mu must be held.
+func (c *TCPClient) detachLocked() *connection {
+	if c.cancelDial != nil {
+		c.cancelDial()
+		c.cancelDial = nil
+	}
+	old := c.current
+	c.current = nil
+	return old
+}
+
 // enqueue hands owned bytes to the identified connection's write loop.
 // Validation and enqueue share the lock, so a reconnect cannot redirect stale
 // Session work to the new socket.
@@ -257,24 +264,6 @@ func (c *TCPClient) enqueue(connectionID uint64, data []byte) error {
 		return fmt.Errorf("not connected")
 	default:
 		return fmt.Errorf("send buffer full (network stalled?)")
-	}
-}
-
-// Inbound returns event batches and disconnect notifications from every
-// connection. Each message carries its connection ID so Session can reject
-// stale work.
-func (c *TCPClient) Inbound() <-chan Inbound {
-	return c.inboundChan
-}
-
-// publish sends one message tagged with cx's connection ID. It reports
-// whether the connection is still alive to keep reading.
-func (c *TCPClient) publish(cx *connection, kind InboundKind, batch EventBatch) bool {
-	select {
-	case c.inboundChan <- Inbound{Kind: kind, ConnectionID: cx.connectionID, Batch: batch}:
-		return true
-	case <-cx.done:
-		return false
 	}
 }
 
@@ -344,6 +333,17 @@ func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
 		}
 	}
 	return true
+}
+
+// publish sends one message tagged with cx's connection ID. It reports
+// whether the connection is still alive to keep reading.
+func (c *TCPClient) publish(cx *connection, kind InboundKind, batch EventBatch) bool {
+	select {
+	case c.inboundChan <- Inbound{Kind: kind, ConnectionID: cx.connectionID, Batch: batch}:
+		return true
+	case <-cx.done:
+		return false
+	}
 }
 
 // startDecompression switches the read path to a zlib stream, seeded

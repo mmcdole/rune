@@ -5,9 +5,39 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/version"
 )
+
+// Every embedded core file is in coreOrder exactly once, and every listed
+// file exists, so a new file cannot be silently skipped at boot.
+func TestCoreOrderMatchesEmbeddedFiles(t *testing.T) {
+	entries, err := coreFS.ReadDir("core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded := map[string]bool{}
+	for _, e := range entries {
+		embedded[strings.TrimSuffix(e.Name(), ".lua")] = true
+	}
+	seen := map[string]bool{}
+	for _, name := range coreOrder {
+		if seen[name] {
+			t.Errorf("%s is listed twice in coreOrder", name)
+		}
+		seen[name] = true
+		if !embedded[name] {
+			t.Errorf("coreOrder lists %s.lua, which is not embedded", name)
+		}
+	}
+	for name := range embedded {
+		if !seen[name] {
+			t.Errorf("core/%s.lua is embedded but missing from coreOrder", name)
+		}
+	}
+}
 
 // TestDoFileLoadsSiblingModuleSurvivesClobberedPackageAndRestoresPath verifies
 // DoFile's script-loading invariants: a file can require a module beside it, a
@@ -176,4 +206,72 @@ func TestDoFileTildePaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEchoHookStylesAndGags verifies the "echo" event: the core
+// handler styles the echo, and a user handler returning false hides
+// it entirely.
+func TestEchoHookStylesAndGags(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	styled, show := engine.OnEcho("north")
+	if !show {
+		t.Fatal("default echo unexpectedly hidden")
+	}
+	if !strings.Contains(styled, "> north") {
+		t.Errorf("expected core styling with '> ' prefix, got %q", styled)
+	}
+
+	gag := `rune.hooks.on("echo", function(text)
+		if text == "secret" then return false end
+	end, {priority = 1})`
+	if err := engine.DoString("gag", gag); err != nil {
+		t.Fatalf("setup failed: %v", err)
+	}
+
+	if _, show := engine.OnEcho("secret"); show {
+		t.Error("echo hook returning false should hide the echo")
+	}
+	if _, show := engine.OnEcho("hello"); !show {
+		t.Error("non-matching input should still echo")
+	}
+}
+
+func TestEchoVisualizesTerminalControlsBeforeHooksAndFallback(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	if err := engine.DoString("capture", `
+		rune.hooks.on("echo", function(text)
+			return "captured:" .. text
+		end, {priority = 1})
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	styled, show := engine.OnEcho("safe\x1b]52;c;x\a\tend")
+	if !show {
+		t.Fatal("safe echo unexpectedly hidden")
+	}
+	seen := text.StripANSI(styled)
+	if !strings.Contains(seen, "captured:safe␛]52") || !strings.Contains(seen, "␇") || !strings.ContainsRune(seen, '\t') {
+		t.Fatalf("styled echo did not visualize controls: %q", seen)
+	}
+
+	if err := engine.DoString("break-hooks", `rune.hooks = nil`); err != nil {
+		t.Fatal(err)
+	}
+	styled, show = engine.OnEcho("\x1b[2J\x00")
+	if !show || !strings.Contains(text.StripANSI(styled), "␛[2J␀") {
+		t.Fatalf("degraded echo is unsafe: %q (show=%v)", styled, show)
+	}
+}
+
+func TestTimeReadsHostClock(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `_G.start = rune.time(); assert(start == 1700000000, tostring(start))`)
+	host.Advance(1500 * time.Millisecond)
+	assertLua(t, engine, `assert(rune.time() - start == 1.5, tostring(rune.time() - start))`)
 }

@@ -17,45 +17,6 @@ import (
 	"github.com/mmcdole/rune/version"
 )
 
-// connectTarget validates and joins the optional connection target: a
-// saved world name, "host port", "host:port", or a scheme-prefixed
-// address.
-func connectTarget(args []string) (string, error) {
-	// /connect accepts up to "host port tls" - three words. More than
-	// that is not a connection target anyone meant to type.
-	if len(args) > 3 {
-		return "", fmt.Errorf("too many arguments: %q", strings.Join(args, " "))
-	}
-	return strings.Join(args, " "), nil
-}
-
-func usageText(defaultDir string) string {
-	return fmt.Sprintf(`usage: rune [--config-dir <dir>] [world | address]
-
-A MUD client. A world is a saved world name (see /world). An address
-may be "host:port", "host port" (optionally followed by tls), or a
-scheme-prefixed address such as "tls://host:port" or
-"tls+insecure://host:port".
-
-Examples:
-
-  rune arctic
-  rune mud.example.com 4000
-  rune mud.example.com 4000 tls
-  rune tls://mud.example.com:4000
-
-Everything Rune reads and writes - init.lua, store.json, worlds, and
-logs - lives in %s. Use --config-dir or RUNE_CONFIG_DIR to
-keep it in a different directory.
-
-Options:
-  --config-dir <dir>  Directory for all of Rune's files.
-                      (default: %s)
-  --version           Print version and exit.
-  -h, --help          Show this help.
-`, defaultDir, defaultDir)
-}
-
 func main() {
 	defaultDir := paths.ConfigDir("")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -98,4 +59,43 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func usageText(defaultDir string) string {
+	return fmt.Sprintf(`usage: rune [--config-dir <dir>] [world | address]
+
+A MUD client. A world is a saved world name (see /world). An address
+may be "host:port", "host port" (optionally followed by tls), or a
+scheme-prefixed address such as "tls://host:port" or
+"tls+insecure://host:port".
+
+Examples:
+
+  rune arctic
+  rune mud.example.com 4000
+  rune mud.example.com 4000 tls
+  rune tls://mud.example.com:4000
+
+Everything Rune reads and writes - init.lua, store.json, worlds, and
+logs - lives in %s. Use --config-dir or RUNE_CONFIG_DIR to
+keep it in a different directory.
+
+Options:
+  --config-dir <dir>  Directory for all of Rune's files.
+                      (default: %s)
+  --version           Print version and exit.
+  -h, --help          Show this help.
+`, defaultDir, defaultDir)
+}
+
+// connectTarget validates and joins the optional connection target: a
+// saved world name, "host port", "host:port", or a scheme-prefixed
+// address.
+func connectTarget(args []string) (string, error) {
+	// /connect accepts up to "host port tls" - three words. More than
+	// that is not a connection target anyone meant to type.
+	if len(args) > 3 {
+		return "", fmt.Errorf("too many arguments: %q", strings.Join(args, " "))
+	}
+	return strings.Join(args, " "), nil
 }

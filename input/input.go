@@ -18,19 +18,27 @@ const (
 	ModeVerbatim
 )
 
+// Submission is a whole authored input block or a saved history entry.
+// Session processes its physical lines individually; hooks never receive a block.
+type Submission struct {
+	Text string
+	Mode SubmissionMode
+}
+
+// Line is one physical input line, before or after input hooks. Command syntax
+// may expand it into several sends, but Text cannot contain physical newlines.
+// Mode stays unchanged when hooks rewrite Text.
+type Line struct {
+	Text string
+	Mode SubmissionMode
+}
+
 // String returns "command" or "verbatim".
 func (m SubmissionMode) String() string {
 	if m == ModeVerbatim {
 		return "verbatim"
 	}
 	return "command"
-}
-
-// Submission is a whole authored input block or a saved history entry.
-// Session processes its physical lines individually; hooks never receive a block.
-type Submission struct {
-	Text string
-	Mode SubmissionMode
 }
 
 // Command creates a normal Rune command submission.
@@ -57,25 +65,6 @@ func (s Submission) Lines() []string {
 		return kept
 	}
 	return lines
-}
-
-// physicalLines splits either mode on LF, CRLF, and bare CR.
-// Visual wrapping is not part of the submitted text.
-func (s Submission) physicalLines() []string {
-	if !strings.ContainsAny(s.Text, "\r\n") {
-		return []string{s.Text}
-	}
-	text := strings.ReplaceAll(s.Text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	return strings.Split(text, "\n")
-}
-
-// Line is one physical input line, before or after input hooks. Command syntax
-// may expand it into several sends, but Text cannot contain physical newlines.
-// Mode stays unchanged when hooks rewrite Text.
-type Line struct {
-	Text string
-	Mode SubmissionMode
 }
 
 // ValidCommandText accepts command lines separated by newlines, with tabs
@@ -145,4 +134,15 @@ func RuneCursorToByte(text string, pos int) int {
 func ByteCursorToRune(text string, pos int) int {
 	pos = ClampByteCursor(text, pos)
 	return utf8.RuneCountInString(text[:pos])
+}
+
+// physicalLines splits either mode on LF, CRLF, and bare CR.
+// Visual wrapping is not part of the submitted text.
+func (s Submission) physicalLines() []string {
+	if !strings.ContainsAny(s.Text, "\r\n") {
+		return []string{s.Text}
+	}
+	text := strings.ReplaceAll(s.Text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	return strings.Split(text, "\n")
 }

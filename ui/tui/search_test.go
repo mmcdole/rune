@@ -11,7 +11,7 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-func TestGrowingOutputOutputWindowPublishesLiveState(t *testing.T) {
+func TestGrowingOutputWindowPublishesLiveState(t *testing.T) {
 	events := make(chan ui.UIEvent, 128)
 	m := resizeModel(t, newModel(events), 30, 6)
 	setLayout(m, ui.LayoutNode{
@@ -337,7 +337,7 @@ func TestScanOlderReturnsChronologicalWindow(t *testing.T) {
 	}
 }
 
-func TestScanBackwardStripsANSIBeforeMatching(t *testing.T) {
+func TestScanOlderStripsANSIBeforeMatching(t *testing.T) {
 	// The escape sequence splits the word in the raw row; matching must
 	// run on stripped text, and columns must index the stripped row.
 	buf := newTestBuffer("xx \x1b[31mthi\x1b[1mef\x1b[0m yy")
@@ -355,7 +355,7 @@ func TestScanBackwardStripsANSIBeforeMatching(t *testing.T) {
 	}
 }
 
-func TestScanBackwardWideRuneColumns(t *testing.T) {
+func TestScanOlderWideRuneColumns(t *testing.T) {
 	buf := newTestBuffer("日本 thief")
 	matches, _ := scanOlder(buf, substringMatcher("thief"), buf.seq(0), searchPageSize)
 	if len(matches) != 1 {
@@ -368,7 +368,7 @@ func TestScanBackwardWideRuneColumns(t *testing.T) {
 	}
 }
 
-func TestScanBackwardMultipleOccurrencesOneRow(t *testing.T) {
+func TestScanOlderMultipleOccurrencesOneRow(t *testing.T) {
 	buf := newTestBuffer("The thief robbed another thief.")
 	matches, _ := scanOlder(buf, substringMatcher("thief"), buf.seq(0), searchPageSize)
 	if len(matches) != 1 {
@@ -380,7 +380,7 @@ func TestScanBackwardMultipleOccurrencesOneRow(t *testing.T) {
 	}
 }
 
-func TestScanBackwardNonOverlapping(t *testing.T) {
+func TestScanOlderNonOverlapping(t *testing.T) {
 	buf := newTestBuffer("aaa")
 	matches, _ := scanOlder(buf, substringMatcher("aa"), buf.seq(0), searchPageSize)
 	if len(matches) != 1 || len(matches[0].ranges) != 1 {
@@ -388,7 +388,7 @@ func TestScanBackwardNonOverlapping(t *testing.T) {
 	}
 }
 
-func TestScanBackwardNonASCIIQuery(t *testing.T) {
+func TestScanOlderNonASCIIQuery(t *testing.T) {
 	buf := newTestBuffer("der STRASSE entlang", "die straße")
 	matches, _ := scanOlder(buf, substringMatcher("straße"), buf.seq(1), searchPageSize)
 	if len(matches) != 1 {

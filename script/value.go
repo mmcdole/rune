@@ -14,6 +14,25 @@ type Value struct {
 	p any
 }
 
+// TableView is read access to a script table, valid within the call
+// scope that produced it.
+type TableView interface {
+	// Len is the sequence length (Lua # semantics).
+	Len() int
+	// Field reads t[name] (raw access).
+	Field(name string) Value
+	// Index reads t[i] (raw access, 1-based).
+	Index(i int) Value
+	// Lookup reads t[key] (raw access) where key is a table in the same call scope.
+	Lookup(key TableView) Value
+	// Each visits every pair in engine iteration order until fn
+	// returns false. Views passed to fn are scoped like all values.
+	Each(fn func(k, v Value) bool)
+	// ID is a stable identity for the underlying table within this
+	// call scope, for cycle detection. Never compare views; compare IDs.
+	ID() uintptr
+}
+
 // Constructors for backend implementations.
 func NilValue() Value              { return Value{k: KindNil} }
 func BoolValue(b bool) Value       { return Value{k: KindBool, b: b} }
@@ -30,8 +49,8 @@ func (v Value) Bool() bool   { return v.k == KindBool && v.b }
 func (v Value) False() bool  { return v.k == KindBool && !v.b }
 func (v Value) Num() float64 { return v.n }
 
-// Str returns the string form of a string or number, else "".
-// (Mirrors LVAsString: no raising, for optional-field reads.)
+// Str returns the string form of a string or number, else "" (never raises,
+// for optional-field reads).
 func (v Value) Str() string {
 	switch v.k {
 	case KindString:
@@ -87,25 +106,6 @@ func (v Value) Table() TableView {
 		return nil
 	}
 	return v.t
-}
-
-// TableView is read access to a script table, valid within the call
-// scope that produced it.
-type TableView interface {
-	// Len is the sequence length (Lua # semantics).
-	Len() int
-	// Field reads t[name] (raw access).
-	Field(name string) Value
-	// Index reads t[i] (raw access, 1-based).
-	Index(i int) Value
-	// Lookup reads t[key] (raw access) where key is a table in the same call scope.
-	Lookup(key TableView) Value
-	// Each visits every pair in engine iteration order until fn
-	// returns false. Views passed to fn are scoped like all values.
-	Each(fn func(k, v Value) bool)
-	// Id is a stable identity for the underlying table within this
-	// call scope, for cycle detection. Never compare views; compare Ids.
-	Id() uintptr
 }
 
 func formatNumber(f float64) string {

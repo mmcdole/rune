@@ -15,26 +15,6 @@ import (
 	"github.com/mmcdole/rune/script"
 )
 
-type moduleDecl struct {
-	path   string
-	fns    map[string]script.GoFunc
-	fields map[string]any
-}
-
-type typeDecl struct {
-	name    string
-	methods map[string]script.GoFunc
-}
-
-// luaCaller is the common execution surface of an idle State and the Frame
-// supplied to an active native callback. State starts an outer execution;
-// Frame continues the execution that entered Go.
-type luaCaller interface {
-	CallDiscard(lua.Value, ...lua.Value) error
-	CallOne(lua.Value, ...lua.Value) (lua.Value, error)
-	CallInto(lua.Value, []lua.Value, []lua.Value) (int, error)
-}
-
 // Engine implements script.Engine over Lunar.
 type Engine struct {
 	state *lua.State
@@ -152,6 +132,127 @@ func (e *Engine) RegisterType(name string, methods map[string]script.GoFunc) {
 	}
 }
 
+func (e *Engine) SetModuleField(path, key string, value any) {
+	if e.state == nil {
+		return
+	}
+	table, err := e.moduleTable(path, true)
+	if err != nil || table == nil {
+		return
+	}
+	converted, err := e.toLua(value)
+	if err != nil {
+		return
+	}
+	_ = table.RawSetString(key, converted)
+}
+
+func (e *Engine) DoString(name, code string) error {
+	chunk, err := e.state.LoadString(name, code)
+	if err != nil {
+		return err
+	}
+	return e.executionCaller().CallDiscard(chunk.Value())
+}
+
+func (e *Engine) DoFile(path string) error {
+	// Extend package.path so the file's local requires resolve. A user
+	// script may have clobbered the package global, in which case require
+	// is already broken and the file just runs.
+	if pkg, pkgErr := e.moduleTable("package", false); pkgErr == nil &&
+		pkg != nil {
+		previous := pkg.RawGetString("path")
+		if text, ok := previous.AsString(); ok {
+			extended := filepath.Dir(path) + "/?.lua;" + text
+			if setErr := pkg.RawSetString(
+				"path",
+				lua.String(extended),
+			); setErr == nil {
+				defer func() { _ = pkg.RawSetString("path", previous) }()
+			}
+		}
+	}
+	chunk, err := e.state.LoadFile(path)
+	if err != nil {
+		return err
+	}
+	return e.executionCaller().CallDiscard(chunk.Value())
+}
+
+func (e *Engine) CallModule(
+	module, fn string,
+	nret int,
+	args []any,
+	consume func([]script.Value) error,
+) (bool, error) {
+	target, found, err := e.moduleFunction(module, fn)
+	if err != nil || !found {
+		return false, err
+	}
+	if nret <= 0 || consume == nil {
+		_, err = e.callValues(target, 0, args)
+		return true, err
+	}
+	values, err := e.callValues(target, nret, args)
+	if err != nil {
+		return true, err
+	}
+	scoped := make([]script.Value, len(values))
+	for index, value := range values {
+		scoped[index] = e.wrap(value)
+	}
+	e.borrowDepth++
+	defer func() { e.borrowDepth-- }()
+	return true, consume(scoped)
+}
+
+func (e *Engine) SetDeadline(t time.Time) error {
+	if e.state == nil {
+		return nil // no VM, nothing to interrupt
+	}
+	if t.IsZero() {
+		e.disarmWatchdog()
+		return e.state.RemoveContext()
+	}
+	e.watchMu.Lock()
+	if e.watchCtx == nil || e.watchCtx.Err() != nil {
+		e.watchCtx, e.watchCancel = context.WithCancelCause(context.Background())
+	}
+	e.watchDeadline = t
+	if e.watchTimer == nil {
+		e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
+	} else {
+		e.watchTimer.Reset(time.Until(t))
+	}
+	ctx := e.watchCtx
+	e.watchMu.Unlock()
+	return e.state.SetContext(ctx)
+}
+
+// ---------------------------------------------------------------------------
+// Internal types & registration
+// ---------------------------------------------------------------------------
+
+type moduleDecl struct {
+	path   string
+	fns    map[string]script.GoFunc
+	fields map[string]any
+}
+
+type typeDecl struct {
+	name    string
+	methods map[string]script.GoFunc
+}
+
+// luaCaller is the common execution surface of an idle State and the Frame
+// supplied to an active native callback. State starts an outer execution;
+// Frame continues the execution that entered Go.
+type luaCaller interface {
+	CallDiscard(lua.Value, ...lua.Value) error
+	CallOne(lua.Value, ...lua.Value) (lua.Value, error)
+	CallInto(lua.Value, []lua.Value, []lua.Value) (int, error)
+}
+
 func (e *Engine) installModule(m moduleDecl) error {
 	table, err := e.moduleTable(m.path, true)
 	if err != nil || table == nil {
@@ -238,79 +339,9 @@ func (e *Engine) moduleTable(path string, create bool) (*lua.Table, error) {
 	return current, nil
 }
 
-func (e *Engine) SetModuleField(path, key string, value any) {
-	if e.state == nil {
-		return
-	}
-	table, err := e.moduleTable(path, true)
-	if err != nil || table == nil {
-		return
-	}
-	converted, err := e.toLua(value)
-	if err != nil {
-		return
-	}
-	_ = table.RawSetString(key, converted)
-}
-
-func (e *Engine) DoString(name, code string) error {
-	chunk, err := e.state.LoadString(name, code)
-	if err != nil {
-		return err
-	}
-	return e.executionCaller().CallDiscard(chunk.Value())
-}
-
-func (e *Engine) DoFile(path string) error {
-	// Extend package.path so the file's local requires resolve. A user
-	// script may have clobbered the package global, in which case require
-	// is already broken and the file just runs.
-	if pkg, pkgErr := e.moduleTable("package", false); pkgErr == nil &&
-		pkg != nil {
-		previous := pkg.RawGetString("path")
-		if text, ok := previous.AsString(); ok {
-			extended := filepath.Dir(path) + "/?.lua;" + text
-			if setErr := pkg.RawSetString(
-				"path",
-				lua.String(extended),
-			); setErr == nil {
-				defer func() { _ = pkg.RawSetString("path", previous) }()
-			}
-		}
-	}
-	chunk, err := e.state.LoadFile(path)
-	if err != nil {
-		return err
-	}
-	return e.executionCaller().CallDiscard(chunk.Value())
-}
-
-func (e *Engine) CallModule(
-	module, fn string,
-	nret int,
-	args []any,
-	consume func([]script.Value) error,
-) (bool, error) {
-	target, found, err := e.moduleFunction(module, fn)
-	if err != nil || !found {
-		return false, err
-	}
-	if nret <= 0 || consume == nil {
-		_, err = e.callValues(target, 0, args)
-		return true, err
-	}
-	values, err := e.callValues(target, nret, args)
-	if err != nil {
-		return true, err
-	}
-	scoped := make([]script.Value, len(values))
-	for index, value := range values {
-		scoped[index] = e.wrap(value)
-	}
-	e.borrowDepth++
-	defer func() { e.borrowDepth-- }()
-	return true, consume(scoped)
-}
+// ---------------------------------------------------------------------------
+// Execution & watchdog
+// ---------------------------------------------------------------------------
 
 func (e *Engine) executionCaller() luaCaller {
 	if e.activeFrame != nil {
@@ -374,29 +405,6 @@ func (e *Engine) callValues(
 		results[index] = lua.Nil()
 	}
 	return results, nil
-}
-
-func (e *Engine) SetDeadline(t time.Time) error {
-	if e.state == nil {
-		return nil // no VM, nothing to interrupt
-	}
-	if t.IsZero() {
-		e.disarmWatchdog()
-		return e.state.RemoveContext()
-	}
-	e.watchMu.Lock()
-	if e.watchCtx == nil || e.watchCtx.Err() != nil {
-		e.watchCtx, e.watchCancel = context.WithCancelCause(context.Background())
-	}
-	e.watchDeadline = t
-	if e.watchTimer == nil {
-		e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
-	} else {
-		e.watchTimer.Reset(time.Until(t))
-	}
-	ctx := e.watchCtx
-	e.watchMu.Unlock()
-	return e.state.SetContext(ctx)
 }
 
 func (e *Engine) disarmWatchdog() {
@@ -541,7 +549,8 @@ func (e *Engine) nativeFunc(fn script.GoFunc) lua.NativeFunc {
 			e.borrowDepth--
 			e.activeFrame = previous
 		}()
-		if err := fn(&script.Call{B: scope}); err != nil {
+		call := script.NewCall(scope)
+		if err := fn(&call); err != nil {
 			// Seam errors already embed Where(), so the message is raised
 			// undecorated. ThrowError keeps the Go error as the cause.
 			frame.ThrowError(err)
@@ -622,8 +631,8 @@ func (t *tableView) Each(fn func(k, v script.Value) bool) {
 	}
 }
 
-// Id is the canonical handle address. Lunar returns one handle per live Lua
+// ID is the canonical handle address. Lunar returns one handle per live Lua
 // object, so the address is a stable identity for cycle detection.
-func (t *tableView) Id() uintptr {
+func (t *tableView) ID() uintptr {
 	return uintptr(unsafe.Pointer(t.table))
 }

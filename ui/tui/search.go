@@ -135,39 +135,6 @@ func (s *search) backspace() {
 	}
 }
 
-func (s *search) rescan(anchor uint64, anchorSet bool) {
-	s.matches = nil
-	s.olderMore = false
-	s.newerMore = false
-	s.selected = 0
-	s.scrollOff = 0
-	s.notice = ""
-	if s.query == "" || !anchorSet || !s.frozenSet {
-		return
-	}
-
-	match := substringMatcher(s.query)
-	older, olderMore := scanOlder(s.scrollback, match, anchor, searchPageSize)
-	newer, newerMore := scanNewer(s.scrollback, match, anchor, s.frozenTail, searchPageSize)
-	s.matches = append(older, newer...)
-	s.olderMore = olderMore
-	s.newerMore = newerMore
-
-	// Prefer the exact anchor when it still matches. Otherwise start at the
-	// closest older match, falling forward only when none exists.
-	for i := range s.matches {
-		if s.matches[i].seq == anchor {
-			s.selected = i
-			s.adjustScroll()
-			return
-		}
-	}
-	if len(older) > 0 {
-		s.selected = len(older) - 1
-	}
-	s.adjustScroll()
-}
-
 // selectOlder moves toward earlier scrollback, loading another result page
 // on demand. It stops rather than wrapping at the oldest match.
 func (s *search) selectOlder() {
@@ -224,15 +191,6 @@ func (s *search) selectNewer() {
 	s.adjustScroll()
 }
 
-func (s *search) adjustScroll() {
-	visible := min(searchMaxVisible, len(s.matches))
-	if visible == 0 {
-		s.scrollOff = 0
-		return
-	}
-	s.scrollOff = max(0, min(s.selected-visible/2, len(s.matches)-visible))
-}
-
 // selectedMatch returns the currently selected match.
 func (s *search) selectedMatch() (searchMatch, bool) {
 	if len(s.matches) == 0 || s.selected < 0 || s.selected >= len(s.matches) {
@@ -246,24 +204,24 @@ func (s *search) resultHeight() int {
 	return max(1, min(len(s.matches), searchMaxVisible))
 }
 
-func (s *search) resultLines(width, limit int) []string {
-	if limit <= 0 {
+func (s *search) resultRows(width, height int) []string {
+	if height <= 0 {
 		return nil
 	}
 	if len(s.matches) == 0 {
 		return []string{clipRow(s.styles.muted.Render("  No matches"), width)}
 	}
-	visible := min(limit, len(s.matches))
+	visible := min(height, len(s.matches))
 	// scrollOff tracks the normal result window. A constrained layout can
 	// offer fewer rows, so tighten that window around the current selection
 	// instead of rendering a different match from the one being previewed.
 	start := visibleStart(s.scrollOff, s.selected, visible, len(s.matches))
-	end := min(start+limit, len(s.matches))
-	lines := make([]string, 0, end-start)
+	end := min(start+height, len(s.matches))
+	rows := make([]string, 0, end-start)
 	for i := start; i < end; i++ {
-		lines = append(lines, s.renderMatch(s.matches[i], width, i == s.selected))
+		rows = append(rows, s.renderMatch(s.matches[i], width, i == s.selected))
 	}
-	return lines
+	return rows
 }
 
 // queryLine renders "Search: query█        cur/total", count right-aligned.
@@ -292,6 +250,50 @@ func (s *search) footerLine(width int, cancel string) string {
 		help = s.notice + "  ·  " + help
 	}
 	return clipRow(s.styles.muted.Render(help), width)
+}
+
+// --- Helpers ---
+
+func (s *search) rescan(anchor uint64, anchorSet bool) {
+	s.matches = nil
+	s.olderMore = false
+	s.newerMore = false
+	s.selected = 0
+	s.scrollOff = 0
+	s.notice = ""
+	if s.query == "" || !anchorSet || !s.frozenSet {
+		return
+	}
+
+	match := substringMatcher(s.query)
+	older, olderMore := scanOlder(s.scrollback, match, anchor, searchPageSize)
+	newer, newerMore := scanNewer(s.scrollback, match, anchor, s.frozenTail, searchPageSize)
+	s.matches = append(older, newer...)
+	s.olderMore = olderMore
+	s.newerMore = newerMore
+
+	// Prefer the exact anchor when it still matches. Otherwise start at the
+	// closest older match, falling forward only when none exists.
+	for i := range s.matches {
+		if s.matches[i].seq == anchor {
+			s.selected = i
+			s.adjustScroll()
+			return
+		}
+	}
+	if len(older) > 0 {
+		s.selected = len(older) - 1
+	}
+	s.adjustScroll()
+}
+
+func (s *search) adjustScroll() {
+	visible := min(searchMaxVisible, len(s.matches))
+	if visible == 0 {
+		s.scrollOff = 0
+		return
+	}
+	s.scrollOff = max(0, min(s.selected-visible/2, len(s.matches)-visible))
 }
 
 // renderMatch renders one match row, highlighting every occurrence.

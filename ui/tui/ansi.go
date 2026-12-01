@@ -8,6 +8,9 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
+// tabStop is the classic terminal tab width.
+const tabStop = 8
+
 // colRange is a half-open range of visible columns within a row.
 type colRange struct {
 	start, end int
@@ -22,6 +25,33 @@ func splitLines(s string) []string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return strings.Split(s, "\n")
+}
+
+// expandTabs replaces each tab with spaces up to the next 8-column tab
+// stop, measured in visible cells (ANSI sequences are zero-width). A raw
+// \t must never reach the renderer: bubbletea rerenders only rows that
+// changed, and a tab makes the terminal skip cells without erasing them,
+// resurrecting content from the previous frame as ghost columns.
+func expandTabs(line string) string {
+	if !strings.Contains(line, "\t") {
+		return line
+	}
+	var b strings.Builder
+	col := 0
+	for {
+		i := strings.IndexByte(line, '\t')
+		if i < 0 {
+			b.WriteString(line)
+			return b.String()
+		}
+		seg := line[:i]
+		b.WriteString(seg)
+		col += ansi.StringWidth(seg)
+		pad := tabStop - col%tabStop
+		b.WriteString(strings.Repeat(" ", pad))
+		col += pad
+		line = line[i+1:]
+	}
 }
 
 // wrapLine soft-wraps one line into rows of at most width columns,
@@ -55,12 +85,6 @@ func rowCount(line string, width int) int {
 	return len(wrapLine(line, width))
 }
 
-// fits reports whether line needs no wrapping. The byte-length check is a
-// fast bound: a rune's display width never exceeds its byte count.
-func fits(line string, width int) bool {
-	return width < 1 || len(line) <= width || ansi.StringWidth(line) <= width
-}
-
 // wrapSpans reports the visible columns each of a line's wrapLine rows
 // covers, so callers can map line columns to rows. Break spaces the
 // wrapper drops fall between spans; carried SGR prefixes are zero-width.
@@ -90,6 +114,41 @@ func wrapSpans(line string, rows []string) []colRange {
 		col += w
 	}
 	return spans
+}
+
+// fits reports whether line needs no wrapping. The byte-length check is a
+// fast bound: a rune's display width never exceeds its byte count.
+func fits(line string, width int) bool {
+	return width < 1 || len(line) <= width || ansi.StringWidth(line) <= width
+}
+
+func wrapCells(s string, width int) []string {
+	var rows []string
+	var row strings.Builder
+	column := 0
+	var state byte
+	for len(s) > 0 {
+		var token string
+		cells, n := 0, 0
+		if state == 0 && s[0] >= ' ' && s[0] != 0x7f {
+			token, cells = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+			n = len(token)
+		} else {
+			token, cells, n, state = ansi.DecodeSequence(s, state, nil)
+		}
+		s = s[n:]
+		if cells > width {
+			token, cells = "\ufffd", 1
+		}
+		if cells > 0 && column+cells > width {
+			rows = append(rows, row.String())
+			row.Reset()
+			column = 0
+		}
+		row.WriteString(token)
+		column += cells
+	}
+	return append(rows, row.String())
 }
 
 // carrySGR prefixes each continuation row with the SGR sequences in effect
@@ -123,71 +182,22 @@ func carrySGR(rows []string) []string {
 	return rows
 }
 
-func wrapCells(s string, width int) []string {
-	var rows []string
-	var row strings.Builder
-	column := 0
-	var state byte
-	for len(s) > 0 {
-		var token string
-		cells, n := 0, 0
-		if state == 0 && s[0] >= ' ' && s[0] != 0x7f {
-			token, cells = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
-			n = len(token)
-		} else {
-			token, cells, n, state = ansi.DecodeSequence(s, state, nil)
-		}
-		s = s[n:]
-		if cells > width {
-			token, cells = "\ufffd", 1
-		}
-		if cells > 0 && column+cells > width {
-			rows = append(rows, row.String())
-			row.Reset()
-			column = 0
-		}
-		row.WriteString(token)
-		column += cells
-	}
-	return append(rows, row.String())
-}
-
-// tabStop is the classic terminal tab width.
-const tabStop = 8
-
-// expandTabs replaces each tab with spaces up to the next 8-column tab
-// stop, measured in visible cells (ANSI sequences are zero-width). A raw
-// \t must never reach the renderer: bubbletea rerenders only rows that
-// changed, and a tab makes the terminal skip cells without erasing them,
-// resurrecting content from the previous frame as ghost columns.
-func expandTabs(line string) string {
-	if !strings.Contains(line, "\t") {
-		return line
-	}
-	var b strings.Builder
-	col := 0
-	for {
-		i := strings.IndexByte(line, '\t')
-		if i < 0 {
-			b.WriteString(line)
-			return b.String()
-		}
-		seg := line[:i]
-		b.WriteString(seg)
-		col += ansi.StringWidth(seg)
-		pad := tabStop - col%tabStop
-		b.WriteString(strings.Repeat(" ", pad))
-		col += pad
-		line = line[i+1:]
-	}
-}
-
 // clipRow truncates a styled row to the available terminal cells.
 func clipRow(s string, width int) string {
 	if fits(s, width) {
 		return s
 	}
 	return ansi.Truncate(s, width, "")
+}
+
+// highlightRanges applies highlightRange to each of several sorted,
+// non-overlapping ranges, splicing rightmost-first so earlier column
+// offsets stay valid as the string grows.
+func highlightRanges(row string, ranges []colRange, render func(string) string) string {
+	for i := len(ranges) - 1; i >= 0; i-- {
+		row = highlightRange(row, ranges[i].start, ranges[i].end, render)
+	}
+	return row
 }
 
 // highlightRange re-styles the visible columns [startCol, endCol) of an
@@ -215,14 +225,4 @@ func highlightRange(row string, startCol, endCol int, render func(string) string
 	mid := text.StripANSI(ansi.Cut(row, startCol, endCol))
 	suffix := ansi.Cut(row, endCol, width)
 	return prefix + "\x1b[0m" + render(mid) + suffix
-}
-
-// highlightRanges applies highlightRange to each of several sorted,
-// non-overlapping ranges, splicing rightmost-first so earlier column
-// offsets stay valid as the string grows.
-func highlightRanges(row string, ranges []colRange, render func(string) string) string {
-	for i := len(ranges) - 1; i >= 0; i-- {
-		row = highlightRange(row, ranges[i].start, ranges[i].end, render)
-	}
-	return row
 }

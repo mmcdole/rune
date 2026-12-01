@@ -68,50 +68,6 @@ func TestSearchStateIsIndependentFromScrollState(t *testing.T) {
 	}
 }
 
-func TestEditorBindingsReachUI(t *testing.T) {
-	s, _, uiMock := newTestSession(t)
-	assertSessionLua(t, s.engine, `rune.unbind("ctrl+j")`)
-	s.flushPresentation()
-	if uiMock.pushedBinds().Hint("newline") != "Shift+Enter" {
-		t.Fatal("editor bindings did not reach UI")
-	}
-}
-
-func TestBindingEnableChangesReachUI(t *testing.T) {
-	s, _, uiMock := newTestSession(t)
-	assertSessionLua(t, s.engine, `rune.bind("f1", "input.submit", {group="editing"})`)
-	s.flushPresentation()
-	for _, code := range []string{`rune.binds.get("f1"):disable()`, `rune.binds.get("f1"):enable(); rune.group.disable("editing")`} {
-		assertSessionLua(t, s.engine, code)
-		s.flushPresentation()
-		if uiMock.pushedBinds()["f1"].Enabled {
-			t.Fatal("inactive binding published as active")
-		}
-	}
-	assertSessionLua(t, s.engine, `rune.group.enable("editing")`)
-	s.flushPresentation()
-	if !uiMock.pushedBinds()["f1"].Enabled {
-		t.Fatal("enabled group did not update UI")
-	}
-}
-
-func TestEmptyBindingsDoNotUseDegradedCoreDefaults(t *testing.T) {
-	s, _, uiMock := newTestSession(t)
-	// Removing every bind (defaults included) publishes an empty set.
-	assertSessionLua(t, s.engine, `
-		for _, b in ipairs(rune.binds.list()) do rune.unbind(b.key) end
-	`)
-	s.pushBinds()
-	if len(uiMock.pushedBinds()) != 0 {
-		t.Fatal("removing every binding restored defaults")
-	}
-	assertSessionLua(t, s.engine, `rune.binds = nil`)
-	s.pushBinds()
-	if !submitsOnEnter(uiMock.pushedBinds()) {
-		t.Fatal("unavailable core did not restore fallback editing")
-	}
-}
-
 func TestNamedEditorAppliesOnlySuccessfulResults(t *testing.T) {
 	for _, tc := range []struct {
 		name, result string
@@ -180,9 +136,4 @@ func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 	if s.currentInput != "go east" {
 		t.Fatalf("third edit built on %q", s.currentInput)
 	}
-}
-
-// submitsOnEnter reports whether Enter is bound, enabled, to input.submit.
-func submitsOnEnter(b input.Bindings) bool {
-	return b["enter"].Enabled && b["enter"].Action == "input.submit"
 }

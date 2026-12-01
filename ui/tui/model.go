@@ -141,6 +141,30 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, m.renderIfDue()
 }
 
+// View implements tea.Model, returning the prepared screen and terminal options.
+func (m *model) View() tea.View {
+	view := tea.View{AltScreen: true}
+	if m.mouseEnabled {
+		view.MouseMode = tea.MouseModeCellMotion
+	}
+	if m.numpadMode {
+		// The default kitty disambiguation flag reports NumLock-on keypad
+		// digits as plain text, indistinguishable from the number row.
+		view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
+		view.KeyboardEnhancements.ReportAssociatedText = true
+	}
+	if !m.initialized {
+		view.Content = "Loading..."
+		return view
+	}
+	if m.width <= 0 || m.height <= 0 {
+		return view
+	}
+
+	view.Content = m.screen
+	return view
+}
+
 // dispatch applies one message to state. Nothing here renders, reports
 // scroll state, or schedules work: Update does that once, afterwards.
 // The return values describe changed pixels and changed geometry. Text arriving
@@ -319,22 +343,6 @@ func (m *model) scrollPane(name string, op ui.PaneScrollOp, lines int) {
 	}
 }
 
-// wheelPane returns the name of the pane under the pointer, or "" when the
-// pointer is over the output window or a leaf that is not a pane.
-func (m *model) wheelPane(x, y int) string {
-	pt := image.Pt(x, y)
-	for _, leaf := range m.layoutPlan.leaves {
-		if !pt.In(leaf.outer) {
-			continue
-		}
-		if leaf.node.Type == ui.LayoutTypePane && leaf.node.Name != ui.OutputPaneName {
-			return leaf.node.Name
-		}
-		return ""
-	}
-	return ""
-}
-
 // handleMouseWheel scrolls the pane under the pointer when it is not the
 // output window. Elsewhere it moves the search selection while search is open
 // and scrolls the output window otherwise.
@@ -362,6 +370,22 @@ func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	}
 }
 
+// wheelPane returns the name of the pane under the pointer, or "" when the
+// pointer is over the output window or a leaf that is not a pane.
+func (m *model) wheelPane(x, y int) string {
+	pt := image.Pt(x, y)
+	for _, leaf := range m.layoutPlan.leaves {
+		if !pt.In(leaf.outer) {
+			continue
+		}
+		if leaf.node.Type == ui.LayoutTypePane && leaf.node.Name != ui.OutputPaneName {
+			return leaf.node.Name
+		}
+		return ""
+	}
+	return ""
+}
+
 // --- inputHost implementation ---
 
 // submit offers a submission and its following draft to the session as one
@@ -384,15 +408,6 @@ func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 	return false
 }
 
-func (m *model) tryPost(event ui.UIEvent) bool {
-	select {
-	case m.events <- event:
-		return true
-	default:
-		return false
-	}
-}
-
 func (m *model) notifySession(event ui.UIEvent) {
 	if m.tryPost(event) {
 		return
@@ -400,6 +415,15 @@ func (m *model) notifySession(event ui.UIEvent) {
 	// Blocking would deadlock the render loop, but a lost event must be
 	// visible: it can desync input state or strand a picker callback.
 	m.showWarning("UI event dropped - engine lagging")
+}
+
+func (m *model) tryPost(event ui.UIEvent) bool {
+	select {
+	case m.events <- event:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *model) showWarning(message string) {
@@ -470,31 +494,6 @@ func (m *model) openSearch() searchScope {
 	return scope
 }
 
-// applySearchPosition runs after layout, keeping active previews centered and
-// settling a close against the final output window rather than an intermediate one.
-func (m *model) applySearchPosition(geometryChanged bool) {
-	state := &m.searchView
-	if !state.positionPending && !(m.input.mode == modeSearch && geometryChanged) {
-		return
-	}
-	if state.restore {
-		m.output.restoreScroll(state.snapshot)
-	} else if state.focus != nil {
-		m.output.centerOn(state.focus.seq, state.focus.col())
-	}
-	state.positionPending, state.restore = false, false
-}
-
-// setSearchFocus updates the highlighted search match in the output pane.
-func (m *model) setSearchFocus(focus *searchMatch) {
-	m.searchView.focus = focus
-	if focus != nil {
-		m.output.setHighlight(focus.seq, focus.ranges)
-	} else {
-		m.output.clearHighlight()
-	}
-}
-
 // previewSearch centers and highlights the selected match; with no
 // match it returns the output window to the pre-search position.
 func (m *model) previewSearch(match searchMatch, ok bool) {
@@ -533,4 +532,29 @@ func (m *model) clearCommittedSearchFocus() {
 		return
 	}
 	m.setSearchFocus(nil)
+}
+
+// applySearchPosition runs after layout, keeping active previews centered and
+// settling a close against the final output window rather than an intermediate one.
+func (m *model) applySearchPosition(geometryChanged bool) {
+	state := &m.searchView
+	if !state.positionPending && !(m.input.mode == modeSearch && geometryChanged) {
+		return
+	}
+	if state.restore {
+		m.output.restoreScroll(state.snapshot)
+	} else if state.focus != nil {
+		m.output.centerOn(state.focus.seq, state.focus.col())
+	}
+	state.positionPending, state.restore = false, false
+}
+
+// setSearchFocus updates the highlighted search match in the output pane.
+func (m *model) setSearchFocus(focus *searchMatch) {
+	m.searchView.focus = focus
+	if focus != nil {
+		m.output.setHighlight(focus.seq, focus.ranges)
+	} else {
+		m.output.clearHighlight()
+	}
 }

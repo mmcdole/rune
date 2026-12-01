@@ -191,11 +191,11 @@ func (p *layoutNodeParser) parseTable(
 		return ui.LayoutNode{}, fmt.Errorf("layout exceeds the maximum of %d nodes", ui.MaxLayoutNodes)
 	}
 
-	if p.active[tbl.Id()] {
+	if p.active[tbl.ID()] {
 		return ui.LayoutNode{}, fmt.Errorf("%s contains a cycle", path)
 	}
-	p.active[tbl.Id()] = true
-	defer delete(p.active, tbl.Id())
+	p.active[tbl.ID()] = true
+	defer delete(p.active, tbl.ID())
 
 	nodeType, err := parseNonEmptyStringField(tbl.Field("type"), path+".type")
 	if err != nil {
@@ -317,6 +317,28 @@ func (p *layoutNodeParser) parseChildren(value script.Value, path string, depth 
 	return children, nil
 }
 
+func validateLayoutArray(tbl script.TableView, path string) error {
+	length := tbl.Len()
+	count := 0
+	var validationErr error
+	tbl.Each(func(key, _ script.Value) bool {
+		count++
+		if key.Kind() != script.KindNumber || math.Trunc(key.Num()) != key.Num() ||
+			key.Num() < 1 || key.Num() > float64(length) {
+			validationErr = fmt.Errorf("%s must be a dense array", path)
+			return false
+		}
+		return true
+	})
+	if validationErr != nil {
+		return validationErr
+	}
+	if count != length {
+		return fmt.Errorf("%s must be a dense array", path)
+	}
+	return nil
+}
+
 func parseNonEmptyStringField(value script.Value, path string) (string, error) {
 	if value.Kind() != script.KindString || value.Str() == "" {
 		return "", fmt.Errorf("%s must be a non-empty string, got %s", path, value.Kind())
@@ -407,26 +429,4 @@ func parseIntegerValue(value script.Value, path string, min, max int) (int, erro
 		return 0, fmt.Errorf("%s must be a finite integer", path)
 	}
 	return 0, fmt.Errorf("%s must be between %d and %d", path, min, max)
-}
-
-func validateLayoutArray(tbl script.TableView, path string) error {
-	length := tbl.Len()
-	count := 0
-	var validationErr error
-	tbl.Each(func(key, _ script.Value) bool {
-		count++
-		if key.Kind() != script.KindNumber || math.Trunc(key.Num()) != key.Num() ||
-			key.Num() < 1 || key.Num() > float64(length) {
-			validationErr = fmt.Errorf("%s must be a dense array", path)
-			return false
-		}
-		return true
-	})
-	if validationErr != nil {
-		return validationErr
-	}
-	if count != length {
-		return fmt.Errorf("%s must be a dense array", path)
-	}
-	return nil
 }

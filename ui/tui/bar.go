@@ -25,6 +25,22 @@ func (b *bar) setContent(content ui.BarContent) (changed, layout bool) {
 	return true, before != b.measureHeight(0, 1)
 }
 
+func (b *bar) minimumSize() image.Point { return image.Point{} }
+
+func (b *bar) measureHeight(width, limit int) int {
+	if ansi.StringWidth(b.content.Left) > 0 ||
+		ansi.StringWidth(b.content.Center) > 0 ||
+		ansi.StringWidth(b.content.Right) > 0 {
+		return min(1, limit)
+	}
+	return 0 // Hidden if no content
+}
+
+func (b *bar) setSize(width, height int) {
+	b.width = width
+	// height is ignored - bars are always 1 line
+}
+
 func (b *bar) view() string {
 	left := b.content.Left
 	center := b.content.Center
@@ -44,19 +60,3 @@ func (b *bar) view() string {
 	rightPad := max(1, b.width-leftWidth-centerPad-centerWidth-rightWidth)
 	return clipRow(left+strings.Repeat(" ", centerPad)+center+strings.Repeat(" ", rightPad)+right, b.width)
 }
-
-func (b *bar) setSize(width, height int) {
-	b.width = width
-	// height is ignored - bars are always 1 line
-}
-
-func (b *bar) measureHeight(width, limit int) int {
-	if ansi.StringWidth(b.content.Left) > 0 ||
-		ansi.StringWidth(b.content.Center) > 0 ||
-		ansi.StringWidth(b.content.Right) > 0 {
-		return min(1, limit)
-	}
-	return 0 // Hidden if no content
-}
-
-func (b *bar) minimumSize() image.Point { return image.Point{} }

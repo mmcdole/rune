@@ -139,39 +139,6 @@ func foldEq(a, b rune) bool {
 	return false
 }
 
-func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, bool) {
-	row := buf.at(index)
-	stripped := row
-	if strings.IndexByte(row, 0x1b) >= 0 {
-		stripped = text.StripANSI(row)
-	}
-	runs := match(stripped)
-	if len(runs) == 0 {
-		return searchMatch{}, false
-	}
-
-	m := searchMatch{seq: buf.seq(index), byteRuns: runs, stripped: stripped}
-	for _, r := range runs {
-		// Columns measured the same way the output window splice cuts
-		// (ansi.StringWidth), so wide runes stay aligned.
-		start := ansi.StringWidth(stripped[:r[0]])
-		end := start + ansi.StringWidth(stripped[r[0]:r[1]])
-		m.ranges = append(m.ranges, colRange{start: start, end: end})
-	}
-	return m, true
-}
-
-func indexAtOrBefore(buf *scrollback, seq uint64) int {
-	if buf.len() == 0 || seq < buf.seq(0) {
-		return -1
-	}
-	newest := buf.len() - 1
-	if seq >= buf.seq(newest) {
-		return newest
-	}
-	return int(seq - buf.seq(0))
-}
-
 // scanOlder collects the nearest matches at-or-older-than throughSeq and
 // returns them in chronological order. more reports a confirmed additional
 // match beyond the returned page, not merely unscanned buffer rows.
@@ -212,4 +179,37 @@ func scanNewer(buf *scrollback, match rowMatcher, afterSeq, throughSeq uint64, l
 		matches = append(matches, m)
 	}
 	return matches, false
+}
+
+func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, bool) {
+	row := buf.at(index)
+	stripped := row
+	if strings.IndexByte(row, 0x1b) >= 0 {
+		stripped = text.StripANSI(row)
+	}
+	runs := match(stripped)
+	if len(runs) == 0 {
+		return searchMatch{}, false
+	}
+
+	m := searchMatch{seq: buf.seq(index), byteRuns: runs, stripped: stripped}
+	for _, r := range runs {
+		// Columns measured the same way the output window splice cuts
+		// (ansi.StringWidth), so wide runes stay aligned.
+		start := ansi.StringWidth(stripped[:r[0]])
+		end := start + ansi.StringWidth(stripped[r[0]:r[1]])
+		m.ranges = append(m.ranges, colRange{start: start, end: end})
+	}
+	return m, true
+}
+
+func indexAtOrBefore(buf *scrollback, seq uint64) int {
+	if buf.len() == 0 || seq < buf.seq(0) {
+		return -1
+	}
+	newest := buf.len() - 1
+	if seq >= buf.seq(newest) {
+		return newest
+	}
+	return int(seq - buf.seq(0))
 }

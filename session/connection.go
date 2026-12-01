@@ -7,19 +7,6 @@ import (
 	"github.com/mmcdole/rune/network"
 )
 
-// resetConnectionState ends the previous connection's output and drops
-// everything scoped to it. Visible partial-line text is committed to
-// scrollback, as on submission, so a farewell or final prompt survives the
-// close; then the partial line, batch state, Telnet state, and any open spans
-// with no committed text are dropped.
-func (s *Session) resetConnectionState() {
-	s.finishPartialLine()
-	s.partialLine.reset()
-	s.activeBatch = nil
-	s.protocol = network.NewProtocol(s.clientState.Width, s.clientState.Height)
-	s.engine.DiscardSpans()
-}
-
 // connect starts a dial without blocking the Session loop.
 func (s *Session) connect(addr string) {
 	// The connecting hook runs against the existing connection, so it may
@@ -116,4 +103,17 @@ func (s *Session) gmcpSend(pkg, data string) error {
 
 func (s *Session) gmcpActive() bool {
 	return s.protocol.GMCPActive()
+}
+
+// resetConnectionState ends the previous connection's output and drops
+// everything scoped to it. Visible partial-line text is committed to
+// scrollback, as on submission, so a farewell or final prompt survives the
+// close; then the partial line, batch state, Telnet state, and any open spans
+// with no committed text are dropped.
+func (s *Session) resetConnectionState() {
+	s.finishPartialLine()
+	s.partialLine.reset()
+	s.activeBatch = nil
+	s.protocol = network.NewProtocol(s.clientState.Width, s.clientState.Height)
+	s.engine.DiscardSpans()
 }

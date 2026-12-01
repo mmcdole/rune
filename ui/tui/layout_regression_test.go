@@ -451,7 +451,7 @@ func TestOversizedAutoPreferenceUsesAvailableSpace(t *testing.T) {
 	if _, err := ui.NormalizeLayoutTree(layout); err != nil {
 		t.Fatalf("fixture must be a valid layout: %v", err)
 	}
-	m.Update(layoutUpdate(layout))
+	m.Update(normalized(layout))
 	input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 	if input.outer.Max.Y != 24 || input.content.Empty() || m.layoutPlan.output.Empty() {
 		t.Fatalf("oversized preference left usable space unallocated: input=%v output=%v", input.outer, m.layoutPlan.output)

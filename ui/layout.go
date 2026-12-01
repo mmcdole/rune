@@ -324,10 +324,6 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 	return node, nil
 }
 
-func nodeHideable(node LayoutNode) bool {
-	return (node.IsContainer() && node.ID != "") || node.Type == LayoutTypePane
-}
-
 func validateNodeSize(node LayoutNode, path string) error {
 	if err := validateLayoutSize(node.Size); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -373,6 +369,10 @@ func validateLayoutSize(size LayoutSize) error {
 	return nil
 }
 
+func nodeHideable(node LayoutNode) bool {
+	return (node.IsContainer() && node.ID != "") || node.Type == LayoutTypePane
+}
+
 func validateLeafFields(node LayoutNode, path string) error {
 	switch node.Type {
 	case LayoutTypePane:
@@ -407,30 +407,9 @@ func paneMatch(name string) func(LayoutNode) bool {
 	return func(node LayoutNode) bool { return node.Type == LayoutTypePane && node.Name == name }
 }
 
-// find returns the uniquely identified placement without folding ancestor state.
-func (t LayoutTree) find(match func(LayoutNode) bool) (LayoutNode, bool) {
-	var walk func(LayoutNode) (LayoutNode, bool)
-	walk = func(node LayoutNode) (LayoutNode, bool) {
-		if match(node) {
-			return node, true
-		}
-		for _, child := range node.Children {
-			if found, ok := walk(child); ok {
-				return found, true
-			}
-		}
-		return LayoutNode{}, false
-	}
-	return walk(t.Root)
-}
-
 func (t LayoutTree) hidden(match func(LayoutNode) bool) (hidden, found bool) {
 	node, found := t.find(match)
 	return node.Hidden, found
-}
-
-func isInput(node LayoutNode) bool {
-	return node.Type == LayoutTypeInput
 }
 
 // withVisibility copies only the path to the matched placement. Published
@@ -477,4 +456,25 @@ func (t LayoutTree) withVisibility(match func(LayoutNode) bool, visible bool) (u
 		t.Root = root
 	}
 	return t, found, changed, nil
+}
+
+// find returns the uniquely identified placement without folding ancestor state.
+func (t LayoutTree) find(match func(LayoutNode) bool) (LayoutNode, bool) {
+	var walk func(LayoutNode) (LayoutNode, bool)
+	walk = func(node LayoutNode) (LayoutNode, bool) {
+		if match(node) {
+			return node, true
+		}
+		for _, child := range node.Children {
+			if found, ok := walk(child); ok {
+				return found, true
+			}
+		}
+		return LayoutNode{}, false
+	}
+	return walk(t.Root)
+}
+
+func isInput(node LayoutNode) bool {
+	return node.Type == LayoutTypeInput
 }

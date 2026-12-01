@@ -202,8 +202,8 @@ func (i *inputField) showSearch(opts ui.SearchOptions) {
 // value returns the current input text.
 func (i *inputField) value() string { return i.editor.value() }
 
-// position returns the cursor position.
-func (i *inputField) position() int { return i.editor.cursor }
+// cursor returns the cursor position.
+func (i *inputField) cursor() int { return i.editor.cursor }
 
 // cursorEnd moves the cursor to the end.
 func (i *inputField) cursorEnd() {
@@ -352,17 +352,6 @@ func (i *inputField) isPicker() bool {
 	return i.mode == modePickerModal || i.mode == modePickerInline
 }
 
-// hidePicker closes the picker overlay without notifying Session or clobbering
-// an active draft editor.
-func (i *inputField) hidePicker() {
-	if i.isPicker() {
-		i.mode = modeNormal
-	}
-	i.picker.reset()
-	i.pickerCB = 0
-	i.pickerDismiss = false
-}
-
 func (i *inputField) closePickerIfOpen() {
 	if i.isPicker() {
 		i.closePicker(false, "")
@@ -387,12 +376,15 @@ func (i *inputField) closePicker(accepted bool, value string) {
 	i.notify(ui.PickerSelectMsg{CallbackID: cb, Value: value, Accepted: accepted})
 }
 
-// hideSearch closes the search overlay. Query and match state persist
-// in the widget for the next showSearch.
-func (i *inputField) hideSearch() {
-	if i.mode == modeSearch {
+// hidePicker closes the picker overlay without notifying Session or clobbering
+// an active draft editor.
+func (i *inputField) hidePicker() {
+	if i.isPicker() {
 		i.mode = modeNormal
 	}
+	i.picker.reset()
+	i.pickerCB = 0
+	i.pickerDismiss = false
 }
 
 func (i *inputField) closeSearchIfOpen() {
@@ -424,6 +416,14 @@ func (i *inputField) closeSearch(accepted bool) {
 		i.host.commitSearch()
 	} else {
 		i.host.cancelSearch()
+	}
+}
+
+// hideSearch closes the search overlay. Query and match state persist
+// in the widget for the next showSearch.
+func (i *inputField) hideSearch() {
+	if i.mode == modeSearch {
+		i.mode = modeNormal
 	}
 }
 

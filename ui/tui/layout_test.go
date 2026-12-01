@@ -394,7 +394,7 @@ func TestOutputReflowsWhenSidePaneToggles(t *testing.T) {
 			{Type: ui.LayoutTypePane, Name: "status", Size: ui.Cells(10), Border: ui.PaneBorderNone, Hidden: true},
 		},
 	}}
-	next, _ := m.Update(layoutUpdate(tree))
+	next, _ := m.Update(normalized(tree))
 	m = next.(*model)
 
 	line := "the quick brown fox jumps over"
@@ -403,14 +403,14 @@ func TestOutputReflowsWhenSidePaneToggles(t *testing.T) {
 	wantOutputRows(t, m, line)
 
 	shown, _, _ := tree.WithPaneVisibility("status", true)
-	next, _ = m.Update(layoutUpdate(shown))
+	next, _ = m.Update(normalized(shown))
 	m = next.(*model)
 	if got := m.layoutPlan.output.Dx(); got != 20 {
 		t.Fatalf("output width with status shown = %d, want 20", got)
 	}
 	wantOutputRows(t, m, "the quick brown fox", "jumps over")
 
-	next, _ = m.Update(layoutUpdate(tree))
+	next, _ = m.Update(normalized(tree))
 	m = next.(*model)
 	wantOutputRows(t, m, line)
 }
@@ -465,7 +465,7 @@ func TestHiddenPaneIsPrunedAndOutputReclaimsItsTrack(t *testing.T) {
 	if !found || !changed {
 		t.Fatalf("WithPaneVisibility(map, false) = found %v changed %v", found, changed)
 	}
-	next, _ := m.Update(layoutUpdate(hidden))
+	next, _ := m.Update(normalized(hidden))
 	m = next.(*model)
 	if got := m.layoutPlan.output.Dx(); got != 40 {
 		t.Fatalf("output width without map = %d, want 40", got)
@@ -1067,7 +1067,7 @@ func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
 
 	// Exercise a custom rule, a standalone default rule inside a row, and
 	// a default rule owned by the border grid. No input rules can mask them.
-	next, _ := m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
+	next, _ := m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
 		Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypeSeparator, SeparatorChar: "═", Size: ui.AutoSize()},
@@ -1096,5 +1096,41 @@ func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
 				t.Fatalf("separator cell (%d,%d) does not use the configured border style", x, row)
 			}
 		}
+	}
+}
+
+// The separator's contract: anything that is not exactly one display cell
+// falls back to the default so the rule always spans its assigned width.
+func TestSeparatorChar(t *testing.T) {
+	cases := []struct {
+		name  string
+		char  string
+		width int
+		want  string
+	}{
+		{"default", "", 5, "─────"},
+		{"double rule", "═", 5, "═════"},
+		{"ascii equals", "=", 3, "==="},
+		{"wide char falls back", "全", 4, "────"},
+		{"multi-char falls back", "==", 4, "────"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSeparator(tc.char, lipgloss.NewStyle())
+			s.setSize(tc.width, 1)
+			if got := s.view(); got != tc.want {
+				t.Errorf("view() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSeparatorUsesSuppliedStyle(t *testing.T) {
+	borderStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	s := newSeparator("═", borderStyle)
+	s.setSize(3, 1)
+	if got, want := s.view(), borderStyle.Render("═══"); got != want {
+		t.Fatalf("view() = %q, want supplied style %q", got, want)
 	}
 }

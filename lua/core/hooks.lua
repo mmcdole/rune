@@ -175,7 +175,7 @@ end
 
 -- Input chains physical lines. Reject newlines before subsequent handlers
 -- can act on them, and isolate each handler's view of the canonical mode.
-local function run_input_hooks(_, handlers, text, context)
+local function input_chain(_, handlers, text, context)
     local mode = context and context.mode or "command"
     local hidden = context and context.hidden
     for _, entry in ipairs(handlers) do
@@ -210,7 +210,7 @@ local chains = {
     output = line_chain,
     prompt = line_chain,
     echo = text_chain,
-    input = run_input_hooks,
+    input = input_chain,
 }
 
 -- Membership is fixed for the call: registrations replace by_event's array

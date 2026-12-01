@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -315,64 +317,100 @@ func TestZeroIntervalRetriesScrollReportOnNextUpdate(t *testing.T) {
 	}
 }
 
-// BenchmarkOutputFlood is the realistic flood shape: many server lines per
-// interval, each network batch ending in a prompt update, one tick.
-func BenchmarkOutputFlood(b *testing.B) {
-	m := newThrottledModel(b)
-	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(renderTick{})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := range b.N {
-		m.Update(printLineMsg("a line of MUD output"))
-		m.View()
-		if i%10 == 9 {
-			m.Update(setPromptMsg("HP:100 >"))
-			m.View()
-		}
-		if i%100 == 99 {
-			m.Update(renderTick{})
-			m.View()
-		}
+func TestInputLabelsRefreshWithoutLayout(t *testing.T) {
+	for _, width := range []int{120, 40, 20, 3} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, 12)
+			m.input.openDraftEditor("first\nsecond", 0)
+			// Place input away from the origin and between shared borders.
+			// Its fixed height keeps geometry unchanged throughout the edits.
+			setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.Cells(5), 0))
+			m.render()
+
+			for _, step := range []struct {
+				name   string
+				change func()
+				want   string
+				absent string
+			}{
+				{"mode", func() { m.input.setSubmissionMode(input.ModeCommand) }, "COMMAND", "VERBATIM"},
+				{"discard", func() { m.input.discardPending = true }, "Esc again to discard", "Esc×2 discard"},
+				{"continue", func() { m.input.discardPending = false }, "Esc×2 discard", "Esc again to discard"},
+				{"line_count", func() { m.input.setValue("first\nsecond\nthird") }, "3 lines", "2 lines"},
+				{"remove_hints", func() { m.input.setBindings(nil) }, "COMMAND", "Enter run"},
+				{"remove_labels", m.input.reset, "", "COMMAND"},
+			} {
+				t.Run(step.name, func(t *testing.T) {
+					step.change()
+					// Repaint directly: no dispatch, layout, sizing, or canvas clear.
+					m.render()
+					got := m.screen
+					assertExactBlock(t, got, width, 12)
+					if width == 120 {
+						plain := ansi.Strip(got)
+						if !strings.Contains(plain, step.want) || strings.Contains(plain, step.absent) {
+							t.Fatalf("want %q without %q:\n%s", step.want, step.absent, plain)
+						}
+					}
+					// Reusing the plan and canvas must match a fresh layout/render,
+					// including colors, erased label tails, and shared junctions.
+					m.applyLayout()
+					m.render()
+					if got != m.screen {
+						t.Fatalf("reused layout left stale or misplaced labels\nreused:\n%s\nfresh:\n%s", got, m.screen)
+					}
+				})
+			}
+		})
 	}
 }
 
-// BenchmarkIdleMessage is the unthrottled cost: one change from idle, rendered
-// immediately.
-func BenchmarkIdleMessage(b *testing.B) {
-	m := newThrottledModel(b)
-	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(renderTick{})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		m.Update(printLineMsg("a line of MUD output"))
-		m.View()
-		m.Update(renderTick{})
+func TestInputLabelsTakePrecedenceOverPaneTitleOnSharedBorder(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 14)
+	m.input.openDraftEditor("first\nsecond", 0)
+	title := "Output Pane Title That Would Cover Input Hints"
+	setLayout(m, ui.LayoutNode{
+		Type: ui.LayoutTypeColumn,
+		Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypeInput, Size: ui.Cells(5)},
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderFull, Title: &title},
+		},
+	})
+	m.render()
+
+	inputLeaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	outputLeaf := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, ui.OutputPaneName)
+	sharedY := outputLeaf.outer.Min.Y
+	if inputLeaf.outer.Max.Y-1 != sharedY {
+		t.Fatalf("expected input bottom border and pane top border to share a row: input=%v output=%v",
+			inputLeaf.outer, outputLeaf.outer)
+	}
+
+	rows := strings.Split(ansi.Strip(m.screen), "\n")
+	sharedRow := rows[sharedY]
+	if !strings.Contains(sharedRow, "Enter send") || strings.Contains(sharedRow, "Output Pane Title") {
+		t.Fatalf("pane title overwrote input key hints on shared border %d: %q", sharedY, sharedRow)
 	}
 }
 
-// BenchmarkScreen is one full-screen render at a large terminal size: colored
-// scrollback, a bordered side pane with a title, dividers, and a prompt.
-func BenchmarkScreen(b *testing.B) {
-	m := newModel(make(chan ui.UIEvent, 4096))
-	m.Update(tea.WindowSizeMsg{Width: 270, Height: 66})
-	m.Update(ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
-		{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(60)},
-		}},
-		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
-	}}})
-	for i := range 200 {
-		line := fmt.Sprintf("\x1b[32mline %d\x1b[0m some \x1b[1;31mcolored\x1b[0m output that is long enough to be realistic", i)
-		m.Update(printLineMsg(line))
-		m.Update(paneWriteMsg{name: "chat", text: line})
+func TestLayoutChangeErasesUncoveredCells(t *testing.T) {
+	m := renderFixture(80, 24, false)
+	output := ui.LayoutNode{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone, Size: ui.Cells(3)}
+	chat := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Border: ui.PaneBorderNone, Size: ui.Cells(10)}
+	inputNode := ui.LayoutNode{Type: ui.LayoutTypeInput, Size: ui.Cells(3)}
+	m.layout.Root = ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{output, chat, inputNode}}
+	m.pane("chat").write(strings.Repeat("GAP-MARKER\n", 8))
+	m.applyLayout()
+	m.render()
+	if !strings.Contains(m.View().Content, "GAP-MARKER") {
+		t.Fatal("setup missing marker")
 	}
-	m.Update(setPromptMsg("HP:100 >"))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		m.render()
+	m.layout.Root.Children = []ui.LayoutNode{output, inputNode}
+	m.applyLayout()
+	// Preparing borders must not consume the pending canvas clear.
+	m.resolveBorderCells(&m.layoutPlan.borders)
+	m.render()
+	if strings.Contains(m.View().Content, "GAP-MARKER") {
+		t.Fatal("removed pane remains in uncovered cells")
 	}
 }

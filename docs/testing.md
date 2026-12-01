@@ -85,7 +85,7 @@ in raw strings; adding a matching variant is adding a struct literal.
 
 Test files are named for the feature, so "bug in X" maps to "open X's test
 file": `lua/watchdog_test.go`, `session/prompt_test.go`, and
-`ui/tui/output_test.go`, for example. Keep shared setup and mocks in helper
+`ui/tui/pane_test.go`, for example. Keep shared setup and mocks in helper
 files. Split a mixed file along feature boundaries, not at an arbitrary
 line count. Keep a test's name aligned with what its assertions prove.
 

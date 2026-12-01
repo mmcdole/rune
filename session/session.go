@@ -1,3 +1,4 @@
+// Package session owns the client event loop, Lua engine lifecycle, and connection state.
 package session
 
 import (
@@ -94,6 +95,29 @@ type Session struct {
 	logPath      string
 }
 
+// internalEvent is a typed message produced by Session-owned asynchronous or
+// deferred work. It carries data, never code: Session applies every result on
+// its event loop so only that goroutine mutates application and Lua state.
+type internalEvent interface {
+	isInternalEvent()
+}
+
+type connectFinished struct {
+	connectionID uint64
+	address      string
+	err          error
+}
+
+func (connectFinished) isInternalEvent() {}
+
+type httpFinished struct {
+	callbackID int
+	response   *lua.HTTPResponse
+	errorText  string
+}
+
+func (httpFinished) isInternalEvent() {}
+
 // New creates a new Session. It is passive - no goroutines start here.
 func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 	timerEvents := make(chan timer.Event, 256)
@@ -160,187 +184,6 @@ func (s *Session) Run(ctx context.Context) error {
 	<-eventLoopDone
 
 	return err
-}
-
-// processEvents is the complete inventory of work that may mutate Session or
-// call Lua. UI events share one FIFO lane; ordering between independent lanes
-// is otherwise unspecified. Pending UI events are handled before any other
-// lane: during a server flood the inbound lane is always ready, and a fair
-// select would make every keystroke and submitted command wait behind output
-// batches. UI events arrive at human rate, so they cannot starve the network.
-// A reload requested during an event runs before the next one.
-func (s *Session) processEvents(ctx context.Context) {
-	barTicker := time.NewTicker(250 * time.Millisecond)
-	defer barTicker.Stop()
-	for {
-		s.applyPendingReload()
-
-		select {
-		case event := <-s.ui.Events():
-			s.handleUIEvent(event)
-			continue
-		default:
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case event := <-s.internalEvents:
-			s.handleInternalEvent(event)
-		case inbound := <-s.net.Inbound():
-			s.handleInbound(inbound)
-		case evt := <-s.timerEvents:
-			s.handleTimer(evt)
-		case <-barTicker.C:
-			s.handleBarTick()
-		case event := <-s.ui.Events():
-			s.handleUIEvent(event)
-		}
-	}
-}
-
-// internalEvent is a typed message produced by Session-owned asynchronous or
-// deferred work. It carries data, never code: Session applies every result on
-// its event loop so only that goroutine mutates application and Lua state.
-type internalEvent interface {
-	isInternalEvent()
-}
-
-type connectFinished struct {
-	connectionID uint64
-	address      string
-	err          error
-}
-
-func (connectFinished) isInternalEvent() {}
-
-type httpFinished struct {
-	callbackID int
-	response   *lua.HTTPResponse
-	errorText  string
-}
-
-func (httpFinished) isInternalEvent() {}
-
-// Every handler below is one presentation transaction: Lua may change binds,
-// layout, or bars any number of times inside it, and the deferred flush
-// publishes each changed snapshot once when the handler returns.
-
-func (s *Session) handleInternalEvent(event internalEvent) {
-	defer s.flushPresentation()
-	switch event := event.(type) {
-	case connectFinished:
-		s.handleConnectFinished(event)
-	case httpFinished:
-		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
-	}
-}
-
-// postInternalEvent returns false instead of stranding a producer after its
-// Session lifetime has ended. The up-front Err check makes cancellation
-// deterministic: without it, a cancelled context racing a writable queue may
-// still enqueue the event.
-func (s *Session) postInternalEvent(ctx context.Context, event internalEvent) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case s.internalEvents <- event:
-		return true
-	}
-}
-
-func (s *Session) handleTimer(evt timer.Event) {
-	defer s.flushPresentation()
-	s.engine.OnTimer(evt.ID)
-}
-
-// handleBarTick re-renders bars, whose content may depend on time.
-func (s *Session) handleBarTick() {
-	defer s.flushPresentation()
-	s.barsDirty = true
-}
-
-// handleUIEvent applies one accepted UI action or state observation.
-func (s *Session) handleUIEvent(event ui.UIEvent) {
-	defer s.flushPresentation()
-	switch event := event.(type) {
-	case ui.InputSubmittedMsg:
-		s.submit(event)
-	case ui.OpenEditorMsg:
-		if result, ok := s.ui.OpenEditor(event.Text); ok {
-			before := s.currentInput
-			s.setInput(result)
-			if s.currentInput != before {
-				s.engine.NotifyDraftChanged(s.currentInput)
-			}
-		}
-	case ui.ExecuteBindMsg:
-		s.engine.HandleKeyBind(string(event))
-	case ui.WindowSizeChangedMsg:
-		s.clientState.Width = event.Width
-		s.clientState.Height = event.Height
-		if frame := s.protocol.SetWindowSize(event.Width, event.Height); len(frame) > 0 {
-			_ = s.net.SendFrame(s.connectionID, frame)
-		}
-		// State first, then the hook: handlers observe matching rune.state
-		// values, and a layout or bar change they make lands in the flush
-		// that ends this resize event.
-		s.publishClientState()
-		s.engine.NotifyWindowSizeChanged(event.Width, event.Height)
-	case ui.ScrollStateChangedMsg:
-		s.clientState.Scrolled = event.Scrolled
-		s.clientState.ScrollLines = event.NewLines
-		s.publishClientState()
-	case ui.SearchStateChangedMsg:
-		s.clientState.SearchActive = bool(event)
-		s.publishClientState()
-	case ui.PickerSelectMsg:
-		s.engine.OnPickerResult(event.CallbackID, event.Value, event.Accepted)
-	case ui.InputChangedMsg:
-		// A report from before the UI applied our latest edit describes text
-		// that edit replaces. Keeping it would undo the edit in the mirror.
-		if event.Rev != s.inputRev {
-			return
-		}
-		s.currentInput = event.Text
-		s.currentCursor = input.RuneCursorToByte(event.Text, event.Cursor)
-		s.engine.NotifyDraftChanged(event.Text)
-	case ui.CursorMovedMsg:
-		if event.Rev != s.inputRev {
-			return
-		}
-		s.currentCursor = input.RuneCursorToByte(s.currentInput, event.Cursor)
-	}
-}
-
-func (s *Session) setInput(text string) {
-	text = input.NormalizeDraftText(text)
-	s.inputRev++
-	s.ui.SetInput(text, s.inputRev)
-	s.currentInput = text
-	s.currentCursor = len(text)
-}
-
-// setInputSubmission restores interpretation as well as text, including
-// one-line verbatim drafts that would otherwise look like ordinary commands.
-func (s *Session) setInputSubmission(submission input.Submission) {
-	submission.Text = input.NormalizeDraftText(submission.Text)
-	s.inputRev++
-	s.ui.SetInputSubmission(submission, s.inputRev)
-	s.currentInput = submission.Text
-	s.currentCursor = len(submission.Text)
-}
-
-// setInputCursor clamps a UTF-8 byte offset from Lua and forwards the
-// corresponding rune offset to the UI.
-func (s *Session) setInputCursor(pos int) {
-	pos = input.ClampByteCursor(s.currentInput, pos)
-	s.currentCursor = pos
-	s.inputRev++
-	s.ui.SetInputCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
 }
 
 // startup boots the first VM as one presentation transaction, like the event
@@ -432,4 +275,162 @@ func (s *Session) applyPendingReload() {
 	} else {
 		s.engine.NotifyReloaded()
 	}
+}
+
+// processEvents is the complete inventory of work that may mutate Session or
+// call Lua. UI events share one FIFO lane; ordering between independent lanes
+// is otherwise unspecified. Pending UI events are handled before any other
+// lane: during a server flood the inbound lane is always ready, and a fair
+// select would make every keystroke and submitted command wait behind output
+// batches. UI events arrive at human rate, so they cannot starve the network.
+// A reload requested during an event runs before the next one.
+func (s *Session) processEvents(ctx context.Context) {
+	barTicker := time.NewTicker(250 * time.Millisecond)
+	defer barTicker.Stop()
+	for {
+		s.applyPendingReload()
+
+		select {
+		case event := <-s.ui.Events():
+			s.handleUIEvent(event)
+			continue
+		default:
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case event := <-s.internalEvents:
+			s.handleInternalEvent(event)
+		case inbound := <-s.net.Inbound():
+			s.handleInbound(inbound)
+		case evt := <-s.timerEvents:
+			s.handleTimer(evt)
+		case <-barTicker.C:
+			s.handleBarTick()
+		case event := <-s.ui.Events():
+			s.handleUIEvent(event)
+		}
+	}
+}
+
+// Every handler below is one presentation transaction: Lua may change binds,
+// layout, or bars any number of times inside it, and the deferred flush
+// publishes each changed snapshot once when the handler returns.
+
+// handleUIEvent applies one accepted UI action or state observation.
+func (s *Session) handleUIEvent(event ui.UIEvent) {
+	defer s.flushPresentation()
+	switch event := event.(type) {
+	case ui.InputSubmittedMsg:
+		s.submit(event)
+	case ui.OpenEditorMsg:
+		if result, ok := s.ui.OpenEditor(event.Text); ok {
+			before := s.currentInput
+			s.setInput(result)
+			if s.currentInput != before {
+				s.engine.NotifyDraftChanged(s.currentInput)
+			}
+		}
+	case ui.ExecuteBindMsg:
+		s.engine.HandleKeyBind(string(event))
+	case ui.WindowSizeChangedMsg:
+		s.clientState.Width = event.Width
+		s.clientState.Height = event.Height
+		if frame := s.protocol.SetWindowSize(event.Width, event.Height); len(frame) > 0 {
+			_ = s.net.SendFrame(s.connectionID, frame)
+		}
+		// State first, then the hook: handlers observe matching rune.state
+		// values, and a layout or bar change they make lands in the flush
+		// that ends this resize event.
+		s.publishClientState()
+		s.engine.NotifyWindowSizeChanged(event.Width, event.Height)
+	case ui.ScrollStateChangedMsg:
+		s.clientState.Scrolled = event.Scrolled
+		s.clientState.ScrollLines = event.NewLines
+		s.publishClientState()
+	case ui.SearchStateChangedMsg:
+		s.clientState.SearchActive = bool(event)
+		s.publishClientState()
+	case ui.PickerSelectMsg:
+		s.engine.OnPickerResult(event.CallbackID, event.Value, event.Accepted)
+	case ui.InputChangedMsg:
+		// A report from before the UI applied our latest edit describes text
+		// that edit replaces. Keeping it would undo the edit in the mirror.
+		if event.Rev != s.inputRev {
+			return
+		}
+		s.currentInput = event.Text
+		s.currentCursor = input.RuneCursorToByte(event.Text, event.Cursor)
+		s.engine.NotifyDraftChanged(event.Text)
+	case ui.CursorMovedMsg:
+		if event.Rev != s.inputRev {
+			return
+		}
+		s.currentCursor = input.RuneCursorToByte(s.currentInput, event.Cursor)
+	}
+}
+
+func (s *Session) setInput(text string) {
+	text = input.NormalizeDraftText(text)
+	s.inputRev++
+	s.ui.SetInput(text, s.inputRev)
+	s.currentInput = text
+	s.currentCursor = len(text)
+}
+
+// setInputSubmission restores interpretation as well as text, including
+// one-line verbatim drafts that would otherwise look like ordinary commands.
+func (s *Session) setInputSubmission(submission input.Submission) {
+	submission.Text = input.NormalizeDraftText(submission.Text)
+	s.inputRev++
+	s.ui.SetInputSubmission(submission, s.inputRev)
+	s.currentInput = submission.Text
+	s.currentCursor = len(submission.Text)
+}
+
+// setInputCursor clamps a UTF-8 byte offset from Lua and forwards the
+// corresponding rune offset to the UI.
+func (s *Session) setInputCursor(pos int) {
+	pos = input.ClampByteCursor(s.currentInput, pos)
+	s.currentCursor = pos
+	s.inputRev++
+	s.ui.SetInputCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
+}
+
+func (s *Session) handleInternalEvent(event internalEvent) {
+	defer s.flushPresentation()
+	switch event := event.(type) {
+	case connectFinished:
+		s.handleConnectFinished(event)
+	case httpFinished:
+		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
+	}
+}
+
+// postInternalEvent returns false instead of stranding a producer after its
+// Session lifetime has ended. The up-front Err check makes cancellation
+// deterministic: without it, a cancelled context racing a writable queue may
+// still enqueue the event.
+func (s *Session) postInternalEvent(ctx context.Context, event internalEvent) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case s.internalEvents <- event:
+		return true
+	}
+}
+
+func (s *Session) handleTimer(evt timer.Event) {
+	defer s.flushPresentation()
+	s.engine.OnTimer(evt.ID)
+}
+
+// handleBarTick re-renders bars, whose content may depend on time.
+func (s *Session) handleBarTick() {
+	defer s.flushPresentation()
+	s.barsDirty = true
 }

@@ -16,6 +16,17 @@ func VisualizeTerminalControls(s string, preserveTabs bool) string {
 	return strings.Map(visualizeTerminalRune, s)
 }
 
+// RequiresTerminalProjection reports whether r must be replaced or escaped
+// before it is rendered directly in a terminal. It is also the shared
+// admission rule for Rune's lossless verbatim input path, keeping editing and
+// display policy from drifting apart.
+func RequiresTerminalProjection(r rune) bool {
+	return unicode.IsControl(r) ||
+		unicode.Is(unicode.Zl, r) ||
+		unicode.Is(unicode.Zp, r) ||
+		isBidiControl(r)
+}
+
 func visualizeKeepingTabs(r rune) rune {
 	if r == '\t' {
 		return r
@@ -36,17 +47,6 @@ func visualizeTerminalRune(r rune) rune {
 	default:
 		return r
 	}
-}
-
-// RequiresTerminalProjection reports whether r must be replaced or escaped
-// before it is rendered directly in a terminal. It is also the shared
-// admission rule for Rune's lossless verbatim input path, keeping editing and
-// display policy from drifting apart.
-func RequiresTerminalProjection(r rune) bool {
-	return unicode.IsControl(r) ||
-		unicode.Is(unicode.Zl, r) ||
-		unicode.Is(unicode.Zp, r) ||
-		isBidiControl(r)
 }
 
 func isBidiControl(r rune) bool {

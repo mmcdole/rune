@@ -38,16 +38,6 @@ var strictJSON = jsonPolicy{strict: true, maxDepth: jsonMaxDepth, maxBytes: json
 var compatibleJSON = jsonPolicy{}
 var boundedJSON = jsonPolicy{maxDepth: jsonMaxDepth}
 
-func validJSONNumber(n float64) error {
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return fmt.Errorf("non-finite number")
-	}
-	if math.Trunc(n) == n && math.Abs(n) > jsonMaxInteger {
-		return fmt.Errorf("integer outside the safe range -(2^53-1)..(2^53-1); use a string for large IDs")
-	}
-	return nil
-}
-
 func (e *Engine) registerJSONFuncs() {
 	e.vm.RegisterType("JSONNull", nil)
 	e.vm.RegisterModule("rune._json", map[string]script.GoFunc{
@@ -72,6 +62,10 @@ func (e *Engine) registerJSONFuncs() {
 	})
 }
 
+// ---------------------------------------------------------------------------
+// Encode
+// ---------------------------------------------------------------------------
+
 func encodeJSONValue(v script.Value, kinds script.TableView, policy jsonPolicy) (string, error) {
 	w := jsonWriter{
 		seen:   make(map[uintptr]bool),
@@ -93,35 +87,6 @@ type jsonWriter struct {
 	seen   map[uintptr]bool
 	kinds  script.TableView // optional weak-key table mapping tables -> "array"|"object"
 	policy jsonPolicy
-}
-
-func (w *jsonWriter) append(s string) error {
-	if w.policy.maxBytes > 0 && len(s) > w.policy.maxBytes-w.Len() {
-		return fmt.Errorf("JSON exceeds 5 MiB")
-	}
-	w.WriteString(s)
-	return nil
-}
-
-func (w *jsonWriter) appendAt(path, s string) error {
-	if err := w.append(s); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
-}
-
-func (w *jsonWriter) quoted(s string) error {
-	if w.policy.maxBytes > 0 && len(s)+2 > w.policy.maxBytes-w.Len() {
-		return fmt.Errorf("JSON exceeds 5 MiB")
-	}
-	if w.policy.strict && !utf8.ValidString(s) {
-		return fmt.Errorf("invalid UTF-8 string")
-	}
-	b, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	return w.append(string(b))
 }
 
 func (w *jsonWriter) writeValue(v script.Value, depth int, path string) error {
@@ -172,7 +137,7 @@ func (w *jsonWriter) writeTable(t script.TableView, depth int, path string) erro
 	if w.policy.maxDepth > 0 && depth >= w.policy.maxDepth {
 		return fmt.Errorf("%s: JSON exceeds %d container levels", path, w.policy.maxDepth)
 	}
-	id := t.Id()
+	id := t.ID()
 	if w.seen[id] {
 		return fmt.Errorf("%s: reference cycle", path)
 	}
@@ -272,30 +237,38 @@ func (w *jsonWriter) writeTable(t script.TableView, depth int, path string) erro
 	return w.appendAt(path, "}")
 }
 
-// packJSON prepares decoded JSON for Lua. The usual Go-to-Lua conversion
-// turns nil into Lua nil, losing null table entries, and turns both empty
-// arrays and empty objects into {}. Wrappers such as {"array", items} and
-// {"null"} preserve those distinctions until json.lua restores the values.
-// This function modifies the supplied maps and slices, which belong to this
-// decode call and are not shared with other callers.
-func packJSON(value any) any {
-	switch v := value.(type) {
-	case nil:
-		return []any{"null"}
-	case []any:
-		for i, child := range v {
-			v[i] = packJSON(child)
-		}
-		return []any{"array", v}
-	case map[string]any:
-		for key, child := range v {
-			v[key] = packJSON(child)
-		}
-		return []any{"object", v}
-	default:
-		return value
+func (w *jsonWriter) quoted(s string) error {
+	if w.policy.maxBytes > 0 && len(s)+2 > w.policy.maxBytes-w.Len() {
+		return fmt.Errorf("JSON exceeds 5 MiB")
 	}
+	if w.policy.strict && !utf8.ValidString(s) {
+		return fmt.Errorf("invalid UTF-8 string")
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return w.append(string(b))
 }
+
+func (w *jsonWriter) appendAt(path, s string) error {
+	if err := w.append(s); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func (w *jsonWriter) append(s string) error {
+	if w.policy.maxBytes > 0 && len(s) > w.policy.maxBytes-w.Len() {
+		return fmt.Errorf("JSON exceeds 5 MiB")
+	}
+	w.WriteString(s)
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Decode
+// ---------------------------------------------------------------------------
 
 func decodeJSON(text string, policy jsonPolicy) (any, error) {
 	if policy.maxBytes > 0 && len(text) > policy.maxBytes {
@@ -323,6 +296,51 @@ func decodeJSON(text string, policy jsonPolicy) (any, error) {
 		return nil, fmt.Errorf("JSON near byte %d: %w", d.InputOffset(), err)
 	}
 	return value, nil
+}
+
+// A Unicode escape such as \uD800 must be followed by its matching low
+// surrogate. Go's JSON parser replaces an unmatched surrogate with the
+// replacement character (U+FFFD). Check these escapes first so rune.json can
+// report malformed input instead of silently changing it. The standard
+// decoder checks the rest of the JSON syntax.
+func validateJSONSurrogates(text string) error {
+	inString := false
+	hex4 := func(s string) (uint64, bool) { n, err := strconv.ParseUint(s, 16, 16); return n, err == nil }
+	for i := 0; i < len(text); i++ {
+		if text[i] == '"' {
+			inString = !inString
+			continue
+		}
+		if !inString || text[i] != '\\' {
+			continue
+		}
+		i++
+		if i >= len(text) {
+			break
+		}
+		if text[i] != 'u' || i+4 >= len(text) {
+			continue
+		}
+		n, ok := hex4(text[i+1 : i+5])
+		if !ok {
+			continue
+		}
+		if n >= 0xDC00 && n <= 0xDFFF {
+			return fmt.Errorf("unpaired Unicode surrogate at byte %d", i)
+		}
+		if n >= 0xD800 && n <= 0xDBFF {
+			if i+10 >= len(text) || text[i+5:i+7] != `\u` {
+				return fmt.Errorf("unpaired Unicode surrogate at byte %d", i)
+			}
+			low, ok := hex4(text[i+7 : i+11])
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return fmt.Errorf("unpaired Unicode surrogate at byte %d", i)
+			}
+			i += 6
+		}
+		i += 4
+	}
+	return nil
 }
 
 // readJSONValue parses one value into Go maps, slices, and scalar values.
@@ -401,47 +419,37 @@ func readJSONValue(d *json.Decoder, depth int, nodes *int, policy jsonPolicy) (a
 	return nil, fmt.Errorf("unexpected token %v", token)
 }
 
-// A Unicode escape such as \uD800 must be followed by its matching low
-// surrogate. Go's JSON parser replaces an unmatched surrogate with the
-// replacement character (U+FFFD). Check these escapes first so rune.json can
-// report malformed input instead of silently changing it. The standard
-// decoder checks the rest of the JSON syntax.
-func validateJSONSurrogates(text string) error {
-	inString := false
-	hex4 := func(s string) (uint64, bool) { n, err := strconv.ParseUint(s, 16, 16); return n, err == nil }
-	for i := 0; i < len(text); i++ {
-		if text[i] == '"' {
-			inString = !inString
-			continue
+// packJSON prepares decoded JSON for Lua. The usual Go-to-Lua conversion
+// turns nil into Lua nil, losing null table entries, and turns both empty
+// arrays and empty objects into {}. Wrappers such as {"array", items} and
+// {"null"} preserve those distinctions until json.lua restores the values.
+// This function modifies the supplied maps and slices, which belong to this
+// decode call and are not shared with other callers.
+func packJSON(value any) any {
+	switch v := value.(type) {
+	case nil:
+		return []any{"null"}
+	case []any:
+		for i, child := range v {
+			v[i] = packJSON(child)
 		}
-		if !inString || text[i] != '\\' {
-			continue
+		return []any{"array", v}
+	case map[string]any:
+		for key, child := range v {
+			v[key] = packJSON(child)
 		}
-		i++
-		if i >= len(text) {
-			break
-		}
-		if text[i] != 'u' || i+4 >= len(text) {
-			continue
-		}
-		n, ok := hex4(text[i+1 : i+5])
-		if !ok {
-			continue
-		}
-		if n >= 0xDC00 && n <= 0xDFFF {
-			return fmt.Errorf("unpaired Unicode surrogate at byte %d", i)
-		}
-		if n >= 0xD800 && n <= 0xDBFF {
-			if i+10 >= len(text) || text[i+5:i+7] != `\u` {
-				return fmt.Errorf("unpaired Unicode surrogate at byte %d", i)
-			}
-			low, ok := hex4(text[i+7 : i+11])
-			if !ok || low < 0xDC00 || low > 0xDFFF {
-				return fmt.Errorf("unpaired Unicode surrogate at byte %d", i)
-			}
-			i += 6
-		}
-		i += 4
+		return []any{"object", v}
+	default:
+		return value
+	}
+}
+
+func validJSONNumber(n float64) error {
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return fmt.Errorf("non-finite number")
+	}
+	if math.Trunc(n) == n && math.Abs(n) > jsonMaxInteger {
+		return fmt.Errorf("integer outside the safe range -(2^53-1)..(2^53-1); use a string for large IDs")
 	}
 	return nil
 }

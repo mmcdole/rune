@@ -59,17 +59,6 @@ local registry = rune._registry.new{
     on_change = function() changes = changes + 1 end,
 }
 
--- Inactive spans are dropped on the next output line or flush rather than
--- eagerly in on_change, so toggling a trigger/group off and back on between
--- lines preserves its in-progress capture.
-local function drop_inactive_spans()
-    for data in pairs(open) do
-        if not registry:active(data) then
-            open[data] = nil
-        end
-    end
-end
-
 local function parse_span(span_opt, on, api)
     if span_opt == nil then
         return nil
@@ -263,6 +252,17 @@ local function fire_trigger(data, matches, ctx)
         data._handle:remove()
     end
     return gagged, replacement
+end
+
+-- Inactive spans are dropped on the next output line or flush rather than
+-- eagerly in on_change, so toggling a trigger/group off and back on between
+-- lines preserves its in-progress capture.
+local function drop_inactive_spans()
+    for data in pairs(open) do
+        if not registry:active(data) then
+            open[data] = nil
+        end
+    end
 end
 
 -- Fire a complete or explicitly closed span. Its lines have already passed

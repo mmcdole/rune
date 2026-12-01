@@ -8,79 +8,6 @@ import (
 	"github.com/mmcdole/rune/script"
 )
 
-// registerInputFuncs registers rune._input.* primitives.
-// The public rune.input API is defined in Lua (input.lua).
-func (e *Engine) registerInputFuncs() {
-	e.vm.RegisterModule("rune._input", map[string]script.GoFunc{
-		"get": func(c *script.Call) error {
-			c.Return(e.host.GetInput())
-			return nil
-		},
-
-		"set": func(c *script.Call) error {
-			// Store the same text the editor will show, then notify scripts now.
-			// A callback can read or change the draft before this call returns.
-			text := input.NormalizeDraftText(c.Str(1))
-			changed := e.host.GetInput() != text
-			e.host.SetInput(text)
-			if changed {
-				e.NotifyDraftChanged(text)
-			}
-			return nil
-		},
-
-		// rune._input.restore(text, mode) restores both content and submission
-		// interpretation. This is intentionally separate from set(): ordinary
-		// script edits preserve the current UI mode, while history recall needs
-		// to distinguish equal command and verbatim entries.
-		"restore": func(c *script.Call) error {
-			text := input.NormalizeDraftText(c.Str(1))
-			modeName := c.Str(2)
-			mode := input.ModeCommand
-			switch modeName {
-			case "command":
-			case "verbatim":
-				mode = input.ModeVerbatim
-			default:
-				return c.Errorf("bad argument #2 (mode must be 'command' or 'verbatim')")
-			}
-			changed := e.host.GetInput() != text
-			e.host.SetInputSubmission(input.Submission{Text: text, Mode: mode})
-			if changed {
-				e.NotifyDraftChanged(text)
-			}
-			return nil
-		},
-
-		// Cursor primitives
-		"get_cursor": func(c *script.Call) error {
-			c.Return(e.host.InputGetCursor())
-			return nil
-		},
-
-		"set_cursor": func(c *script.Call) error {
-			pos := c.Int(1)
-			e.host.InputSetCursor(pos)
-			return nil
-		},
-
-		// Editor mode primitive. The host call blocks in $EDITOR for as
-		// long as the user edits, so it runs outside the watchdog deadline.
-		"open_editor": func(c *script.Call) error {
-			initial := c.OptStr(1, "")
-			var result string
-			var ok bool
-			if err := e.pauseWatchdog(func() {
-				result, ok = e.host.OpenEditor(initial)
-			}); err != nil {
-				return err
-			}
-			c.Return(result, ok)
-			return nil
-		},
-	}, nil)
-}
-
 // ProcessSubmittedLine expands history and runs input hooks for one submitted
 // line. keep=false means the line was consumed. Errors are separate so Session
 // can report a rejected line or stop an exhausted submission without retrying it.
@@ -139,6 +66,128 @@ func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
 		e.executeInputLineFallback(line)
 	}
 	return nil
+}
+
+// registerInputFuncs registers rune._input.* primitives.
+// The public rune.input API is defined in Lua (input.lua).
+func (e *Engine) registerInputFuncs() {
+	e.vm.RegisterModule("rune._input", map[string]script.GoFunc{
+		"get": func(c *script.Call) error {
+			c.Return(e.host.InputGet())
+			return nil
+		},
+
+		"set": func(c *script.Call) error {
+			// Store the same text the editor will show, then notify scripts now.
+			// A callback can read or change the draft before this call returns.
+			text := input.NormalizeDraftText(c.Str(1))
+			changed := e.host.InputGet() != text
+			e.host.InputSet(text)
+			if changed {
+				e.NotifyDraftChanged(text)
+			}
+			return nil
+		},
+
+		// rune._input.restore(text, mode) restores both content and submission
+		// interpretation. This is intentionally separate from set(): ordinary
+		// script edits preserve the current UI mode, while history recall needs
+		// to distinguish equal command and verbatim entries.
+		"restore": func(c *script.Call) error {
+			text := input.NormalizeDraftText(c.Str(1))
+			modeName := c.Str(2)
+			mode := input.ModeCommand
+			switch modeName {
+			case "command":
+			case "verbatim":
+				mode = input.ModeVerbatim
+			default:
+				return c.Errorf("bad argument #2 (mode must be 'command' or 'verbatim')")
+			}
+			changed := e.host.InputGet() != text
+			e.host.InputSetSubmission(input.Submission{Text: text, Mode: mode})
+			if changed {
+				e.NotifyDraftChanged(text)
+			}
+			return nil
+		},
+
+		// Cursor primitives
+		"get_cursor": func(c *script.Call) error {
+			c.Return(e.host.InputGetCursor())
+			return nil
+		},
+
+		"set_cursor": func(c *script.Call) error {
+			pos := c.Int(1)
+			e.host.InputSetCursor(pos)
+			return nil
+		},
+
+		// Editor mode primitive. The host call blocks in $EDITOR for as
+		// long as the user edits, so it runs outside the watchdog deadline.
+		"open_editor": func(c *script.Call) error {
+			initial := c.OptStr(1, "")
+			var result string
+			var ok bool
+			if err := e.pauseWatchdog(func() {
+				result, ok = e.host.OpenEditor(initial)
+			}); err != nil {
+				return err
+			}
+			c.Return(result, ok)
+			return nil
+		},
+	}, nil)
+}
+
+// registerHistoryFuncs registers rune._history.* primitives.
+// The public rune.history API is defined in Lua (history.lua).
+func (e *Engine) registerHistoryFuncs() {
+	e.vm.RegisterModule("rune._history", map[string]script.GoFunc{
+		// rune._history.entries() - Returns structured history, oldest first.
+		// Mode is a stable string so Lua does not depend on Go enum values.
+		"entries": func(c *script.Call) error {
+			history := e.host.HistoryEntries()
+			entries := make([]any, len(history))
+			for i, entry := range history {
+				entries[i] = map[string]any{"text": entry.Text, "mode": entry.Mode.String()}
+			}
+			c.Return(script.Tree{V: entries})
+			return nil
+		},
+
+		// rune._history.find(prefix, from, step) - Walk history from position
+		// from (1 = newest) by step (1 = older, -1 = newer) and return the
+		// first entry whose text starts with prefix as position, text, mode,
+		// or nothing. An empty prefix matches the entry at from. Lets Up and
+		// Down move one entry without copying the whole history into Lua.
+		"find": func(c *script.Call) error {
+			prefix, from, step := c.Str(1), c.Int(2), c.Int(3)
+			if step != 1 && step != -1 {
+				return c.Errorf("rune._history.find: step must be 1 or -1")
+			}
+			history := e.host.HistoryEntries()
+			for pos := from; pos >= 1 && pos <= len(history); pos += step {
+				entry := history[len(history)-pos]
+				if strings.HasPrefix(entry.Text, prefix) {
+					c.Return(pos, entry.Text, entry.Mode.String())
+					return nil
+				}
+			}
+			return nil
+		},
+
+		// rune._history.add(cmd) - Add a command to history
+		"add": func(c *script.Call) error {
+			cmd := c.Str(1)
+			if !input.ValidCommandText(cmd) {
+				return c.Errorf("rune.history.add only accepts valid command text; terminal controls are not allowed")
+			}
+			e.host.HistoryAdd(cmd)
+			return nil
+		},
+	}, nil)
 }
 
 // The caller has already split physical lines for both modes.

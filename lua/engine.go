@@ -214,6 +214,64 @@ func (e *Engine) DiscardSpans() {
 	e.dispatch("span discard", "rune.trigger", "_discard_spans")
 }
 
+// NotifyReady notifies Lua after scripts load and before staged settings and
+// UI state are applied.
+func (e *Engine) NotifyReady() {
+	e.notify("ready")
+}
+
+// NotifyConnecting notifies Lua that a connection attempt has started.
+func (e *Engine) NotifyConnecting(address string) {
+	e.notify("connecting", address)
+}
+
+// NotifyConnected notifies Lua that a connection has been established.
+func (e *Engine) NotifyConnected(address string) {
+	e.notify("connected", address)
+}
+
+// NotifyDisconnecting notifies Lua before the current connection is closed.
+func (e *Engine) NotifyDisconnecting() {
+	e.notify("disconnecting")
+}
+
+// NotifyDisconnected notifies Lua after the current connection has closed.
+func (e *Engine) NotifyDisconnected() {
+	e.notify("disconnected")
+}
+
+// NotifyReloading notifies Lua before the scripting environment is rebuilt.
+func (e *Engine) NotifyReloading() {
+	e.notify("reloading")
+}
+
+// NotifyReloaded notifies Lua after the scripting environment has been rebuilt.
+func (e *Engine) NotifyReloaded() {
+	e.notify("reloaded")
+}
+
+// NotifyWindowSizeChanged notifies Lua that the terminal size changed.
+// The caller updates rune.state first so handlers see matching values.
+func (e *Engine) NotifyWindowSizeChanged(width, height int) {
+	e.notify("window_size_changed", width, height)
+}
+
+// NotifyDraftChanged notifies Lua that the input's current text changed.
+func (e *Engine) NotifyDraftChanged(text string) {
+	e.notify("input_changed", text)
+}
+
+// NotifyError reports an application error through Lua's error event.
+func (e *Engine) NotifyError(message string) {
+	e.notify("error", message)
+}
+
+// NotifyGMCPEnabled notifies Lua that GMCP became active on the current
+// connection.
+func (e *Engine) NotifyGMCPEnabled() {
+	e.notify("gmcp_enabled")
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -256,24 +314,6 @@ func (e *Engine) guard(fn func() error) (err error) {
 	return fn()
 }
 
-// pauseWatchdog runs fn with the watchdog deadline detached, then arms
-// a fresh full deadline for the remainder of the Lua entry. Use it for
-// host calls that legitimately block on the user (e.g. an external
-// $EDITOR): time spent there is not runaway script time, and without
-// this the expired deadline would kill the calling handler the moment
-// it resumed.
-func (e *Engine) pauseWatchdog(fn func()) error {
-	if !e.inLua {
-		fn()
-		return nil
-	}
-	if err := e.setDeadline(time.Time{}); err != nil {
-		return err
-	}
-	fn()
-	return e.armWatchdog()
-}
-
 // armWatchdog gives the current Lua entry a full CallTimeout from now.
 func (e *Engine) armWatchdog() error {
 	return e.setDeadline(time.Now().Add(e.CallTimeout))
@@ -313,34 +353,27 @@ func (e *Engine) quarantineRunaway() {
 	}
 }
 
+// pauseWatchdog runs fn with the watchdog deadline detached, then arms
+// a fresh full deadline for the remainder of the Lua entry. Use it for
+// host calls that legitimately block on the user (e.g. an external
+// $EDITOR): time spent there is not runaway script time, and without
+// this the expired deadline would kill the calling handler the moment
+// it resumed.
+func (e *Engine) pauseWatchdog(fn func()) error {
+	if !e.inLua {
+		fn()
+		return nil
+	}
+	if err := e.setDeadline(time.Time{}); err != nil {
+		return err
+	}
+	fn()
+	return e.armWatchdog()
+}
+
 // ---------------------------------------------------------------------------
 // Call helpers
 // ---------------------------------------------------------------------------
-
-// callModule invokes <module>.<fn> under the watchdog; found=false means the
-// module or function is unavailable (core failed to load or was clobbered).
-func (e *Engine) callModule(
-	module, fn string,
-	nret int,
-	args []any,
-	consume func([]script.Value) error,
-) (bool, error) {
-	var found bool
-	err := e.guard(func() error {
-		var callErr error
-		found, callErr = e.vm.CallModule(module, fn, nret, args, consume)
-		return callErr
-	})
-	return found, err
-}
-
-// dispatch calls a core module function under the watchdog and reports a
-// failure under label. A missing function (core unavailable) is ignored.
-func (e *Engine) dispatch(label, module, fn string, args ...any) {
-	if _, err := e.callModule(module, fn, 0, args, nil); err != nil {
-		e.reportError(label, err)
-	}
-}
 
 // rewriteHook runs a rewriting hook chain and returns its final text, or
 // "", false when a handler hid it. A missing or failing core falls back to
@@ -366,6 +399,14 @@ func (e *Engine) rewriteHook(hook, fallback string, args ...any) (string, bool) 
 	return out, show
 }
 
+// dispatch calls a core module function under the watchdog and reports a
+// failure under label. A missing function (core unavailable) is ignored.
+func (e *Engine) dispatch(label, module, fn string, args ...any) {
+	if _, err := e.callModule(module, fn, 0, args, nil); err != nil {
+		e.reportError(label, err)
+	}
+}
+
 // notify dispatches a fire-and-forget event through the Lua hook registry.
 func (e *Engine) notify(event string, args ...any) {
 	found, err := e.callModule("rune.hooks", "_call", 0, append([]any{event}, args...), nil)
@@ -384,6 +425,23 @@ func (e *Engine) notify(event string, args ...any) {
 	if err != nil {
 		e.reportError("'"+event+"' hook", err)
 	}
+}
+
+// callModule invokes <module>.<fn> under the watchdog; found=false means the
+// module or function is unavailable (core failed to load or was clobbered).
+func (e *Engine) callModule(
+	module, fn string,
+	nret int,
+	args []any,
+	consume func([]script.Value) error,
+) (bool, error) {
+	var found bool
+	err := e.guard(func() error {
+		var callErr error
+		found, callErr = e.vm.CallModule(module, fn, nret, args, consume)
+		return callErr
+	})
+	return found, err
 }
 
 // ---------------------------------------------------------------------------

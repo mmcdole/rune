@@ -7,6 +7,25 @@ import (
 	"github.com/mmcdole/rune/script"
 )
 
+// OnGMCP dispatches a GMCP message to Lua: the raw JSON is decoded
+// into a Go tree so handlers receive a real Lua value, plus the
+// original raw text for anyone who wants it. Malformed JSON is
+// reported once and the message dropped - a broken server message
+// must not take anything else down.
+func (e *Engine) OnGMCP(pkg, raw string) {
+	var value any
+	if raw != "" {
+		decoded, err := decodeJSON(escapeRawJSONControlsInStrings(raw), boundedJSON)
+		if err != nil {
+			e.reportError("gmcp "+pkg, fmt.Errorf("malformed JSON: %w", err))
+			return
+		}
+		value = decoded
+	}
+
+	e.dispatch("gmcp dispatch", "rune.gmcp", "_dispatch", pkg, script.Tree{V: value}, raw)
+}
+
 // registerGMCPFuncs registers rune._gmcp.* primitives.
 // The public rune.gmcp API (handlers, subscriptions, the Core.Hello
 // handshake) is defined in Lua (gmcp.lua). Encoding goes through
@@ -58,25 +77,6 @@ func (e *Engine) registerGMCPFuncs() {
 			return nil
 		},
 	}, nil)
-}
-
-// OnGMCP dispatches a GMCP message to Lua: the raw JSON is decoded
-// into a Go tree so handlers receive a real Lua value, plus the
-// original raw text for anyone who wants it. Malformed JSON is
-// reported once and the message dropped - a broken server message
-// must not take anything else down.
-func (e *Engine) OnGMCP(pkg, raw string) {
-	var value any
-	if raw != "" {
-		decoded, err := decodeJSON(escapeRawJSONControlsInStrings(raw), boundedJSON)
-		if err != nil {
-			e.reportError("gmcp "+pkg, fmt.Errorf("malformed JSON: %w", err))
-			return
-		}
-		value = decoded
-	}
-
-	e.dispatch("gmcp dispatch", "rune.gmcp", "_dispatch", pkg, script.Tree{V: value}, raw)
 }
 
 // escapeRawJSONControlsInStrings tolerates servers which put terminal control

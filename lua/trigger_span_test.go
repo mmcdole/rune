@@ -10,14 +10,6 @@ import (
 // Span triggers collect complete lines until span.to, span.max, or an explicit
 // boundary closes them.
 
-// assertLua runs a Lua assert() block and fails the test on error.
-func assertLua(t *testing.T, engine *Engine, code string) {
-	t.Helper()
-	if err := engine.DoString("assert", code); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestSpanCollectsAcrossLines(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()

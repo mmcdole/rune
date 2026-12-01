@@ -37,6 +37,24 @@ func (s *Session) loadStore() {
 	}
 }
 
+func (s *Session) storeGet(key string) (string, bool) {
+	raw, ok := s.store[key]
+	return string(raw), ok
+}
+
+func (s *Session) storeSet(key, rawJSON string) error {
+	s.store[key] = json.RawMessage(rawJSON)
+	return s.saveStore()
+}
+
+func (s *Session) storeDelete(key string) error {
+	if _, ok := s.store[key]; !ok {
+		return nil
+	}
+	delete(s.store, key)
+	return s.saveStore()
+}
+
 // saveStore writes the whole store atomically.
 func (s *Session) saveStore() error {
 	dir := filepath.Dir(s.storePath)
@@ -62,22 +80,4 @@ func (s *Session) saveStore() error {
 		return err
 	}
 	return os.Rename(tmp.Name(), s.storePath)
-}
-
-func (s *Session) storeSet(key, rawJSON string) error {
-	s.store[key] = json.RawMessage(rawJSON)
-	return s.saveStore()
-}
-
-func (s *Session) storeGet(key string) (string, bool) {
-	raw, ok := s.store[key]
-	return string(raw), ok
-}
-
-func (s *Session) storeDelete(key string) error {
-	if _, ok := s.store[key]; !ok {
-		return nil
-	}
-	delete(s.store, key)
-	return s.saveStore()
 }

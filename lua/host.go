@@ -31,21 +31,20 @@ type Host interface {
 	PaneWrite(name, text string)
 	PaneReplace(name, text string)
 	PaneClear(name string)
+	// PaneScroll scrolls a pane. Lines applies to PaneScrollUp and PaneScrollDown only.
+	PaneScroll(name string, op ui.PaneScrollOp, lines int)
 	ShowPicker(opts ui.PickerOptions)
 	ShowSearch(opts ui.SearchOptions)
 	ClipboardSet(text string)
-	GetInput() string
-	SetInput(text string)
-	SetInputSubmission(submission input.Submission)
 
 	// Input primitives
 	// Cursor positions are zero-based UTF-8 byte offsets.
+	InputGet() string
+	InputSet(text string)
+	InputSetSubmission(submission input.Submission)
 	InputGetCursor() int
 	InputSetCursor(pos int)
 	OpenEditor(initial string) (string, bool)
-
-	// Pane scrolling. Lines applies to PaneScrollUp and PaneScrollDown only.
-	ScrollPane(name string, op ui.PaneScrollOp, lines int)
 
 	// Clock
 	Now() time.Time
@@ -64,10 +63,10 @@ type Host interface {
 	Reload()
 
 	// History
-	// GetHistoryEntries returns the recorded submissions, oldest first.
+	// HistoryEntries returns the recorded submissions, oldest first.
 	// The returned slice is read-only and valid only for the duration of the call.
-	GetHistoryEntries() []input.Submission
-	AddToHistory(cmd string)
+	HistoryEntries() []input.Submission
+	HistoryAdd(cmd string)
 
 	// Durable store: a Go-owned key→JSON store backed by
 	// <config>/store.json; survives client exit. Values are raw JSON

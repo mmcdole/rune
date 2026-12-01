@@ -9,6 +9,17 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
+// inlinePickerLocalKeys are navigation keys the inline picker handles
+// itself instead of forwarding to Lua binds.
+var inlinePickerLocalKeys = map[string]bool{
+	"up":    true,
+	"down":  true,
+	"tab":   true,
+	"enter": true,
+}
+
+// --- Entry points ---
+
 // handleKey routes key presses.
 //
 // Cancel resolves in every context; modal overlays capture other actions.
@@ -42,7 +53,7 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 			i.reset()
 			i.reportChanged()
 		default:
-			oldText, oldCursor := i.value(), i.position()
+			oldText, oldCursor := i.value(), i.cursor()
 			i.historyRecall = false
 			i.reset()
 			i.reportInputUpdate(oldText, oldCursor)
@@ -94,75 +105,43 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	}
 }
 
-// applyEditAction runs a named editing action on the widget. These edits
-// stay in the UI instead of round-tripping through Lua, so a held key always
-// edits the text on screen.
-func (i *inputField) applyEditAction(action string) bool {
-	if action != "input.delete_word" && action != "input.word_left" && action != "input.word_right" {
+// handlePaste routes one atomic bracketed-paste payload. It bypasses bind
+// dispatch even when the payload is a single printable character.
+func (i *inputField) handlePaste(text string) {
+	switch i.mode {
+	case modePickerModal:
+		i.picker.typeText(text)
+		return
+	case modeSearch:
+		i.search.typeText(text)
+		i.previewSearch()
+		return
+	}
+	i.pasteIntoDraft(text)
+}
+
+// selectOlderSearch and selectNewerSearch are the semantic navigation seam
+// shared by keyboard and mouse input. Device handlers do not need to forge a
+// different device's event or re-enter the full key dispatcher.
+func (i *inputField) selectOlderSearch() bool {
+	if i.mode != modeSearch {
 		return false
 	}
-	wasInline := i.mode == modePickerInline
-	oldValue, oldCursor := i.value(), i.position()
-	i.selected = false
-	switch action {
-	case "input.delete_word":
-		i.editor.deleteWordBack()
-		i.afterEdit(true)
-	case "input.word_left":
-		i.editor.wordLeft()
-		i.scrollToCursor()
-	case "input.word_right":
-		i.editor.wordRight()
-		i.scrollToCursor()
-	}
-	if i.reportInputUpdate(oldValue, oldCursor) {
-		i.historyRecall = false
-		if wasInline {
-			i.syncInlineFilter()
-		}
-	}
+	i.search.selectOlder()
+	i.previewSearch()
 	return true
 }
 
-// dispatchBind sends key to Session if it exists in the current bind snapshot.
-func (i *inputField) dispatchBind(key string) bool {
-	if key == "" || !i.keys.Has(key) {
+func (i *inputField) selectNewerSearch() bool {
+	if i.mode != modeSearch {
 		return false
 	}
-	i.notify(ui.ExecuteBindMsg(key))
+	i.search.selectNewer()
+	i.previewSearch()
 	return true
 }
 
-// tryNormalBind applies normal mode's typing-safety rule. Text-bearing
-// keys dispatch only when the draft is empty or selected; non-text keys can
-// remain useful as movement binds while a command is being edited.
-func (i *inputField) tryNormalBind(msg tea.KeyPressMsg) bool {
-	if msg.Text != "" && i.value() != "" && !i.selected {
-		return false
-	}
-	return i.dispatchBind(keyToString(msg))
-}
-
-func (i *inputField) handleNormalKey(msg tea.KeyPressMsg) {
-	// A NumLock-off physical bind gets first refusal. If there is no such
-	// bind, route the key through its ordinary navigation meaning, including
-	// any Lua bind on that base key.
-	if info, ok := numpadNavigation(msg); ok {
-		if i.tryNormalBind(msg) {
-			return
-		}
-		msg = info.navigationFallback(msg)
-	}
-	if i.tryNormalBind(msg) {
-		return
-	}
-	// Unbound scroll keys: Go fallback (keeps degraded mode scrollable)
-	if i.host != nil && i.host.handleScrollKey(msg) {
-		return
-	}
-
-	i.forwardToInput(msg)
-}
+// --- Mode handlers ---
 
 func (i *inputField) handleDraftEditorKey(msg tea.KeyPressMsg) {
 	// The draft editor owns editing mechanics. Give NumLock-off keypad keys their
@@ -191,7 +170,7 @@ func (i *inputField) handleDraftEditorKey(msg tea.KeyPressMsg) {
 	}
 
 	oldValue := i.value()
-	oldCursor := i.position()
+	oldCursor := i.cursor()
 	if i.handleEditKey(msg) {
 		if i.reportInputUpdate(oldValue, oldCursor) {
 			i.historyRecall = false
@@ -208,131 +187,28 @@ func (i *inputField) handleDraftEditorKey(msg tea.KeyPressMsg) {
 	i.dispatchBind(keyToString(msg))
 }
 
-// handlePaste routes one atomic bracketed-paste payload. It bypasses bind
-// dispatch even when the payload is a single printable character.
-func (i *inputField) handlePaste(text string) {
-	switch i.mode {
-	case modePickerModal:
-		i.picker.typeText(text)
-		return
-	case modeSearch:
-		i.search.typeText(text)
-		i.previewSearch()
-		return
+func (i *inputField) handleModalKey(msg tea.KeyPressMsg) {
+	if info, ok := numpadNavigation(msg); ok {
+		msg = info.navigationFallback(msg)
 	}
-	i.pasteIntoDraft(text)
-}
+	switch {
+	case matchesKey(msg, tea.KeyUp, 0):
+		i.picker.selectUp()
 
-func (i *inputField) pasteIntoDraft(text string) {
-	i.historyRecall = false
-	oldValue := i.value()
-	oldCursor := i.position()
-	wasInline := i.mode == modePickerInline
+	case matchesKey(msg, tea.KeyDown, 0):
+		i.picker.selectDown()
 
-	i.insertPaste(text)
-	i.reportInputUpdate(oldValue, oldCursor)
+	case matchesEnterKey(msg, 0), matchesKey(msg, tea.KeyTab, 0):
+		i.acceptPicker()
 
-	if i.mode == modeDraftEditor {
-		// InputChangedMsg is deliberately emitted before the callback so
-		// Lua observes the newly pasted draft when cancellation runs.
-		if wasInline {
-			i.closePicker(false, "")
+	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift):
+		i.picker.backspace()
+
+	default:
+		if msg.Text != "" {
+			i.picker.typeText(msg.Text)
 		}
-		return
 	}
-	if wasInline {
-		i.syncInlineFilter()
-	}
-}
-
-// Exact bindings win. An unbound numpad key falls back to Bubble Tea's
-// collapsed name, so keypad Enter shares ordinary Enter; every other key has
-// only its keyToString name. Printable actions obey the same typing
-// protection as callbacks.
-func (i *inputField) inputAction(msg tea.KeyPressMsg) string {
-	msg.Mod &= keyModifiers
-	if msg.Text != "" && (i.mode == modeDraftEditor ||
-		(i.mode == modeNormal && i.value() != "" && !i.selected)) {
-		return ""
-	}
-	binding, found := i.keys[keyToString(msg)]
-	if _, numpad := numpadKey(msg); !found && numpad {
-		if isEnterKey(msg) {
-			msg.Code = tea.KeyEnter
-			msg.BaseCode = 0
-		}
-		binding = i.keys[msg.Keystroke()]
-	}
-	if !binding.Enabled {
-		return ""
-	}
-	return binding.Action
-}
-
-// forwardToInput passes an editing key to the editor and reports
-// the resulting text or cursor change to the session. Returns true if
-// the text changed.
-func (i *inputField) forwardToInput(msg tea.KeyPressMsg) bool {
-	oldValue := i.value()
-	oldCursor := i.position()
-	i.handleEditKey(msg)
-	return i.reportInputUpdate(oldValue, oldCursor)
-}
-
-// reportChanged reports a user edit, which runs Session's draft observers.
-func (i *inputField) reportChanged() {
-	i.notify(ui.InputChangedMsg{Text: i.value(), Cursor: i.position(), Rev: i.rev})
-}
-
-// reportInputUpdate reports the current value/cursor relative to a snapshot.
-// It returns true when text changed.
-func (i *inputField) reportInputUpdate(oldValue string, oldCursor int) bool {
-	newValue := i.value()
-	newCursor := i.position()
-	if newValue != oldValue {
-		i.reportChanged()
-		return true
-	}
-	if newCursor != oldCursor {
-		i.notify(ui.CursorMovedMsg{Cursor: newCursor, Rev: i.rev})
-	}
-	return false
-}
-
-// submitInput transfers the current submission and its following draft as one
-// event, then applies that same transition locally only after Session accepts
-// ownership.
-func (i *inputField) submitInput() {
-	submission := input.Submission{Text: i.value(), Mode: i.submissionMode}
-	keep := i.keepOnSubmit && submission.Mode == input.ModeCommand && submission.Text != ""
-	nextDraft := ""
-	if keep {
-		nextDraft = submission.Text
-	}
-	// Hand off the text and its following draft together. If Session cannot
-	// accept them, leave the draft editor untouched so the user can try again.
-	if i.host == nil || !i.host.submit(ui.InputSubmittedMsg{Submission: submission, NextDraft: nextDraft}) {
-		return
-	}
-	i.historyRecall = false
-	if keep {
-		// zMUD-style keep: the sent command stays in the line, selected,
-		// so Enter resends it and typing replaces it. The accepted submission
-		// already carries this post-submit draft to Session.
-		i.selectAll()
-		i.cursorEnd()
-		return
-	}
-	i.reset()
-}
-
-// inlinePickerLocalKeys are navigation keys the inline picker handles
-// itself instead of forwarding to Lua binds.
-var inlinePickerLocalKeys = map[string]bool{
-	"up":    true,
-	"down":  true,
-	"tab":   true,
-	"enter": true,
 }
 
 func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
@@ -385,43 +261,6 @@ func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
 	}
 }
 
-func (i *inputField) handleModalKey(msg tea.KeyPressMsg) {
-	if info, ok := numpadNavigation(msg); ok {
-		msg = info.navigationFallback(msg)
-	}
-	switch {
-	case matchesKey(msg, tea.KeyUp, 0):
-		i.picker.selectUp()
-
-	case matchesKey(msg, tea.KeyDown, 0):
-		i.picker.selectDown()
-
-	case matchesEnterKey(msg, 0), matchesKey(msg, tea.KeyTab, 0):
-		i.acceptPicker()
-
-	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift):
-		i.picker.backspace()
-
-	default:
-		if msg.Text != "" {
-			i.picker.typeText(msg.Text)
-		}
-	}
-}
-
-// syncInlineFilter re-filters the inline picker after the input
-// changed; closes it when the input is cleared, or - for pickers that
-// opted in via dismiss_on_space - once the user types a space and moves
-// on to arguments.
-func (i *inputField) syncInlineFilter() {
-	val := i.value()
-	if val == "" || (i.pickerDismiss && strings.ContainsRune(val, ' ')) {
-		i.closePicker(false, "")
-		return
-	}
-	i.picker.filter(val)
-}
-
 // handleSearchKey traps all keys while the search overlay is open,
 // like the modal picker: bound keys do not dispatch to Lua.
 func (i *inputField) handleSearchKey(msg tea.KeyPressMsg) {
@@ -450,23 +289,190 @@ func (i *inputField) handleSearchKey(msg tea.KeyPressMsg) {
 	}
 }
 
-// selectOlderSearch and selectNewerSearch are the semantic navigation seam
-// shared by keyboard and mouse input. Device handlers do not need to forge a
-// different device's event or re-enter the full key dispatcher.
-func (i *inputField) selectOlderSearch() bool {
-	if i.mode != modeSearch {
+func (i *inputField) handleNormalKey(msg tea.KeyPressMsg) {
+	// A NumLock-off physical bind gets first refusal. If there is no such
+	// bind, route the key through its ordinary navigation meaning, including
+	// any Lua bind on that base key.
+	if info, ok := numpadNavigation(msg); ok {
+		if i.tryNormalBind(msg) {
+			return
+		}
+		msg = info.navigationFallback(msg)
+	}
+	if i.tryNormalBind(msg) {
+		return
+	}
+	// Unbound scroll keys: Go fallback (keeps degraded mode scrollable)
+	if i.host != nil && i.host.handleScrollKey(msg) {
+		return
+	}
+
+	i.forwardToInput(msg)
+}
+
+// --- Shared helpers ---
+
+// Exact bindings win. An unbound numpad key falls back to Bubble Tea's
+// collapsed name, so keypad Enter shares ordinary Enter; every other key has
+// only its keyToString name. Printable actions obey the same typing
+// protection as callbacks.
+func (i *inputField) inputAction(msg tea.KeyPressMsg) string {
+	msg.Mod &= keyModifiers
+	if msg.Text != "" && (i.mode == modeDraftEditor ||
+		(i.mode == modeNormal && i.value() != "" && !i.selected)) {
+		return ""
+	}
+	binding, found := i.keys[keyToString(msg)]
+	if _, numpad := numpadKey(msg); !found && numpad {
+		if isEnterKey(msg) {
+			msg.Code = tea.KeyEnter
+			msg.BaseCode = 0
+		}
+		binding = i.keys[msg.Keystroke()]
+	}
+	if !binding.Enabled {
+		return ""
+	}
+	return binding.Action
+}
+
+// applyEditAction runs a named editing action on the widget. These edits
+// stay in the UI instead of round-tripping through Lua, so a held key always
+// edits the text on screen.
+func (i *inputField) applyEditAction(action string) bool {
+	if action != "input.delete_word" && action != "input.word_left" && action != "input.word_right" {
 		return false
 	}
-	i.search.selectOlder()
-	i.previewSearch()
+	wasInline := i.mode == modePickerInline
+	oldValue, oldCursor := i.value(), i.cursor()
+	i.selected = false
+	switch action {
+	case "input.delete_word":
+		i.editor.deleteWordBack()
+		i.afterEdit(true)
+	case "input.word_left":
+		i.editor.wordLeft()
+		i.scrollToCursor()
+	case "input.word_right":
+		i.editor.wordRight()
+		i.scrollToCursor()
+	}
+	if i.reportInputUpdate(oldValue, oldCursor) {
+		i.historyRecall = false
+		if wasInline {
+			i.syncInlineFilter()
+		}
+	}
 	return true
 }
 
-func (i *inputField) selectNewerSearch() bool {
-	if i.mode != modeSearch {
+// submitInput transfers the current submission and its following draft as one
+// event, then applies that same transition locally only after Session accepts
+// ownership.
+func (i *inputField) submitInput() {
+	submission := input.Submission{Text: i.value(), Mode: i.submissionMode}
+	keep := i.keepOnSubmit && submission.Mode == input.ModeCommand && submission.Text != ""
+	nextDraft := ""
+	if keep {
+		nextDraft = submission.Text
+	}
+	// Hand off the text and its following draft together. If Session cannot
+	// accept them, leave the draft editor untouched so the user can try again.
+	if i.host == nil || !i.host.submit(ui.InputSubmittedMsg{Submission: submission, NextDraft: nextDraft}) {
+		return
+	}
+	i.historyRecall = false
+	if keep {
+		// zMUD-style keep: the sent command stays in the line, selected,
+		// so Enter resends it and typing replaces it. The accepted submission
+		// already carries this post-submit draft to Session.
+		i.selectAll()
+		i.cursorEnd()
+		return
+	}
+	i.reset()
+}
+
+func (i *inputField) pasteIntoDraft(text string) {
+	i.historyRecall = false
+	oldValue := i.value()
+	oldCursor := i.cursor()
+	wasInline := i.mode == modePickerInline
+
+	i.insertPaste(text)
+	i.reportInputUpdate(oldValue, oldCursor)
+
+	if i.mode == modeDraftEditor {
+		// InputChangedMsg is deliberately emitted before the callback so
+		// Lua observes the newly pasted draft when cancellation runs.
+		if wasInline {
+			i.closePicker(false, "")
+		}
+		return
+	}
+	if wasInline {
+		i.syncInlineFilter()
+	}
+}
+
+// syncInlineFilter re-filters the inline picker after the input
+// changed; closes it when the input is cleared, or - for pickers that
+// opted in via dismiss_on_space - once the user types a space and moves
+// on to arguments.
+func (i *inputField) syncInlineFilter() {
+	val := i.value()
+	if val == "" || (i.pickerDismiss && strings.ContainsRune(val, ' ')) {
+		i.closePicker(false, "")
+		return
+	}
+	i.picker.filter(val)
+}
+
+// tryNormalBind applies normal mode's typing-safety rule. Text-bearing
+// keys dispatch only when the draft is empty or selected; non-text keys can
+// remain useful as movement binds while a command is being edited.
+func (i *inputField) tryNormalBind(msg tea.KeyPressMsg) bool {
+	if msg.Text != "" && i.value() != "" && !i.selected {
 		return false
 	}
-	i.search.selectNewer()
-	i.previewSearch()
+	return i.dispatchBind(keyToString(msg))
+}
+
+// dispatchBind sends key to Session if it exists in the current bind snapshot.
+func (i *inputField) dispatchBind(key string) bool {
+	if key == "" || !i.keys.Has(key) {
+		return false
+	}
+	i.notify(ui.ExecuteBindMsg(key))
 	return true
+}
+
+// forwardToInput passes an editing key to the editor and reports
+// the resulting text or cursor change to the session. Returns true if
+// the text changed.
+func (i *inputField) forwardToInput(msg tea.KeyPressMsg) bool {
+	oldValue := i.value()
+	oldCursor := i.cursor()
+	i.handleEditKey(msg)
+	return i.reportInputUpdate(oldValue, oldCursor)
+}
+
+// reportInputUpdate reports the current value/cursor relative to a snapshot.
+// It returns true when text changed.
+func (i *inputField) reportInputUpdate(oldValue string, oldCursor int) bool {
+	newValue := i.value()
+	newCursor := i.cursor()
+	if newValue != oldValue {
+		i.reportChanged()
+		return true
+	}
+	if newCursor != oldCursor {
+		i.notify(ui.CursorMovedMsg{Cursor: newCursor, Rev: i.rev})
+	}
+	return false
+}
+
+// reportChanged reports a user edit, which runs Session's draft observers.
+func (i *inputField) reportChanged() {
+	i.notify(ui.InputChangedMsg{Text: i.value(), Cursor: i.cursor(), Rev: i.rev})
 }

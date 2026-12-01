@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	runetext "github.com/mmcdole/rune/text"
@@ -36,7 +37,7 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 	if !found || !changed {
 		t.Fatalf("WithPaneVisibility(output, false) = found %v changed %v", found, changed)
 	}
-	next, _ = m.Update(layoutUpdate(hidden))
+	next, _ = m.Update(normalized(hidden))
 	m = next.(*model)
 	if !m.layoutPlan.output.Empty() {
 		t.Fatalf("hidden output remains placed: rect=%v", m.layoutPlan.output)
@@ -46,7 +47,7 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 	wantScrollback(t, m, "visible", "hidden")
 
 	shown, _, _ := m.layout.WithPaneVisibility(ui.OutputPaneName, true)
-	next, _ = m.Update(layoutUpdate(shown))
+	next, _ = m.Update(normalized(shown))
 	m = next.(*model)
 	if m.layoutPlan.output.Empty() {
 		t.Fatal("shown output is unplaced")
@@ -88,7 +89,7 @@ func TestOutputBeforeFirstWindowSizeUsesBoundedStartupWidth(t *testing.T) {
 func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 64)), 20, 8)
 
-	next, _ := m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
+	next, _ := m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
 		Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Cells(12), Border: ui.PaneBorderNone},
@@ -106,7 +107,7 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 	next, _ = m.Update(paneClearMsg{name: ui.OutputPaneName})
 	m = next.(*model)
 	hiddenOutput, _, _ := m.layout.WithPaneVisibility(ui.OutputPaneName, false)
-	next, _ = m.Update(layoutUpdate(hiddenOutput))
+	next, _ = m.Update(normalized(hiddenOutput))
 	m = next.(*model)
 	next, _ = m.Update(paneWriteMsg{name: ui.OutputPaneName, text: strings.Repeat("a", 14)})
 	m = next.(*model)
@@ -115,7 +116,7 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 	}
 	wantScrollback(t, m, strings.Repeat("a", 14))
 
-	next, _ = m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
+	next, _ = m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypeColumn,
 		Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
@@ -132,7 +133,7 @@ func TestOutputPaneBuffersWhileHiddenOrUnplaced(t *testing.T) {
 	}
 	wantScrollback(t, m, strings.Repeat("a", 14), strings.Repeat("b", 14))
 
-	next, _ = m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
+	next, _ = m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone,
 	}}))
 	m = next.(*model)
@@ -198,7 +199,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 
 func TestOrdinaryPaneLifecycle(t *testing.T) {
 	m := newBareModel(t)
-	next, _ := m.Update(layoutUpdate(ui.LayoutTree{Root: ui.LayoutNode{
+	next, _ := m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
 		Type: ui.LayoutTypeRow,
 		Children: []ui.LayoutNode{
 			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
@@ -219,7 +220,7 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 	if !found {
 		t.Fatal("chat placement was not found in the installed tree")
 	}
-	next, _ = m.Update(layoutUpdate(hiddenChat))
+	next, _ = m.Update(normalized(hiddenChat))
 	m = next.(*model)
 	next, _ = m.Update(paneWriteMsg{name: "chat", text: "oldest\nmiddle\nnewest"})
 	m = next.(*model)
@@ -234,7 +235,7 @@ func TestOrdinaryPaneLifecycle(t *testing.T) {
 	}
 
 	shownChat, _, _ := m.layout.WithPaneVisibility("chat", true)
-	next, _ = m.Update(layoutUpdate(shownChat))
+	next, _ = m.Update(normalized(shownChat))
 	m = next.(*model)
 	findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat")
 	// Only history taller than the pane can scroll.
@@ -993,21 +994,6 @@ func TestPaneMeasureHeightWrapsAtRequestedWidth(t *testing.T) {
 	}
 }
 
-func TestClipRowTruncatesOverlongRows(t *testing.T) {
-	long := strings.Repeat("x", 50)
-	clipped := clipRow(long, 20)
-	if ansi.StringWidth(clipped) != 20 {
-		t.Errorf("clipped to %d cols, want 20", ansi.StringWidth(clipped))
-	}
-	if clipRow("short", 20) != "short" {
-		t.Error("short rows must pass through untouched")
-	}
-	styled := "\x1b[1;32m" + strings.Repeat("y", 50) + "\x1b[m"
-	if got := ansi.StringWidth(clipRow(styled, 20)); got != 20 {
-		t.Errorf("ANSI row clipped to %d cols, want 20", got)
-	}
-}
-
 func TestNamedPaneTitleShowsScrollState(t *testing.T) {
 	p := newPane("chat", 100, defaultStyles())
 	p.setSize(40, 2)
@@ -1102,5 +1088,229 @@ func TestPaneLazySpansAndSelectiveHighlightEviction(t *testing.T) {
 	}
 	if v.wrapCache[seq0].spans == nil {
 		t.Fatal("rowAt did not cache computed spans")
+	}
+}
+
+func TestPaneLookupPreservesOutputAndContent(t *testing.T) {
+	m := newModel(nil)
+	output := m.output
+
+	reserved, ok := m.panes[ui.OutputPaneName]
+	if !ok || reserved != output {
+		t.Fatalf("reserved output = (%v, %v), want original output pane", reserved, ok)
+	}
+	if created := m.pane(ui.OutputPaneName); created != output {
+		t.Fatal("creating output replaced the output pane")
+	}
+
+	chat := m.pane("chat")
+	if again := m.pane("chat"); again != chat {
+		t.Fatal("re-creating a pane replaced the existing buffer")
+	}
+	if _, ok := m.panes["missing"]; ok {
+		t.Fatal("unknown pane exists without create or write")
+	}
+
+	written := m.pane("log")
+	written.write("one\ntwo")
+	written.setSize(20, 2)
+	if got := written.view(); got != "one\ntwo" {
+		t.Fatalf("written pane view = %q, want two stored rows", got)
+	}
+}
+
+func TestOutputRetainsLastPlacementGeometryWhileHidden(t *testing.T) {
+	output := newPane(ui.OutputPaneName, 100000, defaultStyles())
+	output.setFallbackSize(80, 24)
+	output.setFallbackSize(100, 30)
+	if output.width != 100 {
+		t.Fatalf("unplaced fallback width = %d, want latest terminal width 100", output.width)
+	}
+
+	output.setSize(24, 6)
+	output.setFallbackSize(120, 40)
+	if output.width != 24 {
+		t.Fatalf("hidden output width = %d, want retained placement width 24", output.width)
+	}
+	output.write(strings.Repeat("x", 30))
+	if got := output.measureHeight(output.width, 10); got != 2 {
+		t.Fatalf("hidden write measures %d rows at retained width, want 2", got)
+	}
+}
+
+func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
+	m := newModel(make(chan ui.UIEvent, 1024))
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(ui.Config{Mouse: true})
+	m.Update(ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypeRow, Size: ui.Fraction(1), Dividers: true, Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(1), Border: ui.PaneBorderNone},
+			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(30), Border: ui.PaneBorderNone},
+		}},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}}})
+	for i := range 100 {
+		m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
+		m.Update(paneWriteMsg{name: "chat", text: fmt.Sprintf("chat %d", i)})
+	}
+	m.View()
+
+	chat := m.panes["chat"]
+	before := chat.view()
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 70, Y: 5})
+	if chat.view() == before {
+		t.Fatal("a wheel tick over the chat pane should scroll it")
+	}
+	if !m.output.live {
+		t.Fatal("a wheel tick over the chat pane should leave the output live")
+	}
+
+	scrolled := chat.view()
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 5, Y: 5})
+	if m.output.live {
+		t.Fatal("a wheel tick over the output should scroll the output")
+	}
+	if chat.view() != scrolled {
+		t.Fatal("a wheel tick over the output should leave the chat pane alone")
+	}
+
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 70, Y: 5})
+	if chat.view() == scrolled {
+		t.Fatal("wheel down over the chat pane should scroll it forward")
+	}
+}
+
+func TestOrderedPromptCommitThenLocalSubmissionOutput(t *testing.T) {
+	m := newBareModel(t)
+
+	next, _ := m.Update(setPromptMsg("HP>"))
+	m = next.(*model)
+	next, _ = m.Update(commitPromptMsg("HP>"))
+	m = next.(*model)
+	next, _ = m.Update(printLineMsg("> /help"))
+	m = next.(*model)
+	next, _ = m.Update(printLineMsg("local help"))
+	m = next.(*model)
+
+	wantScrollback(t, m, "HP>", "> /help", "local help")
+	if got := m.output.prompt; got != "" {
+		t.Fatalf("prompt overlay = %q after commit, want empty", got)
+	}
+}
+
+func TestPromptClearClearsOverlay(t *testing.T) {
+	m := newBareModel(t)
+
+	next, _ := m.Update(setPromptMsg("User"))
+	m = next.(*model)
+	next, _ = m.Update(setPromptMsg("Username:"))
+	m = next.(*model)
+
+	wantScrollback(t, m)
+	if got := m.output.prompt; got != "Username:" {
+		t.Fatalf("prompt overlay = %q, want %q", got, "Username:")
+	}
+
+	next, _ = m.Update(setPromptMsg(""))
+	m = next.(*model)
+
+	wantScrollback(t, m)
+	if m.output.prompt != "" {
+		t.Fatalf("prompt overlay = %q after clear, want empty", m.output.prompt)
+	}
+}
+
+// TestMultiLinePrintSplitsIntoRows pins issue #49: a Print carrying
+// embedded newlines must become one scrollback row per line, with
+// lone CR and CRLF treated as line breaks.
+func TestMultiLinePrintSplitsIntoRows(t *testing.T) {
+	m := newBareModel(t)
+
+	next, _ := m.Update(printLineMsg("row 1\rrow 2\r\nrow 3"))
+	m = next.(*model)
+
+	wantScrollback(t, m, "row 1", "row 2", "row 3")
+}
+
+// TestOverlongPrintWordWrapsToWidth pins issue #49: a line wider than
+// the terminal word-wraps into multiple rows at the last space rather
+// than being clipped. The model is 80 columns wide (newBareModel).
+func TestOverlongPrintWordWrapsToWidth(t *testing.T) {
+	m := newBareModel(t)
+
+	head := strings.Repeat("x", 60)
+	tail := strings.Repeat("y", 30)
+	next, _ := m.Update(printLineMsg(head + " " + tail))
+	m = next.(*model)
+
+	wantScrollback(t, m, head+" "+tail)
+	wantOutputRows(t, m, head, tail)
+}
+
+// TestOverlongUnbreakableWordHardWraps verifies a single word wider
+// than the terminal is broken at the width rather than clipped.
+func TestOverlongUnbreakableWordHardWraps(t *testing.T) {
+	m := newBareModel(t)
+
+	next, _ := m.Update(printLineMsg(strings.Repeat("z", 100)))
+	m = next.(*model)
+
+	wantScrollback(t, m, strings.Repeat("z", 100))
+	wantOutputRows(t, m, strings.Repeat("z", 80), strings.Repeat("z", 20))
+}
+
+// TestMultiLineEchoSplitsIntoRows verifies the echo path splits like
+// Print, and that tab columns restart on each row rather than carrying
+// across the whole message.
+func TestMultiLineEchoSplitsIntoRows(t *testing.T) {
+	m := newBareModel(t)
+
+	next, _ := m.Update(printLineMsg("> dump\na\tb"))
+	m = next.(*model)
+
+	wantScrollback(t, m, "> dump", "a       b")
+}
+
+func TestEchoExpandsPreservedTabsBeforeScrollback(t *testing.T) {
+	m := newBareModel(t)
+
+	next, _ := m.Update(printLineMsg("> a\tb"))
+	m = next.(*model)
+
+	got := m.output.scrollback.at(0)
+	if strings.ContainsRune(got, '\t') {
+		t.Fatalf("raw tab reached scrollback: %q", got)
+	}
+	if !strings.Contains(got, "b") || len(got) <= len("> a b") {
+		t.Fatalf("tab was not expanded for display: %q", got)
+	}
+}
+
+// Regression #16: raw tabs must never reach the renderer. Bubbletea
+// rerenders only changed rows; a row starting with \t makes the terminal
+// skip cells without erasing them, resurrecting the previous frame
+// (ghost columns). True render verification is the manual tmux route -
+// this pins the model-layer guarantee that scrollback rows are tab-free.
+func TestPrintedTabsAreExpanded(t *testing.T) {
+	m := newTestModel(t)
+	next, _ := m.Update(printLineMsg("\tDead-file cleanup"))
+	m = next.(*model)
+	found := false
+	for i := 0; i < m.output.scrollback.len(); i++ {
+		row := m.output.scrollback.at(i)
+		if row == "        Dead-file cleanup" {
+			found = true
+		}
+		if strings.Contains(row, "\t") {
+			t.Errorf("raw tab reached scrollback row %d: %q", i, row)
+		}
+	}
+	if !found {
+		t.Errorf("expanded row not found in scrollback")
+	}
+	next, _ = m.Update(setPromptMsg("HP\t> "))
+	m = next.(*model)
+	if got := m.output.prompt; got != "HP      > " {
+		t.Errorf("prompt = %q, want tab expanded", got)
 	}
 }

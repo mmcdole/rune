@@ -36,6 +36,13 @@ const (
 	optGMCP       byte = 201
 )
 
+// maxSubnegotiation bounds one buffered IAC SB ... IAC SE. Real payloads,
+// including large GMCP room and map messages, are far smaller. Past the cap
+// the parser stops buffering and skips to the closing IAC SE, so an oversized
+// or unterminated subnegotiation costs no memory and never leaks its payload
+// into game text.
+const maxSubnegotiation = 1 << 20
+
 // telnetEventKind represents the type of telnet event.
 type telnetEventKind int
 
@@ -68,26 +75,6 @@ type compatibilityEntry struct {
 // compatibilityTable tracks negotiation state for all 256 telnet options.
 type compatibilityTable [256]compatibilityEntry
 
-func (t *compatibilityTable) supportLocal(option byte) {
-	t[option].Local = true
-}
-
-func (t *compatibilityTable) supportRemote(option byte) {
-	t[option].Remote = true
-}
-
-func (t *compatibilityTable) support(option byte) {
-	t.supportLocal(option)
-	t.supportRemote(option)
-}
-
-// maxSubnegotiation bounds one buffered IAC SB ... IAC SE. Real payloads,
-// including large GMCP room and map messages, are far smaller. Past the cap
-// the parser stops buffering and skips to the closing IAC SE, so an oversized
-// or unterminated subnegotiation costs no memory and never leaks its payload
-// into game text.
-const maxSubnegotiation = 1 << 20
-
 // scanState is receive's position in the Telnet command grammar.
 type scanState int
 
@@ -119,6 +106,12 @@ func NewParser() *Parser {
 	return newParser(defaultCompatibility())
 }
 
+// Receive parses wire bytes into an EventBatch for Protocol.Process.
+func (p *Parser) Receive(data []byte) EventBatch {
+	events, _, _ := p.receive(data)
+	return EventBatch{events: events}
+}
+
 // newParser creates a parser over an explicit compatibility table; tests use
 // it to exercise non-default negotiation states.
 func newParser(table compatibilityTable) *Parser {
@@ -128,21 +121,37 @@ func newParser(table compatibilityTable) *Parser {
 	}
 }
 
-// Receive parses wire bytes into an EventBatch for Protocol.Process.
-func (p *Parser) Receive(data []byte) EventBatch {
-	events, _, _ := p.receive(data)
-	return EventBatch{events: events}
+// defaultCompatibility advertises ONLY options the client actually
+// implements. Advertising an option we cannot honor is worse than
+// refusing it: agreeing to MCCP means the server starts sending
+// compressed data we cannot decompress, agreeing to TTYPE/NAWS means
+// the server waits for subnegotiation replies that never come. Add
+// options here only together with their implementation.
+func defaultCompatibility() compatibilityTable {
+	var t compatibilityTable
+	t.supportRemote(optEcho)      // WILL/WONT ECHO controls local echo (protocol.go); we never echo to the server
+	t.support(optSGA)             // Suppress Go Ahead: full-duplex handshake
+	t.supportRemote(optEOR)       // End of Record: servers mark prompts; we never send them
+	t.supportLocal(optTTYPE)      // Terminal type + MTTS cycle (negotiate.go)
+	t.supportLocal(optNAWS)       // Window size reports (negotiate.go, protocol.go)
+	t.support(optCharset)         // UTF-8 charset negotiation (negotiate.go)
+	t.supportLocal(optNewEnviron) // MNES client identification (negotiate.go)
+	t.supportRemote(optMCCP2)     // Server->client zlib compression (client.go)
+	t.support(optGMCP)            // Out-of-band JSON messages (protocol.go, Lua rune.gmcp)
+	return t
 }
 
-// escapeIAC doubles IAC bytes for outbound data: [255 1] -> [255 255 1].
-func escapeIAC(data []byte) []byte {
-	return bytes.ReplaceAll(data, []byte{cmdIAC}, []byte{cmdIAC, cmdIAC})
+func (t *compatibilityTable) supportLocal(option byte) {
+	t[option].Local = true
 }
 
-// unescapeIAC collapses doubled IAC bytes in received data:
-// [255 255 1] -> [255 1].
-func unescapeIAC(data []byte) []byte {
-	return bytes.ReplaceAll(data, []byte{cmdIAC, cmdIAC}, []byte{cmdIAC})
+func (t *compatibilityTable) supportRemote(option byte) {
+	t[option].Remote = true
+}
+
+func (t *compatibilityTable) support(option byte) {
+	t.supportLocal(option)
+	t.supportRemote(option)
 }
 
 func (p *Parser) receive(data []byte) (events []telnetEvent, mccpRest []byte, startMCCP bool) {
@@ -274,31 +283,6 @@ scan:
 	return events, mccpRest, startMCCP
 }
 
-// processSub interprets one complete IAC SB ... IAC SE slice.
-func (p *Parser) processSub(buf []byte) (telnetEvent, bool) {
-	// Accept subnegotiations for options enabled on either side.
-	// Server-offered protocols (GMCP) are enabled remotely
-	// (WILL from the server, DO from us); client-answered options
-	// (TTYPE, NAWS) are enabled locally (DO from the server, WILL
-	// from us). Both directions legitimately carry subnegotiations.
-	opt := buf[2]
-	if opt == optMCCP2 {
-		return telnetEvent{}, false
-	}
-	entry := p.options[opt]
-	localOn := entry.Local && entry.LocalState
-	remoteOn := entry.Remote && entry.RemoteState
-	if !localOn && !remoteOn {
-		return telnetEvent{}, false
-	}
-
-	return telnetEvent{
-		kind:   telnetEventSubnegotiation,
-		option: opt,
-		data:   unescapeIAC(buf[3 : len(buf)-2]),
-	}, true
-}
-
 func (p *Parser) processNegotiation(out []telnetEvent, command, opt byte) []telnetEvent {
 	entry := &p.options[opt]
 
@@ -373,22 +357,38 @@ func (p *Parser) processNegotiation(out []telnetEvent, command, opt byte) []teln
 	return out
 }
 
-// defaultCompatibility advertises ONLY options the client actually
-// implements. Advertising an option we cannot honor is worse than
-// refusing it: agreeing to MCCP means the server starts sending
-// compressed data we cannot decompress, agreeing to TTYPE/NAWS means
-// the server waits for subnegotiation replies that never come. Add
-// options here only together with their implementation.
-func defaultCompatibility() compatibilityTable {
-	var t compatibilityTable
-	t.supportRemote(optEcho)      // WILL/WONT ECHO controls local echo (protocol.go); we never echo to the server
-	t.support(optSGA)             // Suppress Go Ahead: full-duplex handshake
-	t.supportRemote(optEOR)       // End of Record: servers mark prompts; we never send them
-	t.supportLocal(optTTYPE)      // Terminal type + MTTS cycle (negotiate.go)
-	t.supportLocal(optNAWS)       // Window size reports (negotiate.go, protocol.go)
-	t.support(optCharset)         // UTF-8 charset negotiation (negotiate.go)
-	t.supportLocal(optNewEnviron) // MNES client identification (negotiate.go)
-	t.supportRemote(optMCCP2)     // Server->client zlib compression (client.go)
-	t.support(optGMCP)            // Out-of-band JSON messages (protocol.go, Lua rune.gmcp)
-	return t
+// processSub interprets one complete IAC SB ... IAC SE slice.
+func (p *Parser) processSub(buf []byte) (telnetEvent, bool) {
+	// Accept subnegotiations for options enabled on either side.
+	// Server-offered protocols (GMCP) are enabled remotely
+	// (WILL from the server, DO from us); client-answered options
+	// (TTYPE, NAWS) are enabled locally (DO from the server, WILL
+	// from us). Both directions legitimately carry subnegotiations.
+	opt := buf[2]
+	if opt == optMCCP2 {
+		return telnetEvent{}, false
+	}
+	entry := p.options[opt]
+	localOn := entry.Local && entry.LocalState
+	remoteOn := entry.Remote && entry.RemoteState
+	if !localOn && !remoteOn {
+		return telnetEvent{}, false
+	}
+
+	return telnetEvent{
+		kind:   telnetEventSubnegotiation,
+		option: opt,
+		data:   unescapeIAC(buf[3 : len(buf)-2]),
+	}, true
+}
+
+// escapeIAC doubles IAC bytes for outbound data: [255 1] -> [255 255 1].
+func escapeIAC(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte{cmdIAC}, []byte{cmdIAC, cmdIAC})
+}
+
+// unescapeIAC collapses doubled IAC bytes in received data:
+// [255 255 1] -> [255 1].
+func unescapeIAC(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte{cmdIAC, cmdIAC}, []byte{cmdIAC})
 }

@@ -20,11 +20,6 @@ func normalized(tree ui.LayoutTree) ui.LayoutTree {
 	return normal
 }
 
-// layoutUpdate is the ui.LayoutTree Session would send for tree.
-func layoutUpdate(tree ui.LayoutTree) ui.LayoutTree {
-	return normalized(tree)
-}
-
 // newTestModel builds a model with a sized window and enough
 // scrollback to scroll.
 func newTestModel(t *testing.T) *model {

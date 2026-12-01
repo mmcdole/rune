@@ -280,21 +280,3 @@ func TestEnvironReplyRequotesEchoedNames(t *testing.T) {
 		t.Fatalf("requoted echo:\n got %v\nwant %v", frame, want)
 	}
 }
-
-// TestGMCPSplit verifies package/payload separation.
-func TestGMCPSplit(t *testing.T) {
-	cases := []struct {
-		in, pkg, payload string
-	}{
-		{`Char.Vitals {"hp":10}`, "Char.Vitals", `{"hp":10}`},
-		{"Core.Ping", "Core.Ping", ""},
-		{"  Room.Info   {}  ", "Room.Info", "{}"},
-		{"", "", ""},
-	}
-	for _, c := range cases {
-		pkg, payload := splitGMCP([]byte(c.in))
-		if pkg != c.pkg || payload != c.payload {
-			t.Errorf("splitGMCP(%q) = (%q, %q), want (%q, %q)", c.in, pkg, payload, c.pkg, c.payload)
-		}
-	}
-}

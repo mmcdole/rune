@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ func TestDraftEditorNormalizesNewlinesAndPreservesWhitespace(t *testing.T) {
 	if in.mode != modeDraftEditor {
 		t.Fatal("structured whitespace must activate the draft editor")
 	}
-	if got, wantCursor := in.position(), len([]rune(want)); got != wantCursor {
+	if got, wantCursor := in.cursor(), len([]rune(want)); got != wantCursor {
 		t.Fatalf("position = %d, want %d", got, wantCursor)
 	}
 }
@@ -38,7 +40,7 @@ func TestDraftEditorPasteSplicesAtNormalInputCursor(t *testing.T) {
 	if got := in.value(); got != want {
 		t.Fatalf("value = %q, want %q", got, want)
 	}
-	if got, wantCursor := in.position(), len([]rune("pre  a;\n\tb  ")); got != wantCursor {
+	if got, wantCursor := in.cursor(), len([]rune("pre  a;\n\tb  ")); got != wantCursor {
 		t.Fatalf("position = %d, want %d", got, wantCursor)
 	}
 }
@@ -312,13 +314,13 @@ func TestDraftEditorAltArrowsMoveByWord(t *testing.T) {
 	if !in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Left should be handled locally")
 	}
-	if got, want := in.position(), len([]rune("one two\n")); got != want {
+	if got, want := in.cursor(), len([]rune("one two\n")); got != want {
 		t.Fatalf("Alt+Left position = %d, want word start %d", got, want)
 	}
 	if !in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt}) {
 		t.Fatal("Alt+Right should be handled locally")
 	}
-	if got, want := in.position(), len([]rune("one two\nthree")); got != want {
+	if got, want := in.cursor(), len([]rune("one two\nthree")); got != want {
 		t.Fatalf("Alt+Right position = %d, want document end %d", got, want)
 	}
 }
@@ -332,6 +334,100 @@ func TestDraftEditorTinyWidthsDoNotPanicOrLeakTabs(t *testing.T) {
 			view := in.view()
 			if strings.Contains(view, "\t") {
 				t.Fatalf("width %d emitted a raw tab", width)
+			}
+		})
+	}
+}
+
+func TestDraftEditorLayoutTracksEditsAfterMeasurement(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*editor)
+		want string
+	}{
+		{"replace_same_length", func(e *editor) { e.set("XYZ\n123", 3) }, "XYZ\n123"},
+		{"insert", func(e *editor) { e.insert("!") }, "abc!\ndef"},
+		{"backspace", func(e *editor) { e.update(tea.KeyPressMsg{Code: tea.KeyBackspace}, 80, true) }, "ab\ndef"},
+		{"delete", func(e *editor) { e.update(tea.KeyPressMsg{Code: tea.KeyDelete}, 80, true) }, "abcdef"},
+		{"delete_word", (*editor).deleteWordBack, "\ndef"},
+		{"delete_start", func(e *editor) { e.update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, 80, true) }, "\ndef"},
+		{"delete_end", func(e *editor) { e.update(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}, 80, true) }, "abcdef"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEditor("abc\ndef", 3)
+			e.layout(80) // measurement before the edit must not freeze its pixels
+			tc.edit(e)
+			if got, want := e.lines(), strings.Count(tc.want, "\n")+1; got != want {
+				t.Fatalf("line count = %d, want %d", got, want)
+			}
+			var rows []string
+			for _, row := range e.layout(80).rows {
+				var text strings.Builder
+				for _, glyph := range row.glyphs {
+					text.WriteString(glyph.text)
+				}
+				rows = append(rows, text.String())
+			}
+			if got := strings.Join(rows, "\n"); got != tc.want {
+				t.Fatalf("rendered draft = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDraftEditorKeepsRowsDuringNavigationAndMeasurement(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		width int
+	}{
+		{"a\tb界é\n", 1}, {"a\tb界é\n", 20},
+		{strings.Repeat("long draft\n", 1000), 20}, {strings.Repeat("wrap ", 1000), 20},
+	} {
+		e := newEditor(tc.value, 0)
+		rows := e.layout(tc.width).rows
+		for _, width := range []int{1, 10, 80, 270} {
+			e.measureRows(width)
+			if &e.layout(tc.width).rows[0] != &rows[0] {
+				t.Fatal("measurement evicted the editing layout")
+			}
+		}
+		// Check every source insertion point, including grapheme interiors and
+		// empty continuation rows created by tabs at narrow widths.
+		for rowIndex, row := range rows {
+			for _, point := range row.points {
+				e.setCursor(point.offset)
+				layout := e.layout(tc.width)
+				if &layout.rows[0] != &rows[0] {
+					t.Fatal("cursor movement reshaped the draft")
+				}
+				if layout.cursorRow != rowIndex || layout.cursorCol != point.col {
+					t.Fatalf("offset %d: cursor = (%d,%d), want (%d,%d)", point.offset, layout.cursorRow, layout.cursorCol, rowIndex, point.col)
+				}
+			}
+		}
+	}
+}
+
+func TestDraftEditorMeasurementMatchesFullLayout(t *testing.T) {
+	values := []string{"", "abcdef", "a\tb界é\n", strings.Repeat("\t", 20), strings.Repeat("long line 界 é ", 100), strings.Repeat("x\n", 10)}
+	random := rand.New(rand.NewSource(42))
+	alphabet := []rune("ab界\t\ń👩‍💻")
+	for range 30 {
+		var value strings.Builder
+		for range random.Intn(200) {
+			value.WriteRune(alphabet[random.Intn(len(alphabet))])
+		}
+		values = append(values, value.String())
+	}
+	for n, value := range values {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			e := newEditor(value, 0)
+			for width := 1; width <= 80; width++ {
+				got := e.measureRows(width)
+				want := min(len(e.layout(width).rows), maxDraftBodyRows)
+				if got != want {
+					t.Fatalf("width %d, %q: measured %d, want %d", width, value, got, want)
+				}
 			}
 		})
 	}

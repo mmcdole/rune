@@ -27,17 +27,6 @@ import (
 	"github.com/mmcdole/rune/script"
 )
 
-type moduleDecl struct {
-	path   string
-	fns    map[string]script.GoFunc
-	fields map[string]any
-}
-
-type typeDecl struct {
-	name    string
-	methods map[string]script.GoFunc
-}
-
 // Engine implements script.Engine over a LuaJIT state.
 type Engine struct {
 	l *C.lua_State
@@ -53,11 +42,15 @@ type Engine struct {
 	funcs   []script.GoFunc      // trampoline targets, addressed by upvalue
 	ownMeta map[uintptr]struct{} // lua_topointer of our type metatables
 
-	// The watchdog: no goroutine until a deadline is armed. SetDeadline
-	// records the deadline and moves one timer; a disarm leaves it running,
-	// and watchdogFired checks watchDeadline and watchState under watchMu,
-	// so a stale fire does nothing and a fire for a later deadline re-arms
-	// for what is left.
+	// The watchdog: no debug hook is installed during normal execution (hooks
+	// disable the JIT); the hook is armed asynchronously only after the
+	// deadline expires. A JIT-compiled loop that never exits its trace may
+	// not observe it — the standard LuaJIT embedding tradeoff.
+	//
+	// SetDeadline records the deadline and moves one lazy AfterFunc timer;
+	// a disarm leaves it running, and watchdogFired checks watchDeadline and
+	// watchState under watchMu, so a stale fire does nothing and a fire for
+	// a later deadline re-arms the timer for what is left.
 	watchMu       sync.Mutex
 	watchState    *C.lua_State
 	watchDeadline time.Time
@@ -114,23 +107,6 @@ func (e *Engine) Close() {
 	e.closeState()
 }
 
-func (e *Engine) closeState() {
-	if e.l == nil {
-		return
-	}
-	e.watchMu.Lock()
-	e.watchDeadline = time.Time{}
-	e.watchState = nil
-	e.watchHooked = false
-	if e.watchTimer != nil {
-		e.watchTimer.Stop()
-	}
-	e.watchMu.Unlock()
-	C.lua_close(e.l) // __gc releases Obj payload handles during close
-	delete(engines, e.l)
-	e.l = nil
-}
-
 func (e *Engine) RegisterModule(path string, fns map[string]script.GoFunc, fields map[string]any) {
 	e.modules = append(e.modules, moduleDecl{path: path, fns: fns, fields: fields})
 	if e.l != nil {
@@ -143,60 +119,6 @@ func (e *Engine) RegisterType(name string, methods map[string]script.GoFunc) {
 	if e.l != nil {
 		e.installType(e.types[len(e.types)-1])
 	}
-}
-
-// pushModuleTable leaves the module table for a dotted path on the
-// stack, creating plain tables along the way when create is set.
-// Returns false (nothing pushed) if a segment is missing/not a table.
-func (e *Engine) pushModuleTable(path string, create bool) bool {
-	C.lua_pushvalue(e.l, C.LUA_GLOBALSINDEX)
-	for _, part := range strings.Split(path, ".") {
-		e.getFieldRaw(-1, part)
-		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
-			if !create {
-				e.pop(2)
-				return false
-			}
-			e.pop(1)
-			C.lua_createtable(e.l, 0, 0)
-			C.lua_pushvalue(e.l, -1)
-			e.setFieldRaw(-3, part)
-		}
-		C.lua_remove(e.l, -2) // drop the parent
-	}
-	return true
-}
-
-func (e *Engine) installModule(m moduleDecl) error {
-	base := C.lua_gettop(e.l)
-	defer C.lua_settop(e.l, base)
-	e.pushModuleTable(m.path, true)
-	for name, fn := range m.fns {
-		e.pushGoFunction(fn)
-		e.setFieldRaw(-2, name)
-	}
-	for name, v := range m.fields {
-		if err := e.pushAny(v); err != nil {
-			return err
-		}
-		e.setFieldRaw(-2, name)
-	}
-	return nil
-}
-
-func (e *Engine) installType(t typeDecl) {
-	cn := C.CString(t.name)
-	C.luaL_newmetatable(e.l, cn)
-	C.free(unsafe.Pointer(cn))
-	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = struct{}{}
-	C.rune_install_gc(e.l)
-	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
-	for name, fn := range t.methods {
-		e.pushGoFunction(fn)
-		e.setFieldRaw(-2, name)
-	}
-	e.setFieldRaw(-2, "__index")
-	e.pop(1)
 }
 
 func (e *Engine) SetModuleField(path, key string, value any) {
@@ -246,32 +168,6 @@ func (e *Engine) DoFile(path string) error {
 	return e.pcall(0, 0)
 }
 
-func (e *Engine) extendPackagePath(dir string) func() {
-	e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
-	if C.lua_type(e.l, -1) != C.LUA_TTABLE {
-		e.pop(1)
-		return func() {}
-	}
-	e.getFieldRaw(-1, "path")
-	if C.lua_type(e.l, -1) != C.LUA_TSTRING {
-		e.pop(2)
-		return func() {}
-	}
-	old := e.toGoString(-1)
-	e.pop(1)
-	e.pushString(dir + "/?.lua;" + old)
-	e.setFieldRaw(-2, "path")
-	e.pop(1)
-	return func() {
-		e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
-		if C.lua_type(e.l, -1) == C.LUA_TTABLE {
-			e.pushString(old)
-			e.setFieldRaw(-2, "path")
-		}
-		e.pop(1)
-	}
-}
-
 func (e *Engine) CallModule(module, fn string, nret int, args []any, consume func([]script.Value) error) (bool, error) {
 	base := int(C.lua_gettop(e.l))
 	defer C.lua_settop(e.l, C.int(base))
@@ -308,6 +204,143 @@ func (e *Engine) CallModule(module, fn string, nret int, args []any, consume fun
 		vals[i] = scope.wrap(base + 1 + i)
 	}
 	return true, consume(vals)
+}
+
+func (e *Engine) SetDeadline(t time.Time) error {
+	if e.l == nil {
+		return nil // no VM, nothing to interrupt
+	}
+	e.watchMu.Lock()
+	defer e.watchMu.Unlock()
+	if e.watchHooked {
+		C.rune_clearhook(e.l)
+		e.watchHooked = false
+	}
+	e.watchDeadline = t
+	if !t.IsZero() {
+		if e.watchTimer == nil {
+			e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
+		} else {
+			e.watchTimer.Reset(time.Until(t))
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Internal types & registration
+// ---------------------------------------------------------------------------
+
+type moduleDecl struct {
+	path   string
+	fns    map[string]script.GoFunc
+	fields map[string]any
+}
+
+type typeDecl struct {
+	name    string
+	methods map[string]script.GoFunc
+}
+
+func (e *Engine) closeState() {
+	if e.l == nil {
+		return
+	}
+	e.watchMu.Lock()
+	e.watchDeadline = time.Time{}
+	e.watchState = nil
+	e.watchHooked = false
+	if e.watchTimer != nil {
+		e.watchTimer.Stop()
+	}
+	e.watchMu.Unlock()
+	C.lua_close(e.l) // __gc releases Obj payload handles during close
+	delete(engines, e.l)
+	e.l = nil
+}
+
+func (e *Engine) installModule(m moduleDecl) error {
+	base := C.lua_gettop(e.l)
+	defer C.lua_settop(e.l, base)
+	e.pushModuleTable(m.path, true)
+	for name, fn := range m.fns {
+		e.pushGoFunction(fn)
+		e.setFieldRaw(-2, name)
+	}
+	for name, v := range m.fields {
+		if err := e.pushAny(v); err != nil {
+			return err
+		}
+		e.setFieldRaw(-2, name)
+	}
+	return nil
+}
+
+func (e *Engine) installType(t typeDecl) {
+	cn := C.CString(t.name)
+	C.luaL_newmetatable(e.l, cn)
+	C.free(unsafe.Pointer(cn))
+	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = struct{}{}
+	C.rune_install_gc(e.l)
+	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
+	for name, fn := range t.methods {
+		e.pushGoFunction(fn)
+		e.setFieldRaw(-2, name)
+	}
+	e.setFieldRaw(-2, "__index")
+	e.pop(1)
+}
+
+// pushModuleTable leaves the module table for a dotted path on the
+// stack, creating plain tables along the way when create is set.
+// Returns false (nothing pushed) if a segment is missing/not a table.
+func (e *Engine) pushModuleTable(path string, create bool) bool {
+	C.lua_pushvalue(e.l, C.LUA_GLOBALSINDEX)
+	for _, part := range strings.Split(path, ".") {
+		e.getFieldRaw(-1, part)
+		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
+			if !create {
+				e.pop(2)
+				return false
+			}
+			e.pop(1)
+			C.lua_createtable(e.l, 0, 0)
+			C.lua_pushvalue(e.l, -1)
+			e.setFieldRaw(-3, part)
+		}
+		C.lua_remove(e.l, -2) // drop the parent
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Execution & watchdog
+// ---------------------------------------------------------------------------
+
+func (e *Engine) extendPackagePath(dir string) func() {
+	e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
+	if C.lua_type(e.l, -1) != C.LUA_TTABLE {
+		e.pop(1)
+		return func() {}
+	}
+	e.getFieldRaw(-1, "path")
+	if C.lua_type(e.l, -1) != C.LUA_TSTRING {
+		e.pop(2)
+		return func() {}
+	}
+	old := e.toGoString(-1)
+	e.pop(1)
+	e.pushString(dir + "/?.lua;" + old)
+	e.setFieldRaw(-2, "path")
+	e.pop(1)
+	return func() {
+		e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
+		if C.lua_type(e.l, -1) == C.LUA_TTABLE {
+			e.pushString(old)
+			e.setFieldRaw(-2, "path")
+		}
+		e.pop(1)
+	}
 }
 
 // pcall runs fn+args at the top of the stack with debug.traceback as
@@ -348,40 +381,6 @@ func (e *Engine) pcall(nargs, nret int) error {
 	}
 	if msgh != 0 {
 		C.lua_remove(e.l, C.int(msgh))
-	}
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// Watchdog: no debug hook is installed during normal execution (hooks
-// disable the JIT); the hook is armed asynchronously only after the
-// deadline expires. A JIT-compiled loop that never exits its trace may
-// not observe it — the standard LuaJIT embedding tradeoff.
-//
-// SetDeadline records the deadline and moves one lazy AfterFunc timer;
-// a disarm leaves it running, and watchdogFired checks watchDeadline and
-// watchState under watchMu, so a stale fire (the entry it was armed for
-// has finished or the state closed) does nothing, and one for a later
-// deadline re-arms the timer for what is left.
-// ---------------------------------------------------------------------------
-
-func (e *Engine) SetDeadline(t time.Time) error {
-	if e.l == nil {
-		return nil // no VM, nothing to interrupt
-	}
-	e.watchMu.Lock()
-	defer e.watchMu.Unlock()
-	if e.watchHooked {
-		C.rune_clearhook(e.l)
-		e.watchHooked = false
-	}
-	e.watchDeadline = t
-	if !t.IsZero() {
-		if e.watchTimer == nil {
-			e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
-		} else {
-			e.watchTimer.Reset(time.Until(t))
-		}
 	}
 	return nil
 }
@@ -487,16 +486,6 @@ func (e *Engine) pushAny(v any) error {
 	return nil
 }
 
-// checkStack reserves stack slots ahead of a nested push. LuaJIT
-// happens to grow its stack on push, but that is beyond the C API
-// contract; reserving through lua_checkstack stays inside it and turns
-// exhaustion into a Go panic instead of an unprotected Lua error.
-func (e *Engine) checkStack(n int) {
-	if C.lua_checkstack(e.l, C.int(n)) == 0 {
-		panic("script: Lua stack exhausted during tree push")
-	}
-}
-
 // pushTree converts a Go tree in one pass without creating Go-side
 // views or refs — the point of the Tree contract. Each nesting level
 // holds its table (plus a pending key) on the stack, so recursion
@@ -528,4 +517,14 @@ func (e *Engine) pushTree(v any) error {
 		return fmt.Errorf("script: unsupported tree leaf %T", v)
 	}
 	return nil
+}
+
+// checkStack reserves stack slots ahead of a nested push. LuaJIT
+// happens to grow its stack on push, but that is beyond the C API
+// contract; reserving through lua_checkstack stays inside it and turns
+// exhaustion into a Go panic instead of an unprotected Lua error.
+func (e *Engine) checkStack(n int) {
+	if C.lua_checkstack(e.l, C.int(n)) == 0 {
+		panic("script: Lua stack exhausted during tree push")
+	}
 }

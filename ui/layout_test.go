@@ -63,7 +63,7 @@ func TestDefaultLayoutTreeIsCanonical(t *testing.T) {
 
 	tree := DefaultLayoutTree()
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree(DefaultLayoutTree()): %v", err)
+		t.Fatalf("NormalizeLayoutTree(DefaultLayoutTree()): %v", err)
 	}
 	want := LayoutTree{Root: LayoutNode{
 		Type: LayoutTypeColumn,
@@ -77,7 +77,7 @@ func TestDefaultLayoutTreeIsCanonical(t *testing.T) {
 	}
 }
 
-func TestValidateLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
+func TestNormalizeLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
 	t.Parallel()
 
 	tree := LayoutTree{Root: LayoutNode{
@@ -94,11 +94,11 @@ func TestValidateLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 }
 
-func TestValidateLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
+func TestNormalizeLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
 	t.Parallel()
 
 	tree := LayoutTree{Root: LayoutNode{
@@ -115,11 +115,11 @@ func TestValidateLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 }
 
-func TestValidateLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
+func TestNormalizeLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
 	t.Parallel()
 
 	tree := LayoutTree{Root: LayoutNode{
@@ -130,11 +130,11 @@ func TestValidateLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 }
 
-func TestValidateLayoutTreeRejectsInvalidStructure(t *testing.T) {
+func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 	t.Parallel()
 
 	zero, one, two := 0, 1, 2
@@ -340,7 +340,7 @@ func TestValidateLayoutTreeRejectsInvalidStructure(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			err := validateLayoutTree(test.tree)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("ValidateLayoutTree() error = %v, want substring %q", err, test.want)
+				t.Fatalf("NormalizeLayoutTree() error = %v, want substring %q", err, test.want)
 			}
 		})
 	}
@@ -369,7 +369,7 @@ func TestRegionVisibilityIsCopyOnWrite(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(original); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 	if hidden, found := original.RegionHidden("sidebar"); !found || !hidden {
 		t.Fatalf("initial RegionHidden(sidebar) = %v, %v; want true, true", hidden, found)
@@ -422,7 +422,7 @@ func TestRegionVisibilityRejectsHidingInputRegion(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 
 	for _, id := range []string{"io", "workspace"} {
@@ -456,7 +456,7 @@ func TestPaneVisibilityIsCopyOnWrite(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(original); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 	if hidden, found := original.PaneHidden("chat"); !found || !hidden {
 		t.Fatalf("initial PaneHidden(chat) = %v, %v; want true, true", hidden, found)
@@ -489,7 +489,7 @@ func TestPaneVisibilityIsCopyOnWrite(t *testing.T) {
 	}
 }
 
-func TestValidateLayoutTreeBoundsDepth(t *testing.T) {
+func TestNormalizeLayoutTreeBoundsDepth(t *testing.T) {
 	t.Parallel()
 
 	node := testBar("leaf")
@@ -501,7 +501,7 @@ func TestValidateLayoutTreeBoundsDepth(t *testing.T) {
 	}
 	err := validateLayoutTree(LayoutTree{Root: node})
 	if err == nil || !strings.Contains(err.Error(), "maximum depth") {
-		t.Fatalf("ValidateLayoutTree() error = %v, want depth error", err)
+		t.Fatalf("NormalizeLayoutTree() error = %v, want depth error", err)
 	}
 }
 

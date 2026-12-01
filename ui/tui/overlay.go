@@ -30,6 +30,12 @@ func (r *overlayRow) write(s string, match bool) {
 	r.run.WriteString(s)
 }
 
+// render flushes the pending run and returns the row clipped to width.
+func (r *overlayRow) render(width int) string {
+	r.flush()
+	return clipRow(r.b.String(), max(1, width))
+}
+
 func (r *overlayRow) flush() {
 	if r.run.Len() == 0 {
 		return
@@ -45,12 +51,6 @@ func (r *overlayRow) flush() {
 	}
 	r.b.WriteString(style.Render(r.run.String()))
 	r.run.Reset()
-}
-
-// render flushes the pending run and returns the row clipped to width.
-func (r *overlayRow) render(width int) string {
-	r.flush()
-	return clipRow(r.b.String(), max(1, width))
 }
 
 // visibleStart is the first visible row of a list: the remembered scroll

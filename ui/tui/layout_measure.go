@@ -332,6 +332,10 @@ func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, a
 	return children[index].hasBorder(end), children[index+1].hasBorder(start)
 }
 
+func (n *resolvedNode) hasBorder(edge borderEdges) bool {
+	return n != nil && n.edges&edge != 0
+}
+
 // axisEdges returns the edges that begin and end a run along axis, and the
 // two edges across it.
 func axisEdges(axis splitAxis) (start, end, cross borderEdges) {
@@ -343,10 +347,6 @@ func axisEdges(axis splitAxis) (start, end, cross borderEdges) {
 
 func countEdges(edges, mask borderEdges) int {
 	return bits.OnesCount8(uint8(edges & mask))
-}
-
-func (n *resolvedNode) hasBorder(edge borderEdges) bool {
-	return n != nil && n.edges&edge != 0
 }
 
 func nodeAxis(node ui.LayoutNode) splitAxis {

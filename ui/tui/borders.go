@@ -44,48 +44,40 @@ func newBorderGrid(width, height int) borderGrid {
 	}
 }
 
-func (f borderGrid) inside(x, y int) bool {
-	return x >= 0 && y >= 0 && x < f.width && y < f.height
-}
-
-func (f borderGrid) at(cells []bool, x, y int) bool {
-	return f.inside(x, y) && cells[y*f.width+x]
-}
-
-func (f borderGrid) markHorizontal(y, left, right int) {
-	if y < 0 || y >= f.height {
+func (g borderGrid) markHorizontal(y, left, right int) {
+	if y < 0 || y >= g.height {
 		return
 	}
-	left, right = max(0, left), min(f.width, right)
+	left, right = max(0, left), min(g.width, right)
 	for x := left; x < right; x++ {
-		f.horizontal[y*f.width+x] = true
+		g.horizontal[y*g.width+x] = true
 	}
 }
 
-func (f borderGrid) markVertical(x, top, bottom int) {
-	if x < 0 || x >= f.width {
+func (g borderGrid) markVertical(x, top, bottom int) {
+	if x < 0 || x >= g.width {
 		return
 	}
-	top, bottom = max(0, top), min(f.height, bottom)
+	top, bottom = max(0, top), min(g.height, bottom)
 	for y := top; y < bottom; y++ {
-		f.vertical[y*f.width+x] = true
+		g.vertical[y*g.width+x] = true
 	}
 }
 
 // glyph selects the box-drawing character for one cell from the lines that
 // meet there. Every marked cell looks at all four neighbors, so a rule that
 // ends against a border produces a tee on the border side as well as its own.
-func (f borderGrid) glyph(x, y int) string {
-	ownVertical := f.at(f.vertical, x, y)
-	ownHorizontal := f.at(f.horizontal, x, y)
+func (g borderGrid) glyph(x, y int) string {
+	ownVertical := g.at(g.vertical, x, y)
+	ownHorizontal := g.at(g.horizontal, x, y)
 	if !ownVertical && !ownHorizontal {
 		return ""
 	}
 	glyph := junctionGlyph(
-		f.connects(x, y-1, f.vertical, f.horizontal, ownVertical),
-		f.connects(x, y+1, f.vertical, f.horizontal, ownVertical),
-		f.connects(x-1, y, f.horizontal, f.vertical, ownHorizontal),
-		f.connects(x+1, y, f.horizontal, f.vertical, ownHorizontal),
+		g.connects(x, y-1, g.vertical, g.horizontal, ownVertical),
+		g.connects(x, y+1, g.vertical, g.horizontal, ownVertical),
+		g.connects(x-1, y, g.horizontal, g.vertical, ownHorizontal),
+		g.connects(x+1, y, g.horizontal, g.vertical, ownHorizontal),
 	)
 	if glyph != "" {
 		return glyph
@@ -101,8 +93,8 @@ func (f borderGrid) glyph(x, y int) string {
 // axis, such as a pane corner beside the end of a separator, only connects
 // when the current cell runs along that axis itself; otherwise the rule stops
 // short instead of sprouting a tee into the corner.
-func (f borderGrid) connects(x, y int, along, across []bool, ownAlong bool) bool {
-	return f.at(along, x, y) && (ownAlong || !f.at(across, x, y))
+func (g borderGrid) connects(x, y int, along, across []bool, ownAlong bool) bool {
+	return g.at(along, x, y) && (ownAlong || !g.at(across, x, y))
 }
 
 func junctionGlyph(up, down, left, right bool) string {
@@ -135,6 +127,14 @@ func junctionGlyph(up, down, left, right bool) string {
 		return "─"
 	}
 	return ""
+}
+
+func (g borderGrid) at(cells []bool, x, y int) bool {
+	return g.inside(x, y) && cells[y*g.width+x]
+}
+
+func (g borderGrid) inside(x, y int) bool {
+	return x >= 0 && y >= 0 && x < g.width && y < g.height
 }
 
 // paneBorders maps the canonical pane border mode to rendered edges.
@@ -208,6 +208,12 @@ func (m *model) resolveBorderCells(grid *borderGrid) {
 	}
 }
 
+func styledCell(rendered string) *uv.Cell {
+	canvas := newCanvas(1, 1)
+	drawStyled(canvas, rendered, canvas.Bounds())
+	return canvas.CellAt(0, 0)
+}
+
 // separator renders a horizontal line.
 type separator struct {
 	width       int
@@ -224,14 +230,14 @@ func newSeparator(char string, borderStyle lipgloss.Style) *separator {
 	return &separator{char: char, borderStyle: borderStyle}
 }
 
-func (s *separator) view() string {
-	return s.borderStyle.Render(strings.Repeat(s.char, s.width))
-}
+func (s *separator) minimumSize() image.Point { return image.Point{} }
+
+func (s *separator) measureHeight(width, limit int) int { return min(1, limit) }
 
 func (s *separator) setSize(width, height int) {
 	s.width = width
 }
 
-func (s *separator) measureHeight(width, limit int) int { return min(1, limit) }
-
-func (s *separator) minimumSize() image.Point { return image.Point{} }
+func (s *separator) view() string {
+	return s.borderStyle.Render(strings.Repeat(s.char, s.width))
+}

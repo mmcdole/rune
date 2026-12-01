@@ -3,6 +3,7 @@ package lua
 import (
 	"errors"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/mmcdole/rune/input"
@@ -67,14 +68,14 @@ type MockHost struct {
 	// HTTP capture (see Host.HTTPRequest)
 	HTTPCalls []MockHTTPCall
 
-	// Input line state (see Host.GetInput/SetInput); mirrors the real
-	// UI, where SetInput moves the cursor to the end of the text
+	// Input line state (see Host.InputGet/InputSet); mirrors the real
+	// UI, where InputSet moves the cursor to the end of the text
 	InputText   string
 	InputCursor int
 	InputMode   input.SubmissionMode
 
 	// Command history, oldest first.
-	HistoryEntries []input.Submission
+	History []input.Submission
 }
 
 // MockHTTPCall records one Host.HTTPRequest invocation.
@@ -175,6 +176,8 @@ func (m *MockHost) PaneClear(name string) {
 	m.PaneCalls = append(m.PaneCalls, struct{ Op, Name, Data string }{"clear", name, ""})
 }
 
+func (m *MockHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {}
+
 func (m *MockHost) OnBindsChange() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -226,10 +229,22 @@ func (m *MockHost) ClipboardSet(text string) {
 	m.ClipboardCalls = append(m.ClipboardCalls, text)
 }
 
-func (m *MockHost) GetHistoryEntries() []input.Submission {
+func (m *MockHost) HistoryEntries() []input.Submission {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]input.Submission(nil), m.HistoryEntries...)
+	return append([]input.Submission(nil), m.History...)
+}
+
+func (m *MockHost) HistoryAdd(cmd string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Mirror the session's contract: skip empty and adjacent-duplicate
+	// entries, so Lua-layer tests observe real history semantics.
+	entry := input.Command(cmd)
+	if cmd == "" || (len(m.History) > 0 && m.History[len(m.History)-1] == entry) {
+		return
+	}
+	m.History = append(m.History, entry)
 }
 
 func (m *MockHost) StoreSet(key, rawJSON string) error {
@@ -257,18 +272,6 @@ func (m *MockHost) StoreDelete(key string) error {
 	defer m.mu.Unlock()
 	delete(m.StoreData, key)
 	return nil
-}
-
-func (m *MockHost) AddToHistory(cmd string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// Mirror the session's contract: skip empty and adjacent-duplicate
-	// entries, so Lua-layer tests observe real history semantics.
-	entry := input.Command(cmd)
-	if cmd == "" || (len(m.HistoryEntries) > 0 && m.HistoryEntries[len(m.HistoryEntries)-1] == entry) {
-		return
-	}
-	m.HistoryEntries = append(m.HistoryEntries, entry)
 }
 
 func (m *MockHost) LogStart(path string) (string, error) {
@@ -309,13 +312,13 @@ func (m *MockHost) HTTPRequest(id int, req HTTPRequest) {
 	m.HTTPCalls = append(m.HTTPCalls, MockHTTPCall{ID: id, Req: req})
 }
 
-func (m *MockHost) GetInput() string {
+func (m *MockHost) InputGet() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.InputText
 }
 
-func (m *MockHost) SetInput(text string) {
+func (m *MockHost) InputSet(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.InputText = text
@@ -330,7 +333,7 @@ func (m *MockHost) SetInput(text string) {
 	}
 }
 
-func (m *MockHost) SetInputSubmission(submission input.Submission) {
+func (m *MockHost) InputSetSubmission(submission input.Submission) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.InputText = submission.Text
@@ -356,8 +359,6 @@ func (m *MockHost) OpenEditor(initial string) (string, bool) {
 	}
 	return "", false
 }
-
-func (m *MockHost) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *MockHost) TimerAfter(d time.Duration) int {
 	m.mu.Lock()
@@ -427,4 +428,51 @@ func (m *MockHost) DrainScheduledTimers() []struct {
 	timers := m.ScheduledTimers
 	m.ScheduledTimers = nil
 	return timers
+}
+
+func TestMockSetInputUsesVerbatimAdmissionAndStickyReset(t *testing.T) {
+	host := NewMockHost()
+
+	for _, value := range []string{"one\ntwo", "safe\x1b[31m", "left\u202eright"} {
+		host.InputSetSubmission(input.Command("seed"))
+		host.InputSet(value)
+		if host.InputMode != input.ModeVerbatim {
+			t.Fatalf("InputSet(%q) mode = %s, want verbatim", value, host.InputMode)
+		}
+	}
+
+	host.InputSet("plain; /quit")
+	if got := host.InputGet(); got != "plain; /quit" {
+		t.Fatalf("sticky input = %q, want %q", got, "plain; /quit")
+	}
+	if host.InputMode != input.ModeVerbatim {
+		t.Fatalf("plain replacement mode = %s, want sticky verbatim", host.InputMode)
+	}
+
+	host.InputSet("")
+	if got := host.InputGet(); got != "" {
+		t.Fatalf("cleared input = %q, want empty", got)
+	}
+	if host.InputMode != input.ModeCommand {
+		t.Fatalf("cleared input mode = %s, want command", host.InputMode)
+	}
+}
+
+func TestMockHostInputCursorUsesByteBoundaries(t *testing.T) {
+	host := &MockHost{InputText: "café"}
+
+	host.InputSetCursor(4)
+	if got, want := host.InputGetCursor(), 3; got != want {
+		t.Fatalf("cursor inside UTF-8 sequence = %d, want %d", got, want)
+	}
+
+	host.InputSetCursor(6)
+	if got, want := host.InputGetCursor(), len("café"); got != want {
+		t.Fatalf("cursor beyond input = %d, want %d", got, want)
+	}
+
+	host.InputSetCursor(-1)
+	if got := host.InputGetCursor(); got != 0 {
+		t.Fatalf("negative cursor = %d, want 0", got)
+	}
 }

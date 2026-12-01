@@ -24,6 +24,11 @@ local MAX_CONSECUTIVE_FAILURES = 3
 local active_labels = {}
 local active_entries = {}
 
+-- Cleanup callbacks for call-scoped Lua state (such as rune.send's expansion
+-- budget) that pcall teardown cannot reach when the watchdog interrupts a VM
+-- entry.
+local reset_hooks = {}
+
 -- A label is a string or a function of the entry, so a hot dispatch path
 -- builds its label only when something fails.
 local function label_text(label, data)
@@ -70,11 +75,6 @@ function rune._guarded_call(label, data, fn, ...)
     end
     return false, nil
 end
-
--- Cleanup callbacks for call-scoped Lua state (such as rune.send's expansion
--- budget) that pcall teardown cannot reach when the watchdog interrupts a VM
--- entry.
-local reset_hooks = {}
 
 function rune._on_watchdog_reset(fn)
     reset_hooks[#reset_hooks + 1] = fn

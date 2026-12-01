@@ -41,21 +41,19 @@ func (h luaHost) PaneReplace(name, msg string) {
 	h.s.ui.ReplacePane(name, text.SanitizeDisplay(msg))
 }
 
-func (h luaHost) PaneClear(name string)            { h.s.ui.ClearPane(name) }
-func (h luaHost) ShowPicker(opts ui.PickerOptions) { h.s.ui.ShowPicker(opts) }
-func (h luaHost) ShowSearch(opts ui.SearchOptions) { h.s.ui.ShowSearch(opts) }
-func (h luaHost) ClipboardSet(value string)        { h.s.ui.SetClipboard(value) }
-func (h luaHost) GetInput() string                 { return h.s.currentInput }
-func (h luaHost) SetInput(value string)            { h.s.setInput(value) }
-func (h luaHost) SetInputSubmission(sub input.Submission) {
-	h.s.setInputSubmission(sub)
+func (h luaHost) PaneClear(name string) { h.s.ui.ClearPane(name) }
+func (h luaHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {
+	h.s.ui.ScrollPane(name, op, lines)
 }
+func (h luaHost) ShowPicker(opts ui.PickerOptions)         { h.s.ui.ShowPicker(opts) }
+func (h luaHost) ShowSearch(opts ui.SearchOptions)         { h.s.ui.ShowSearch(opts) }
+func (h luaHost) ClipboardSet(value string)                { h.s.ui.SetClipboard(value) }
+func (h luaHost) InputGet() string                         { return h.s.currentInput }
+func (h luaHost) InputSet(value string)                    { h.s.setInput(value) }
+func (h luaHost) InputSetSubmission(sub input.Submission)  { h.s.setInputSubmission(sub) }
 func (h luaHost) InputGetCursor() int                      { return h.s.currentCursor }
 func (h luaHost) InputSetCursor(pos int)                   { h.s.setInputCursor(pos) }
 func (h luaHost) OpenEditor(initial string) (string, bool) { return h.s.ui.OpenEditor(initial) }
-func (h luaHost) ScrollPane(name string, op ui.PaneScrollOp, lines int) {
-	h.s.ui.ScrollPane(name, op, lines)
-}
 
 // Clock & timers
 
@@ -81,12 +79,12 @@ func (h luaHost) Reload() {
 
 // History
 
-func (h luaHost) GetHistoryEntries() []input.Submission {
+func (h luaHost) HistoryEntries() []input.Submission {
 	return h.s.historyEntries
 }
 
-// AddToHistory records text-only rune.history.add entries as ordinary commands.
-func (h luaHost) AddToHistory(cmd string) {
+// HistoryAdd records text-only rune.history.add entries as ordinary commands.
+func (h luaHost) HistoryAdd(cmd string) {
 	h.s.addHistorySubmission(input.Command(cmd))
 }
 

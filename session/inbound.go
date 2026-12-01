@@ -227,15 +227,6 @@ func (b *partialLineBuffer) appendData(data []byte) []string {
 	return lines
 }
 
-// hasPartialLine reports whether the buffered bytes form a partial line: text
-// with printable content. Bytes without content, such as a colour reset after
-// the last delimiter or an escape sequence split across reads, are only the
-// start of the next line. They are never observed, confirmed, or finished as
-// a prompt; they stay buffered and become part of that line's raw text.
-func (b *partialLineBuffer) hasPartialLine() bool {
-	return text.HasContent(b.buffer.Bytes())
-}
-
 // peek returns the partial line without consuming it, or "" when there is none.
 func (b *partialLineBuffer) peek() string {
 	if !b.hasPartialLine() {
@@ -270,6 +261,15 @@ func (b *partialLineBuffer) discard() {
 func (b *partialLineBuffer) reset() {
 	b.buffer.Reset()
 	b.pendingPartner = 0
+}
+
+// hasPartialLine reports whether the buffered bytes form a partial line: text
+// with printable content. Bytes without content, such as a colour reset after
+// the last delimiter or an escape sequence split across reads, are only the
+// start of the next line. They are never observed, confirmed, or finished as
+// a prompt; they stay buffered and become part of that line's raw text.
+func (b *partialLineBuffer) hasPartialLine() bool {
+	return text.HasContent(b.buffer.Bytes())
 }
 
 // promptOverlay tracks server text displayed below scrollback. active remains

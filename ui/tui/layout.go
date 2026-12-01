@@ -11,8 +11,8 @@ import (
 // The input owns only the separator inside its picker/search content.
 type layoutWidget interface {
 	minimumSize() image.Point
-	setSize(width, height int)
 	measureHeight(width, limit int) int
+	setSize(width, height int)
 	view() string
 }
 
@@ -47,21 +47,6 @@ type resolvedNode struct {
 	hasInput   bool
 }
 
-func (m *model) resolveLayout() layoutPlan {
-	plan := layoutPlan{}
-	if m.width <= 0 || m.height <= 0 {
-		return plan
-	}
-	root := m.resolveNode(m.layout.Root, m.width, axisVertical)
-	if root == nil {
-		return plan
-	}
-	assignSharedEdges(root, 0)
-	plan.borders = newBorderGrid(m.width, m.height)
-	m.placeNode(root, image.Rect(0, 0, m.width, m.height), axisVertical, 0, false, &plan)
-	return plan
-}
-
 // applyLayout resolves current state and applies all leaf rectangles once at
 // the end of Update, before geometry-dependent navigation and rendering.
 func (m *model) applyLayout() {
@@ -82,6 +67,21 @@ func (m *model) applyLayout() {
 	}
 	m.layoutPlan = plan
 	m.needsClear = true
+}
+
+func (m *model) resolveLayout() layoutPlan {
+	plan := layoutPlan{}
+	if m.width <= 0 || m.height <= 0 {
+		return plan
+	}
+	root := m.resolveNode(m.layout.Root, m.width, axisVertical)
+	if root == nil {
+		return plan
+	}
+	assignSharedEdges(root, 0)
+	plan.borders = newBorderGrid(m.width, m.height)
+	m.placeNode(root, image.Rect(0, 0, m.width, m.height), axisVertical, 0, false, &plan)
+	return plan
 }
 
 // resolveNode prunes hidden placements and leaves that cannot currently

@@ -366,7 +366,7 @@ func TestNormalBoundKpNavigationWinsWithDraft(t *testing.T) {
 	h.in.keys["up"] = input.Binding{Enabled: true}
 	h.in.setText("look", 0)
 	h.events = nil
-	wantCursor := h.in.position()
+	wantCursor := h.in.cursor()
 
 	h.in.handleKey(keyPress(tea.KeyKpUp))
 
@@ -376,7 +376,7 @@ func TestNormalBoundKpNavigationWinsWithDraft(t *testing.T) {
 	if got := h.in.value(); got != "look" {
 		t.Fatalf("bound keypad Up changed input to %q", got)
 	}
-	if got := h.in.position(); got != wantCursor {
+	if got := h.in.cursor(); got != wantCursor {
 		t.Fatalf("bound keypad Up moved cursor to %d, want %d", got, wantCursor)
 	}
 }
@@ -425,7 +425,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 		if binds := h.executeBinds(); len(binds) != 0 {
 			t.Fatalf("draft editor dispatched keypad navigation bind: %v", binds)
 		}
-		if got := h.in.position(); got != 3 {
+		if got := h.in.cursor(); got != 3 {
 			t.Fatalf("keypad Up moved draft editor cursor to %d, want 3", got)
 		}
 		if got := h.in.value(); got != "one\ntwo" {
@@ -444,7 +444,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 		if binds := h.executeBinds(); len(binds) != 0 {
 			t.Fatalf("draft editor dispatched consumed keypad chord: %v", binds)
 		}
-		if got := h.in.position(); got != 0 {
+		if got := h.in.cursor(); got != 0 {
 			t.Fatalf("Ctrl+keypad Home moved draft editor cursor to %d, want 0", got)
 		}
 	})
@@ -455,14 +455,14 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 		h.in.keys["ctrl+up"] = input.Binding{Enabled: true}
 		h.in.setText("one\ntwo", 0)
 		h.events = nil
-		wantCursor := h.in.position()
+		wantCursor := h.in.cursor()
 
 		h.in.handleKey(tea.KeyPressMsg{Code: tea.KeyKpUp, Mod: tea.ModCtrl})
 
 		if binds := h.executeBinds(); len(binds) != 1 || binds[0] != ui.ExecuteBindMsg("ctrl+numpad8") {
 			t.Fatalf("draft editor keypad chord binds = %v, want [ctrl+numpad8]", binds)
 		}
-		if got := h.in.position(); got != wantCursor {
+		if got := h.in.cursor(); got != wantCursor {
 			t.Fatalf("unconsumed keypad chord moved cursor to %d, want %d", got, wantCursor)
 		}
 	})
@@ -1243,7 +1243,7 @@ func TestReboundHomeOverridesInputCursor(t *testing.T) {
 	if binds := h.executeBinds(); len(binds) != 1 || binds[0] != ui.ExecuteBindMsg("home") {
 		t.Fatalf("expected one home bind dispatch, got %v", binds)
 	}
-	if pos := h.in.position(); pos != len("look") {
+	if pos := h.in.cursor(); pos != len("look") {
 		t.Fatalf("bound home moved the cursor to %d, want untouched at %d", pos, len("look"))
 	}
 }
@@ -1493,7 +1493,7 @@ func TestKeepOnSubmitArrowDeselectsInPlace(t *testing.T) {
 	if h.in.selected {
 		t.Fatal("cursor movement must deselect")
 	}
-	if got := h.in.position(); got != 4 {
+	if got := h.in.cursor(); got != 4 {
 		t.Fatalf("Left cursor position = %d, want 4", got)
 	}
 }

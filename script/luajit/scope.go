@@ -21,17 +21,39 @@ import (
 // them deterministically — the seam's scoped-value contract is what
 // makes this backend finalizer-free.
 type callScope struct {
-	e    *Engine
-	n    int
-	refs []C.int
-	rets []any
+	e     *Engine
+	nargs int
+	refs  []C.int
+	rets  []any
 }
 
-func (s *callScope) takeRef(idx int) C.int {
-	C.lua_pushvalue(s.e.l, C.int(idx))
-	ref := C.luaL_ref(s.e.l, C.LUA_REGISTRYINDEX)
-	s.refs = append(s.refs, ref)
-	return ref
+type raiseSentinel struct{ msg string }
+
+func (s *callScope) Arg(i int) script.Value {
+	if i > s.nargs {
+		return script.NilValue()
+	}
+	return s.wrap(i)
+}
+
+func (s *callScope) SetReturn(vals []any) { s.rets = vals }
+
+func (s *callScope) Raise(msg string) {
+	panic(&raiseSentinel{msg: msg})
+}
+
+func (s *callScope) Where() string {
+	e := s.e
+	var ar C.lua_Debug
+	if C.lua_getstack(e.l, 1, &ar) != 0 {
+		cw := C.CString("Sl")
+		C.lua_getinfo(e.l, cw, &ar)
+		C.free(unsafe.Pointer(cw))
+		if ar.currentline > 0 {
+			return fmt.Sprintf("%s:%d: ", C.GoString(&ar.short_src[0]), int(ar.currentline))
+		}
+	}
+	return ""
 }
 
 func (s *callScope) release() {
@@ -68,6 +90,13 @@ func (s *callScope) wrap(idx int) script.Value {
 	}
 }
 
+func (s *callScope) takeRef(idx int) C.int {
+	C.lua_pushvalue(s.e.l, C.int(idx))
+	ref := C.luaL_ref(s.e.l, C.LUA_REGISTRYINDEX)
+	s.refs = append(s.refs, ref)
+	return ref
+}
+
 // payloadAt returns the Obj payload at a stack index, or nil when the
 // value is not one of our typed objects.
 func (s *callScope) payloadAt(idx int) any {
@@ -92,49 +121,12 @@ func (s *callScope) payloadAt(idx int) any {
 }
 
 // ---------------------------------------------------------------------------
-// script.CallBackend
-// ---------------------------------------------------------------------------
-
-type raiseSentinel struct{ msg string }
-
-func (s *callScope) Arg(i int) script.Value {
-	if i > s.n {
-		return script.NilValue()
-	}
-	return s.wrap(i)
-}
-
-func (s *callScope) SetReturn(vals []any) { s.rets = vals }
-
-func (s *callScope) Raise(msg string) {
-	panic(&raiseSentinel{msg: msg})
-}
-
-func (s *callScope) Where() string {
-	e := s.e
-	var ar C.lua_Debug
-	if C.lua_getstack(e.l, 1, &ar) != 0 {
-		cw := C.CString("Sl")
-		C.lua_getinfo(e.l, cw, &ar)
-		C.free(unsafe.Pointer(cw))
-		if ar.currentline > 0 {
-			return fmt.Sprintf("%s:%d: ", C.GoString(&ar.short_src[0]), int(ar.currentline))
-		}
-	}
-	return ""
-}
-
-// ---------------------------------------------------------------------------
 // Table view
 // ---------------------------------------------------------------------------
 
 type tableView struct {
 	s   *callScope
 	ref C.int
-}
-
-func (t *tableView) push() {
-	C.lua_rawgeti(t.s.e.l, C.LUA_REGISTRYINDEX, t.ref)
 }
 
 func (t *tableView) Len() int {
@@ -195,12 +187,16 @@ func (t *tableView) Each(fn func(k, v script.Value) bool) {
 	e.pop(1)
 }
 
-func (t *tableView) Id() uintptr {
+func (t *tableView) ID() uintptr {
 	e := t.s.e
 	t.push()
 	p := uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))
 	e.pop(1)
 	return p
+}
+
+func (t *tableView) push() {
+	C.lua_rawgeti(t.s.e.l, C.LUA_REGISTRYINDEX, t.ref)
 }
 
 // ---------------------------------------------------------------------------
@@ -228,9 +224,9 @@ func runeSeamDispatch(l *C.lua_State) C.int {
 		e.l = prev
 	}()
 
-	scope := &callScope{e: e, n: int(C.lua_gettop(l))}
+	scope := &callScope{e: e, nargs: int(C.lua_gettop(l))}
 	defer scope.release()
-	c := &script.Call{B: scope}
+	c := script.NewCall(scope)
 
 	var callErr error
 	raised := func() (raised *raiseSentinel) {
@@ -243,7 +239,7 @@ func runeSeamDispatch(l *C.lua_State) C.int {
 				raised = &raiseSentinel{msg: fmt.Sprintf("go panic: %v", r)}
 			}
 		}()
-		callErr = e.funcs[idx](c)
+		callErr = e.funcs[idx](&c)
 		return nil
 	}()
 	if raised != nil {
@@ -260,28 +256,6 @@ func runeSeamDispatch(l *C.lua_State) C.int {
 		}
 	}
 	return C.int(len(scope.rets))
-}
-
-func pushDispatchError(l *C.lua_State, msg string) C.int {
-	if len(msg) == 0 {
-		msg = "unknown error"
-	}
-	C.lua_pushlstring(l, (*C.char)(unsafe.Pointer(unsafe.StringData(msg))), C.size_t(len(msg)))
-	return -1
-}
-
-//export runeSeamGC
-func runeSeamGC(l *C.lua_State) C.int {
-	block := C.lua_touserdata(l, 1)
-	if block == nil {
-		return 0
-	}
-	h := *(*cgo.Handle)(block)
-	if h != 0 {
-		*(*cgo.Handle)(block) = 0
-		h.Delete()
-	}
-	return 0
 }
 
 // engineFor resolves the engine for any lua_State, including coroutine
@@ -306,4 +280,26 @@ func engineFor(l *C.lua_State) *Engine {
 		}
 	}
 	return nil
+}
+
+func pushDispatchError(l *C.lua_State, msg string) C.int {
+	if len(msg) == 0 {
+		msg = "unknown error"
+	}
+	C.lua_pushlstring(l, (*C.char)(unsafe.Pointer(unsafe.StringData(msg))), C.size_t(len(msg)))
+	return -1
+}
+
+//export runeSeamGC
+func runeSeamGC(l *C.lua_State) C.int {
+	block := C.lua_touserdata(l, 1)
+	if block == nil {
+		return 0
+	}
+	h := *(*cgo.Handle)(block)
+	if h != 0 {
+		*(*cgo.Handle)(block) = 0
+		h.Delete()
+	}
+	return 0
 }

@@ -36,29 +36,13 @@ const (
 	mttsTLS       = 2048
 )
 
-// subnegFrame builds IAC SB <option> <escaped payload> IAC SE.
-func subnegFrame(option byte, payload []byte) []byte {
-	escaped := escapeIAC(payload)
-	buf := make([]byte, 0, len(escaped)+5)
-	buf = append(buf, cmdIAC, cmdSB, option)
-	buf = append(buf, escaped...)
-	buf = append(buf, cmdIAC, cmdSE)
-	return buf
-}
+// mnesVars is the set (and reply order) of variables offered when the
+// server sends an empty SEND, meaning "everything you have".
+var mnesVars = []string{"CLIENT_NAME", "CLIENT_VERSION", "CHARSET", "MTTS", "TERMINAL_TYPE"}
 
-// mtts computes the MTTS bitvector. Honesty rule: every bit here must
-// reflect a real client capability.
-func (p *Protocol) mtts() int {
-	bits := mttsANSI | mttsVT100 | mttsUTF8 | mtts256Colors | mttsTruecolor | mttsMNES
-	if p.secure {
-		bits |= mttsTLS
-	}
-	return bits
-}
-
-// clientName is the uppercase client name MTTS/MNES expect.
-func clientName() string {
-	return strings.ToUpper(version.Name)
+type environName struct {
+	kind byte // environVAR or environUSERVAR, echoed back in the reply
+	name string
 }
 
 // nawsFrame builds the RFC 1073 window-size report.
@@ -130,28 +114,6 @@ func charsetReply(data []byte) []byte {
 	return subnegFrame(optCharset, []byte{charsetRejected})
 }
 
-// environValue returns the MNES value for a variable, or ok=false for
-// variables we do not define.
-func (p *Protocol) environValue(name string) (string, bool) {
-	switch strings.ToUpper(name) {
-	case "CLIENT_NAME":
-		return clientName(), true
-	case "CLIENT_VERSION":
-		return version.Number, true
-	case "CHARSET":
-		return "UTF-8", true
-	case "MTTS":
-		return strconv.Itoa(p.mtts()), true
-	case "TERMINAL_TYPE":
-		return "XTERM", true
-	}
-	return "", false
-}
-
-// mnesVars is the set (and reply order) of variables offered when the
-// server sends an empty SEND, meaning "everything you have".
-var mnesVars = []string{"CLIENT_NAME", "CLIENT_VERSION", "CHARSET", "MTTS", "TERMINAL_TYPE"}
-
 // environReply answers NEW-ENVIRON SEND per RFC 1572 / MNES:
 // requested variables get VALUE entries (echoing the VAR/USERVAR type
 // they were requested with); unknown ones are echoed without a VALUE;
@@ -186,24 +148,29 @@ func (p *Protocol) environReply(data []byte) []byte {
 	return subnegFrame(optNewEnviron, payload)
 }
 
-type environName struct {
-	kind byte // environVAR or environUSERVAR, echoed back in the reply
-	name string
+// subnegFrame builds IAC SB <option> <escaped payload> IAC SE.
+func subnegFrame(option byte, payload []byte) []byte {
+	escaped := escapeIAC(payload)
+	buf := make([]byte, 0, len(escaped)+5)
+	buf = append(buf, cmdIAC, cmdSB, option)
+	buf = append(buf, escaped...)
+	buf = append(buf, cmdIAC, cmdSE)
+	return buf
 }
 
-// environEscape ESC-quotes the VAR/VALUE/ESC/USERVAR bytes so they
-// ride as data (RFC 1572). Our own names and values are ASCII; only
-// echoed request names can carry quoted markers.
-func environEscape(s string) []byte {
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case environVAR, environVALUE, environESC, environUSERVAR:
-			out = append(out, environESC)
-		}
-		out = append(out, s[i])
+// clientName is the uppercase client name MTTS/MNES expect.
+func clientName() string {
+	return strings.ToUpper(version.Name)
+}
+
+// mtts computes the MTTS bitvector. Honesty rule: every bit here must
+// reflect a real client capability.
+func (p *Protocol) mtts() int {
+	bits := mttsANSI | mttsVT100 | mttsUTF8 | mtts256Colors | mttsTruecolor | mttsMNES
+	if p.secure {
+		bits |= mttsTLS
 	}
-	return out
+	return bits
 }
 
 // parseEnvironNames decodes the VAR/USERVAR name list of a SEND
@@ -247,4 +214,37 @@ func parseEnvironNames(data []byte) []environName {
 	}
 	flush()
 	return names
+}
+
+// environValue returns the MNES value for a variable, or ok=false for
+// variables we do not define.
+func (p *Protocol) environValue(name string) (string, bool) {
+	switch strings.ToUpper(name) {
+	case "CLIENT_NAME":
+		return clientName(), true
+	case "CLIENT_VERSION":
+		return version.Number, true
+	case "CHARSET":
+		return "UTF-8", true
+	case "MTTS":
+		return strconv.Itoa(p.mtts()), true
+	case "TERMINAL_TYPE":
+		return "XTERM", true
+	}
+	return "", false
+}
+
+// environEscape ESC-quotes the VAR/VALUE/ESC/USERVAR bytes so they
+// ride as data (RFC 1572). Our own names and values are ASCII; only
+// echoed request names can carry quoted markers.
+func environEscape(s string) []byte {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case environVAR, environVALUE, environESC, environUSERVAR:
+			out = append(out, environESC)
+		}
+		out = append(out, s[i])
+	}
+	return out
 }

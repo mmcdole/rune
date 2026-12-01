@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
@@ -177,12 +178,12 @@ func TestInputValueAndCursorRoundTrip(t *testing.T) {
 		t.Errorf("value = %q", in.value())
 	}
 	in.setCursor(5, 0)
-	if in.position() != 5 {
-		t.Errorf("position = %d, want 5", in.position())
+	if in.cursor() != 5 {
+		t.Errorf("position = %d, want 5", in.cursor())
 	}
 	in.cursorEnd()
-	if in.position() != len("hello world") {
-		t.Errorf("cursorEnd position = %d, want %d", in.position(), len("hello world"))
+	if in.cursor() != len("hello world") {
+		t.Errorf("cursorEnd position = %d, want %d", in.cursor(), len("hello world"))
 	}
 	in.reset()
 	if in.value() != "" {
@@ -476,5 +477,80 @@ func TestDeleteWordForward(t *testing.T) {
 	in.handleEditKey(tea.KeyPressMsg{Code: 'd', Mod: tea.ModAlt})
 	if got := in.value(); got != "cast ball" {
 		t.Fatalf("Alt+D left %q, want %q", got, "cast ball")
+	}
+}
+
+func TestDraftEditorLabelsPrioritizeEssentialActions(t *testing.T) {
+	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
+		t.Run(mode.String(), func(t *testing.T) {
+			in := newTestInput(100)
+			in.openDraftEditor("first\nsecond", 0)
+			in.setSubmissionMode(mode)
+			for _, width := range []int{32, 40, 60, 80, 100} {
+				t.Run(fmt.Sprint(width), func(t *testing.T) {
+					in.setSize(width, in.measureHeight(width, 100))
+					labels := inputLabels(in)
+					if !strings.Contains(labels, "Enter ") || !strings.Contains(labels, "Ctrl+J newline") {
+						t.Fatalf("essential editing hints missing at width %d: %q", width, labels)
+					}
+					destination := "Alt+V verbatim"
+					if mode == input.ModeVerbatim {
+						destination = "Alt+V command"
+					}
+					if !strings.Contains(labels, destination) {
+						t.Fatalf("mode switch missing: %q", labels)
+					}
+					if width >= 40 && !strings.Contains(labels, "2 lines") {
+						t.Fatalf("line count missing: %q", labels)
+					}
+					if width == 32 && strings.Contains(labels, "2 lines") {
+						t.Fatalf("line count crowded out mode switch: %q", labels)
+					}
+					if width == 100 && !strings.Contains(labels, "Ctrl+E editor") {
+						t.Fatalf("available editor hint missing: %q", labels)
+					}
+					if width == 32 && (strings.Contains(labels, "Ctrl+E") || strings.Contains(labels, "Alt+Enter")) {
+						t.Fatalf("secondary hints crowded essential actions: %q", labels)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestDraftEditorLabelsStayCompleteAndInsideTheirRules(t *testing.T) {
+	in := newTestInput(100)
+	in.openDraftEditor("first\nsecond", 0)
+	complete := map[string]bool{
+		"COMMAND": true, "VERBATIM": true, "COMMAND · 2 lines": true, "VERBATIM · 2 lines": true,
+		"Alt+V command": true, "Alt+V verbatim": true,
+		"Enter run": true, "Enter send": true, "Ctrl+J newline": true,
+		"Esc×2 discard": true, "Ctrl+E editor": true,
+		"Esc again to discard": true, "Esc to discard": true,
+	}
+	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
+		in.setSubmissionMode(mode)
+		for _, confirmation := range []bool{false, true} {
+			in.discardPending = confirmation
+			for width := 1; width <= 120; width++ {
+				in.setSize(width, in.measureHeight(width, 100))
+				ends := make(map[int]int)
+				for _, lbl := range in.labels() {
+					if lbl.position.X <= ends[lbl.position.Y] || lbl.position.X+ansi.StringWidth(lbl.text) >= width {
+						t.Fatalf("overlapping/outside label at width %d: %+v", width, lbl)
+					}
+					ends[lbl.position.Y] = lbl.position.X + ansi.StringWidth(lbl.text)
+					value := strings.TrimSpace(text.StripANSI(lbl.text))
+					if complete[value] {
+						continue
+					}
+					for _, hint := range strings.Split(value, " · ") {
+						if !complete[hint] {
+							t.Fatalf("incomplete hint at width %d: %q", width, hint)
+						}
+					}
+				}
+			}
+		}
 	}
 }
