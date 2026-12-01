@@ -128,7 +128,7 @@ func (e *Engine) quarantineRunaway() {
 		e.host.Print(text.Red("[Error] " + err.Error()))
 		return
 	}
-	_, found, err := e.vm.CallModule("rune", "_quarantine_runaway", 0)
+	_, found, err := e.callModule("rune", "_quarantine_runaway", 0)
 	if disarmErr := e.setDeadline(time.Time{}); err == nil {
 		err = disarmErr
 	}
@@ -246,7 +246,7 @@ func (e *Engine) DoFile(path string) error {
 // failure under label. A missing function (core unavailable) is ignored.
 func (e *Engine) dispatch(label, module, fn string, args ...any) {
 	if err := e.guard(func() error {
-		_, _, err := e.vm.CallModule(module, fn, 0, args...)
+		_, _, err := e.callModule(module, fn, 0, args...)
 		return err
 	}); err != nil {
 		e.reportError(label, err)
@@ -255,12 +255,12 @@ func (e *Engine) dispatch(label, module, fn string, args ...any) {
 
 // callHooks dispatches through rune.hooks.call; found=false means the
 // hook system is unavailable (core failed to load or was clobbered).
-func (e *Engine) callHooks(nret int, args ...any) ([]script.Result, bool, error) {
-	var results []script.Result
+func (e *Engine) callHooks(nret int, args ...any) ([]callResult, bool, error) {
+	var results []callResult
 	var found bool
 	err := e.guard(func() error {
 		var callErr error
-		results, found, callErr = e.vm.CallModule("rune.hooks", "call", nret, args...)
+		results, found, callErr = e.callModule("rune.hooks", "call", nret, args...)
 		return callErr
 	})
 	return results, found, err

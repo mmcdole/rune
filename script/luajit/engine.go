@@ -27,17 +27,6 @@ import (
 	"github.com/mmcdole/rune/script"
 )
 
-type moduleDecl struct {
-	path   string
-	fns    map[string]script.GoFunc
-	fields map[string]any
-}
-
-type typeDecl struct {
-	name    string
-	methods map[string]script.GoFunc
-}
-
 // Engine implements script.Engine over a LuaJIT state.
 type Engine struct {
 	l *C.lua_State
@@ -53,17 +42,20 @@ type Engine struct {
 	funcs   []script.GoFunc      // trampoline targets, addressed by upvalue
 	ownMeta map[uintptr]struct{} // lua_topointer of our type metatables
 
-	// The watchdog: one goroutine and one timer for the state's life
-	// (startWatchdog). SetDeadline only records the deadline and resets
-	// the timer, so a Lua entry costs no goroutine, channel or thread
-	// wakeup. watchMu guards the deadline and the hook between the
-	// session goroutine and the watchdog's.
+	// The watchdog: no debug hook is installed during normal execution (hooks
+	// disable the JIT); the hook is armed asynchronously only after the
+	// deadline expires. A JIT-compiled loop that never exits its trace may
+	// not observe it — the standard LuaJIT embedding tradeoff.
+	//
+	// SetDeadline records the deadline and moves one lazy AfterFunc timer;
+	// a disarm leaves it running, and watchdogFired checks watchDeadline and
+	// watchState under watchMu, so a stale fire does nothing and a fire for
+	// a later deadline re-arms the timer for what is left.
 	watchMu       sync.Mutex
+	watchState    *C.lua_State
 	watchDeadline time.Time
 	watchHooked   bool
 	watchTimer    *time.Timer
-	watchStop     chan struct{}
-	watchDone     chan struct{}
 }
 
 // engines resolves callbacks back to their Engine. Unsynchronized:
@@ -89,7 +81,11 @@ func (e *Engine) Init() error {
 	}
 	C.luaL_openlibs(l)
 	e.l = l
-	e.startWatchdog(l)
+	e.watchMu.Lock()
+	e.watchState = l
+	e.watchDeadline = time.Time{}
+	e.watchHooked = false
+	e.watchMu.Unlock()
 	e.funcs = nil
 	e.ownMeta = map[uintptr]struct{}{}
 	engines[l] = e
@@ -97,7 +93,9 @@ func (e *Engine) Init() error {
 		e.installType(t)
 	}
 	for _, m := range e.modules {
-		e.installModule(m)
+		if err := e.installModule(m); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -109,20 +107,10 @@ func (e *Engine) Close() {
 	e.closeState()
 }
 
-func (e *Engine) closeState() {
-	if e.l == nil {
-		return
-	}
-	e.stopWatchdog()
-	C.lua_close(e.l) // __gc releases Obj payload handles during close
-	delete(engines, e.l)
-	e.l = nil
-}
-
 func (e *Engine) RegisterModule(path string, fns map[string]script.GoFunc, fields map[string]any) {
 	e.modules = append(e.modules, moduleDecl{path: path, fns: fns, fields: fields})
 	if e.l != nil {
-		e.installModule(e.modules[len(e.modules)-1])
+		_ = e.installModule(e.modules[len(e.modules)-1])
 	}
 }
 
@@ -133,62 +121,6 @@ func (e *Engine) RegisterType(name string, methods map[string]script.GoFunc) {
 	}
 }
 
-// pushModuleTable leaves the module table for a dotted path on the
-// stack, creating plain tables along the way when create is set.
-// Returns false (nothing pushed) if a segment is missing/not a table.
-func (e *Engine) pushModuleTable(path string, create bool) bool {
-	C.lua_pushvalue(e.l, C.LUA_GLOBALSINDEX)
-	for _, part := range strings.Split(path, ".") {
-		cp := C.CString(part)
-		C.lua_getfield(e.l, -1, cp)
-		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
-			if !create {
-				C.free(unsafe.Pointer(cp))
-				e.pop(2)
-				return false
-			}
-			e.pop(1)
-			C.lua_createtable(e.l, 0, 0)
-			C.lua_pushvalue(e.l, -1)
-			C.lua_setfield(e.l, -3, cp)
-		}
-		C.free(unsafe.Pointer(cp))
-		C.lua_remove(e.l, -2) // drop the parent
-	}
-	return true
-}
-
-func (e *Engine) installModule(m moduleDecl) {
-	base := C.lua_gettop(e.l)
-	defer C.lua_settop(e.l, base)
-	e.pushModuleTable(m.path, true)
-	for name, fn := range m.fns {
-		e.pushGoFunction(fn)
-		e.setField(-2, name)
-	}
-	for name, v := range m.fields {
-		if err := e.pushAny(v); err != nil {
-			panic(err)
-		}
-		e.setField(-2, name)
-	}
-}
-
-func (e *Engine) installType(t typeDecl) {
-	cn := C.CString(t.name)
-	C.luaL_newmetatable(e.l, cn)
-	C.free(unsafe.Pointer(cn))
-	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = struct{}{}
-	C.rune_install_gc(e.l)
-	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
-	for name, fn := range t.methods {
-		e.pushGoFunction(fn)
-		e.setField(-2, name)
-	}
-	e.setField(-2, "__index")
-	e.pop(1)
-}
-
 func (e *Engine) SetModuleField(path, key string, value any) {
 	if e.l == nil {
 		return
@@ -197,9 +129,9 @@ func (e *Engine) SetModuleField(path, key string, value any) {
 	defer C.lua_settop(e.l, base)
 	if e.pushModuleTable(path, true) {
 		if err := e.pushAny(value); err != nil {
-			panic(err)
+			return
 		}
-		e.setField(-2, key)
+		e.setFieldRaw(-2, key)
 	}
 }
 
@@ -236,41 +168,7 @@ func (e *Engine) DoFile(path string) error {
 	return e.pcall(0, 0)
 }
 
-func (e *Engine) extendPackagePath(dir string) func() {
-	e.getGlobal("package")
-	if C.lua_type(e.l, -1) != C.LUA_TTABLE {
-		e.pop(1)
-		return func() {}
-	}
-	e.getFieldRaw(-1, "path")
-	old := e.toGoString(-1)
-	e.pop(1)
-	e.pushString(dir + "/?.lua;" + old)
-	e.setField(-2, "path")
-	e.pop(1)
-	return func() {
-		e.getGlobal("package")
-		if C.lua_type(e.l, -1) == C.LUA_TTABLE {
-			e.pushString(old)
-			e.setField(-2, "path")
-		}
-		e.pop(1)
-	}
-}
-
-func (e *Engine) CallModule(module, fn string, nret int, args ...any) ([]script.Result, bool, error) {
-	var results []script.Result
-	found, err := e.CallModuleScoped(module, fn, nret, args, func(vals []script.Value) error {
-		results = make([]script.Result, len(vals))
-		for i, v := range vals {
-			results[i] = v.Result()
-		}
-		return nil
-	})
-	return results, found, err
-}
-
-func (e *Engine) CallModuleScoped(module, fn string, nret int, args []any, consume func([]script.Value) error) (bool, error) {
+func (e *Engine) CallModule(module, fn string, nret int, args []any, consume func([]script.Value) error) (bool, error) {
 	base := int(C.lua_gettop(e.l))
 	defer C.lua_settop(e.l, C.int(base))
 	if !e.pushModuleTable(module, false) {
@@ -287,6 +185,12 @@ func (e *Engine) CallModuleScoped(module, fn string, nret int, args []any, consu
 			return true, err
 		}
 	}
+	if nret <= 0 || consume == nil {
+		if err := e.pcall(len(args), 0); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
 	if err := e.pcall(len(args), nret); err != nil {
 		return true, err
 	}
@@ -302,12 +206,149 @@ func (e *Engine) CallModuleScoped(module, fn string, nret int, args []any, consu
 	return true, consume(vals)
 }
 
+func (e *Engine) SetDeadline(t time.Time) error {
+	if e.l == nil {
+		return nil // no VM, nothing to interrupt
+	}
+	e.watchMu.Lock()
+	defer e.watchMu.Unlock()
+	if e.watchHooked {
+		C.rune_clearhook(e.l)
+		e.watchHooked = false
+	}
+	e.watchDeadline = t
+	if !t.IsZero() {
+		if e.watchTimer == nil {
+			e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
+		} else {
+			e.watchTimer.Reset(time.Until(t))
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Internal types & registration
+// ---------------------------------------------------------------------------
+
+type moduleDecl struct {
+	path   string
+	fns    map[string]script.GoFunc
+	fields map[string]any
+}
+
+type typeDecl struct {
+	name    string
+	methods map[string]script.GoFunc
+}
+
+func (e *Engine) closeState() {
+	if e.l == nil {
+		return
+	}
+	e.watchMu.Lock()
+	e.watchDeadline = time.Time{}
+	e.watchState = nil
+	e.watchHooked = false
+	if e.watchTimer != nil {
+		e.watchTimer.Stop()
+	}
+	e.watchMu.Unlock()
+	C.lua_close(e.l) // __gc releases Obj payload handles during close
+	delete(engines, e.l)
+	e.l = nil
+}
+
+func (e *Engine) installModule(m moduleDecl) error {
+	base := C.lua_gettop(e.l)
+	defer C.lua_settop(e.l, base)
+	e.pushModuleTable(m.path, true)
+	for name, fn := range m.fns {
+		e.pushGoFunction(fn)
+		e.setFieldRaw(-2, name)
+	}
+	for name, v := range m.fields {
+		if err := e.pushAny(v); err != nil {
+			return err
+		}
+		e.setFieldRaw(-2, name)
+	}
+	return nil
+}
+
+func (e *Engine) installType(t typeDecl) {
+	cn := C.CString(t.name)
+	C.luaL_newmetatable(e.l, cn)
+	C.free(unsafe.Pointer(cn))
+	e.ownMeta[uintptr(unsafe.Pointer(C.lua_topointer(e.l, -1)))] = struct{}{}
+	C.rune_install_gc(e.l)
+	C.lua_createtable(e.l, 0, C.int(len(t.methods)))
+	for name, fn := range t.methods {
+		e.pushGoFunction(fn)
+		e.setFieldRaw(-2, name)
+	}
+	e.setFieldRaw(-2, "__index")
+	e.pop(1)
+}
+
+// pushModuleTable leaves the module table for a dotted path on the
+// stack, creating plain tables along the way when create is set.
+// Returns false (nothing pushed) if a segment is missing/not a table.
+func (e *Engine) pushModuleTable(path string, create bool) bool {
+	C.lua_pushvalue(e.l, C.LUA_GLOBALSINDEX)
+	for _, part := range strings.Split(path, ".") {
+		e.getFieldRaw(-1, part)
+		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
+			if !create {
+				e.pop(2)
+				return false
+			}
+			e.pop(1)
+			C.lua_createtable(e.l, 0, 0)
+			C.lua_pushvalue(e.l, -1)
+			e.setFieldRaw(-3, part)
+		}
+		C.lua_remove(e.l, -2) // drop the parent
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Execution & watchdog
+// ---------------------------------------------------------------------------
+
+func (e *Engine) extendPackagePath(dir string) func() {
+	e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
+	if C.lua_type(e.l, -1) != C.LUA_TTABLE {
+		e.pop(1)
+		return func() {}
+	}
+	e.getFieldRaw(-1, "path")
+	if C.lua_type(e.l, -1) != C.LUA_TSTRING {
+		e.pop(2)
+		return func() {}
+	}
+	old := e.toGoString(-1)
+	e.pop(1)
+	e.pushString(dir + "/?.lua;" + old)
+	e.setFieldRaw(-2, "path")
+	e.pop(1)
+	return func() {
+		e.getFieldRaw(C.LUA_GLOBALSINDEX, "package")
+		if C.lua_type(e.l, -1) == C.LUA_TTABLE {
+			e.pushString(old)
+			e.setFieldRaw(-2, "path")
+		}
+		e.pop(1)
+	}
+}
+
 // pcall runs fn+args at the top of the stack with debug.traceback as
 // the message handler, matching Lunar's traceback-bearing errors.
 func (e *Engine) pcall(nargs, nret int) error {
 	fnPos := int(C.lua_gettop(e.l)) - nargs
 	msgh := 0
-	e.getGlobal("debug")
+	e.getFieldRaw(C.LUA_GLOBALSINDEX, "debug")
 	if C.lua_type(e.l, -1) == C.LUA_TTABLE {
 		e.getFieldRaw(-1, "traceback")
 		C.lua_remove(e.l, -2)
@@ -344,80 +385,20 @@ func (e *Engine) pcall(nargs, nret int) error {
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// Watchdog: no debug hook is installed during normal execution (hooks
-// disable the JIT); the hook is armed asynchronously only after the
-// deadline expires. A JIT-compiled loop that never exits its trace may
-// not observe it — the standard LuaJIT embedding tradeoff.
-//
-// One goroutine per state waits on one timer. SetDeadline records the
-// deadline and moves the timer; a disarm leaves the timer running; when
-// it fires the goroutine looks at the deadline under watchMu, so a stale
-// fire (the entry it was armed for has finished) does nothing, and one
-// for a later deadline re-arms the timer for what's left.
-// ---------------------------------------------------------------------------
-
-func (e *Engine) SetDeadline(t time.Time) error {
-	if e.l == nil {
-		return nil // no VM, nothing to interrupt
-	}
+// watchdogFired runs on the timer's goroutine.
+func (e *Engine) watchdogFired() {
 	e.watchMu.Lock()
 	defer e.watchMu.Unlock()
-	if e.watchHooked {
-		C.rune_clearhook(e.l)
-		e.watchHooked = false
+	d := e.watchDeadline
+	if d.IsZero() || e.watchState == nil || e.watchHooked {
+		return
 	}
-	e.watchDeadline = t
-	if !t.IsZero() {
-		e.watchTimer.Reset(time.Until(t))
+	if left := time.Until(d); left > 0 {
+		e.watchTimer.Reset(left)
+		return
 	}
-	return nil
-}
-
-func (e *Engine) startWatchdog(l *C.lua_State) {
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	timer := time.NewTimer(time.Hour)
-	timer.Stop()
-	e.watchMu.Lock()
-	e.watchDeadline, e.watchHooked, e.watchTimer = time.Time{}, false, timer
-	e.watchMu.Unlock()
-	e.watchStop, e.watchDone = stop, done
-	go func() {
-		defer close(done)
-		defer timer.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-timer.C:
-			}
-			e.watchMu.Lock()
-			if d := e.watchDeadline; !d.IsZero() && !e.watchHooked {
-				if left := time.Until(d); left > 0 {
-					timer.Reset(left)
-				} else {
-					C.rune_sethook_interrupt(l)
-					e.watchHooked = true
-				}
-			}
-			e.watchMu.Unlock()
-		}
-	}()
-}
-
-// stopWatchdog ends the state's watchdog goroutine (before lua_close:
-// it holds the state pointer).
-func (e *Engine) stopWatchdog() {
-	if e.watchStop != nil {
-		close(e.watchStop)
-		<-e.watchDone
-		e.watchStop = nil
-		e.watchDone = nil
-	}
-	e.watchMu.Lock()
-	e.watchDeadline, e.watchHooked = time.Time{}, false
-	e.watchMu.Unlock()
+	C.rune_sethook_interrupt(e.watchState)
+	e.watchHooked = true
 }
 
 // ---------------------------------------------------------------------------
@@ -435,25 +416,23 @@ func (e *Engine) pushString(s string) {
 	C.lua_pushlstring(e.l, (*C.char)(unsafe.Pointer(unsafe.StringData(s))), C.size_t(len(s)))
 }
 
-func (e *Engine) setField(idx int, name string) {
-	cn := C.CString(name)
-	C.lua_setfield(e.l, C.int(idx), cn)
-	C.free(unsafe.Pointer(cn))
-}
-
 // getFieldRaw pushes t[name] with raw access.
 func (e *Engine) getFieldRaw(idx int, name string) {
-	if idx < 0 {
+	if idx < 0 && idx > C.LUA_REGISTRYINDEX {
 		idx = int(C.lua_gettop(e.l)) + idx + 1
 	}
 	e.pushString(name)
 	C.lua_rawget(e.l, C.int(idx))
 }
 
-func (e *Engine) getGlobal(name string) {
-	cn := C.CString(name)
-	C.lua_getfield(e.l, C.LUA_GLOBALSINDEX, cn)
-	C.free(unsafe.Pointer(cn))
+// setFieldRaw pops the top value and sets t[name] = value with raw access.
+func (e *Engine) setFieldRaw(idx int, name string) {
+	if idx < 0 && idx > C.LUA_REGISTRYINDEX {
+		idx = int(C.lua_gettop(e.l)) + idx + 1
+	}
+	e.pushString(name)
+	C.lua_insert(e.l, -2)
+	C.lua_rawset(e.l, C.int(idx))
 }
 
 func (e *Engine) toGoString(idx int) string {
@@ -492,26 +471,19 @@ func (e *Engine) pushAny(v any) error {
 	case script.Tree:
 		return e.pushTree(val.V)
 	case script.Obj:
+		e.getFieldRaw(C.LUA_REGISTRYINDEX, val.Type)
+		if C.lua_type(e.l, -1) != C.LUA_TTABLE {
+			e.pop(1)
+			return fmt.Errorf("script: unregistered object type %q", val.Type)
+		}
 		block := C.lua_newuserdata(e.l, C.size_t(unsafe.Sizeof(uintptr(0))))
 		*(*cgo.Handle)(block) = cgo.NewHandle(val.Payload)
-		cn := C.CString(val.Type)
-		C.lua_getfield(e.l, C.LUA_REGISTRYINDEX, cn)
-		C.free(unsafe.Pointer(cn))
+		C.lua_insert(e.l, -2)
 		C.lua_setmetatable(e.l, -2)
 	default:
 		return fmt.Errorf("script: unsupported argument type %T", v)
 	}
 	return nil
-}
-
-// checkStack reserves stack slots ahead of a nested push. LuaJIT
-// happens to grow its stack on push, but that is beyond the C API
-// contract; reserving through lua_checkstack stays inside it and turns
-// exhaustion into a Go panic instead of an unprotected Lua error.
-func (e *Engine) checkStack(n int) {
-	if C.lua_checkstack(e.l, C.int(n)) == 0 {
-		panic("script: Lua stack exhausted during tree push")
-	}
 }
 
 // pushTree converts a Go tree in one pass without creating Go-side
@@ -545,4 +517,14 @@ func (e *Engine) pushTree(v any) error {
 		return fmt.Errorf("script: unsupported tree leaf %T", v)
 	}
 	return nil
+}
+
+// checkStack reserves stack slots ahead of a nested push. LuaJIT
+// happens to grow its stack on push, but that is beyond the C API
+// contract; reserving through lua_checkstack stays inside it and turns
+// exhaustion into a Go panic instead of an unprotected Lua error.
+func (e *Engine) checkStack(n int) {
+	if C.lua_checkstack(e.l, C.int(n)) == 0 {
+		panic("script: Lua stack exhausted during tree push")
+	}
 }

@@ -158,11 +158,11 @@ func (p *layoutNodeParser) parseTable(
 		return ui.LayoutNode{}, fmt.Errorf("layout exceeds the maximum of %d nodes", ui.MaxLayoutNodes)
 	}
 
-	if p.active[tbl.Id()] {
+	if p.active[tbl.ID()] {
 		return ui.LayoutNode{}, fmt.Errorf("%s contains a cycle", path)
 	}
-	p.active[tbl.Id()] = true
-	defer delete(p.active, tbl.Id())
+	p.active[tbl.ID()] = true
+	defer delete(p.active, tbl.ID())
 
 	typeValue := tbl.Field("type")
 	if typeValue.Kind() != script.KindString || typeValue.Str() == "" {

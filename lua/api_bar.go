@@ -27,7 +27,7 @@ func (e *Engine) registerBarFuncs() {
 func (e *Engine) RenderBars(width int) map[string]ui.BarContent {
 	result := make(map[string]ui.BarContent)
 	err := e.guard(func() error {
-		_, callErr := e.vm.CallModuleScoped("rune.bars", "_render_all", 1,
+		_, callErr := e.vm.CallModule("rune.bars", "_render_all", 1,
 			[]any{width}, func(vals []script.Value) error {
 				tbl := vals[0].Table()
 				if tbl == nil {

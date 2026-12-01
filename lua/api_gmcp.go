@@ -20,7 +20,7 @@ func (e *Engine) registerGMCPFuncs() {
 
 			data := ""
 			if !value.IsNil() {
-				gv, err := script.DecodeTree(value, maxStoreDepth)
+				gv, err := decodeTreeValue(value, maxStoreDepth)
 				if err != nil {
 					return fail(c, err)
 				}

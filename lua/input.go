@@ -13,11 +13,11 @@ import (
 // can report a rejected line or stop an exhausted submission without retrying it.
 // The interpretation mode cannot be changed by scripts.
 func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line, bool, error) {
-	var results []script.Result
+	var results []callResult
 	var found bool
 	err := e.guard(func() error {
 		var callErr error
-		results, found, callErr = e.vm.CallModule("rune.input", "_process_submitted_line", 1, line.Text, line.Mode.String(), hidden)
+		results, found, callErr = e.callModule("rune.input", "_process_submitted_line", 1, line.Text, line.Mode.String(), hidden)
 		return callErr
 	})
 	if err != nil {
@@ -53,7 +53,7 @@ func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
 	var found bool
 	err := e.guard(func() error {
 		var callErr error
-		_, found, callErr = e.vm.CallModule(
+		_, found, callErr = e.callModule(
 			"rune.input", "_execute_input_line", 0, line.Text, line.Mode.String(), hidden,
 		)
 		return callErr

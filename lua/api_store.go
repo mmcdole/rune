@@ -27,7 +27,7 @@ func (e *Engine) registerStoreFuncs() {
 				return nil
 			}
 
-			gv, err := script.DecodeTree(value, maxStoreDepth)
+			gv, err := decodeTreeValue(value, maxStoreDepth)
 			if err != nil {
 				return fail(c, err)
 			}

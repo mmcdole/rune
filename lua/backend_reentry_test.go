@@ -17,7 +17,7 @@ func TestScriptEngineReentryUsesActiveCoroutine(t *testing.T) {
 	var sawWorker bool
 	vm.RegisterModule("probe", map[string]script.GoFunc{
 		"invoke": func(c *script.Call) error {
-			results, found, err := vm.CallModule("probe", "is_worker", 1)
+			results, found, err := callModule(vm, "probe", "is_worker", 1)
 			if err != nil {
 				return err
 			}
@@ -68,7 +68,7 @@ func TestScriptEngineReentryRecoversFromNestedFailure(t *testing.T) {
 			return c.Errorf("nested boom")
 		},
 		"recover": func(c *script.Call) error {
-			_, found, nestedErr := vm.CallModule("probe", "fail", 0)
+			_, found, nestedErr := callModule(vm, "probe", "fail", 0)
 			if !found {
 				return c.Errorf("nested failure function not found")
 			}
@@ -79,7 +79,7 @@ func TestScriptEngineReentryRecoversFromNestedFailure(t *testing.T) {
 				return c.Errorf("nested failure left active callback: %v", nestedErr)
 			}
 
-			results, found, err := vm.CallModule("probe", "after_failure", 1)
+			results, found, err := callModule(vm, "probe", "after_failure", 1)
 			if err != nil {
 				return err
 			}
@@ -127,7 +127,7 @@ func TestScriptEngineRejectsLifecycleDuringCallback(t *testing.T) {
 				return c.Errorf("Close during callback was not rejected")
 			}
 
-			results, found, err := vm.CallModule("probe", "still_alive", 1)
+			results, found, err := callModule(vm, "probe", "still_alive", 1)
 			if err != nil {
 				return err
 			}
@@ -167,7 +167,7 @@ func TestScriptEngineRejectsLifecycleDuringScopedConsumer(t *testing.T) {
 		t.Fatalf("scoped lifecycle setup: %v", err)
 	}
 
-	found, err := vm.CallModuleScoped(
+	found, err := vm.CallModule(
 		"probe",
 		"result",
 		1,
@@ -217,7 +217,7 @@ func TestScriptEngineRestoresScopedCallAfterConsumerPanic(t *testing.T) {
 	var panicValue any
 	func() {
 		defer func() { panicValue = recover() }()
-		_, _ = vm.CallModuleScoped(
+		_, _ = vm.CallModule(
 			"probe",
 			"result",
 			1,
@@ -241,7 +241,7 @@ func TestScriptEngineReentrySharesWatchdog(t *testing.T) {
 	var nestedErr error
 	vm.RegisterModule("probe", map[string]script.GoFunc{
 		"reenter_spin": func(c *script.Call) error {
-			_, found, err := vm.CallModule("probe", "spin", 0)
+			_, found, err := callModule(vm, "probe", "spin", 0)
 			if !found {
 				return c.Errorf("nested spin function not found")
 			}
@@ -301,7 +301,7 @@ func TestScriptEngineReentrySharesWatchdogFromCoroutine(t *testing.T) {
 	var nestedErr error
 	vm.RegisterModule("probe", map[string]script.GoFunc{
 		"reenter_spin": func(c *script.Call) error {
-			_, found, err := vm.CallModule("probe", "spin", 0)
+			_, found, err := callModule(vm, "probe", "spin", 0)
 			if !found {
 				return c.Errorf("nested spin function not found")
 			}

@@ -31,7 +31,7 @@ func (e *Engine) HandleKeyBind(key string) {
 func (e *Engine) GetBindings() input.Bindings {
 	var bindings input.Bindings
 	err := e.guard(func() error {
-		_, callErr := e.vm.CallModuleScoped("rune.binds", "_bindings", 1,
+		_, callErr := e.vm.CallModule("rune.binds", "_bindings", 1,
 			nil, func(vals []script.Value) error {
 				tbl := vals[0].Table()
 				if tbl == nil {

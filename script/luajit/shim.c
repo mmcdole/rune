@@ -64,7 +64,7 @@ void rune_release_mcode_reserve(void) {
 
 #endif /* _WIN32 */
 
-/* Implemented in Go (engine.go). */
+/* Implemented in Go (scope.go). */
 extern int runeSeamDispatch(lua_State *L);
 extern int runeSeamGC(lua_State *L);
 
@@ -82,8 +82,12 @@ void rune_push_trampoline(lua_State *L) {
     lua_pushcclosure(L, rune_trampoline, 1);
 }
 
+static int rune_gc(lua_State *L) {
+    return runeSeamGC(L);
+}
+
 void rune_install_gc(lua_State *L) {
-    lua_pushcfunction(L, runeSeamGC);
+    lua_pushcfunction(L, rune_gc);
     lua_setfield(L, -2, "__gc");
 }
 
