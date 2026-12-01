@@ -112,11 +112,7 @@ func (s *search) typeText(text string) {
 		selectedSet = false
 	}
 	s.query += text
-	if selectedSet {
-		s.rescan(selected.seq, true)
-	} else {
-		s.rescan(s.originSeq, s.originSet)
-	}
+	s.rescanFrom(selected, selectedSet)
 }
 
 // backspace deletes the last rune of the query.
@@ -128,11 +124,7 @@ func (s *search) backspace() {
 	}
 	_, sz := utf8.DecodeLastRuneInString(s.query)
 	s.query = s.query[:len(s.query)-sz]
-	if selectedSet {
-		s.rescan(selected.seq, true)
-	} else {
-		s.rescan(s.originSeq, s.originSet)
-	}
+	s.rescanFrom(selected, selectedSet)
 }
 
 // selectOlder moves toward earlier scrollback, loading another result page
@@ -253,6 +245,16 @@ func (s *search) footerLine(width int, cancel string) string {
 }
 
 // --- Helpers ---
+
+// rescanFrom rescans around the previously selected match, or from the
+// origin when there was none.
+func (s *search) rescanFrom(selected searchMatch, ok bool) {
+	if ok {
+		s.rescan(selected.seq, true)
+		return
+	}
+	s.rescan(s.originSeq, s.originSet)
+}
 
 func (s *search) rescan(anchor uint64, anchorSet bool) {
 	s.matches = nil

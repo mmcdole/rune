@@ -508,19 +508,19 @@ func (m *model) previewSearch(match searchMatch, ok bool) {
 
 // commitSearch keeps the accepted match centered and highlighted after the
 // navigator closes. Manual output window navigation clears the marker.
-func (m *model) commitSearch() {
-	m.searchView.positionPending = true
-	m.setSearchFocus(m.searchView.focus)
-	m.searchView.priorFocus = nil
-	m.notifySession(ui.SearchStateChangedMsg(false))
-}
+func (m *model) commitSearch() { m.endSearch(m.searchView.focus) }
 
 // cancelSearch restores both the position and any committed highlight that
 // existed when the navigator opened.
 func (m *model) cancelSearch() {
-	m.searchView.positionPending = true
 	m.searchView.restore = true
-	m.setSearchFocus(m.searchView.priorFocus)
+	m.endSearch(m.searchView.priorFocus)
+}
+
+// endSearch closes the navigator with focus as the highlighted match, if any.
+func (m *model) endSearch(focus *searchMatch) {
+	m.searchView.positionPending = true
+	m.setSearchFocus(focus)
 	m.searchView.priorFocus = nil
 	m.notifySession(ui.SearchStateChangedMsg(false))
 }
