@@ -269,7 +269,8 @@ func (i *inputField) setValue(s string) {
 	if i.mode != modeDraftEditor && input.RequiresStructuredEditor(s) {
 		i.enterDraft()
 	}
-	i.editor.set(s, len(s))
+	i.editor.set(s, 0)
+	i.editor.cursorEnd()
 	i.afterEdit(true)
 }
 
@@ -334,7 +335,6 @@ func (i *inputField) insertPaste(text string) {
 		// Pasting over a selection replaces it, like typing.
 		i.reset()
 	}
-	text = input.NormalizeDraftText(text)
 	if i.mode != modeDraftEditor && input.RequiresStructuredEditor(text) {
 		i.enterDraft()
 	}
