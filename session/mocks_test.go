@@ -295,7 +295,7 @@ func (m *mockUI) WritePane(name, text string)      {}
 func (m *mockUI) ReplacePane(name, text string)    {}
 func (m *mockUI) ClearPane(name string)            {}
 
-func (m *mockUI) InputSetCursor(pos int, rev uint64) {
+func (m *mockUI) SetInputCursor(pos int, rev uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.inputCursor = append(m.inputCursor, pos)

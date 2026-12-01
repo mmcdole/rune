@@ -362,6 +362,7 @@ func (i *inputField) CanMoveDraftEditorVertically(delta int) bool {
 // state (callback ID, dismiss-on-space) is owned by the input
 // controller; the widget only renders the overlay.
 func (i *inputField) ShowPicker(opts ui.PickerOptions) {
+	i.picker.matchDesc = opts.MatchDesc
 	i.picker.SetItems(opts.Items)
 	i.overlay = overlayPickerModal
 

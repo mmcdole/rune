@@ -213,7 +213,7 @@ func (m *mockUI) SetInputSubmission(submission input.Submission, rev uint64) {
 	m.inputRev = rev
 }
 
-func (m *mockUI) InputSetCursor(pos int, rev uint64) {
+func (m *mockUI) SetInputCursor(pos int, rev uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.inputRev = rev

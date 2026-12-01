@@ -40,7 +40,8 @@ func (e *Engine) registerPickerFuncs() {
 			callbackID := e.pickerNextID
 			e.host.ShowPicker(ui.PickerOptions{
 				Title:          title,
-				Items:          parsePickerItems(items, matchDesc),
+				Items:          parsePickerItems(items),
+				MatchDesc:      matchDesc,
 				CallbackID:     callbackID,
 				Inline:         inline,
 				DismissOnSpace: dismissOnSpace,
@@ -61,7 +62,7 @@ func (e *Engine) OnPickerResult(id int, value string, accepted bool) {
 // Supports both simple strings and tables with text/value/desc fields.
 // Item order is semantic, so read the array part by index (Each
 // visits in engine-defined order).
-func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
+func parsePickerItems(tbl script.TableView) []ui.PickerItem {
 	var items []ui.PickerItem
 	count := tbl.Len()
 	for i := 1; i <= count; i++ {
@@ -70,7 +71,7 @@ func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
 		case script.KindString:
 			// Simple string: text and value are the same
 			s := v.Str()
-			items = append(items, ui.PickerItem{Text: s, Value: s, MatchDesc: matchDesc})
+			items = append(items, ui.PickerItem{Text: s, Value: s})
 		case script.KindTable:
 			t := v.Table()
 			text := t.Field("text").Str()
@@ -80,7 +81,7 @@ func parsePickerItems(tbl script.TableView, matchDesc bool) []ui.PickerItem {
 			if value == "" {
 				value = text
 			}
-			items = append(items, ui.PickerItem{Text: text, Description: desc, Value: value, MatchDesc: matchDesc})
+			items = append(items, ui.PickerItem{Text: text, Description: desc, Value: value})
 		}
 	}
 	return items

@@ -234,8 +234,8 @@ func (b *BubbleTeaUI) SetInputSubmission(submission input.Submission, rev uint64
 
 // --- Input Primitives for Lua ---
 
-// InputSetCursor sets the widget cursor to a zero-based rune offset.
-func (b *BubbleTeaUI) InputSetCursor(pos int, rev uint64) {
+// SetInputCursor sets the widget cursor to a zero-based rune offset.
+func (b *BubbleTeaUI) SetInputCursor(pos int, rev uint64) {
 	b.send(inputSetCursorMsg{pos: pos, rev: rev})
 }
 

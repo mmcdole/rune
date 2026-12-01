@@ -80,7 +80,7 @@ func (s *Session) InputSetCursor(pos int) {
 	pos = input.ClampByteCursor(s.currentInput, pos)
 	s.currentCursor = pos
 	s.inputRev++
-	s.ui.InputSetCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
+	s.ui.SetInputCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
 }
 
 // OpenEditor implements lua.Host.

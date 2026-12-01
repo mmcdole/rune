@@ -1,8 +1,11 @@
 package lua
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/ui"
@@ -44,7 +47,7 @@ func (e *Engine) registerLayoutFuncs() {
 			if !hidden && e.refuseHidingInput(c, "toggle", id) {
 				return nil
 			}
-			updated, _, _ := e.layout.WithRegionVisibility(id, hidden)
+			updated, _, _, _ := e.layout.WithRegionVisibility(id, hidden)
 			e.layout = updated
 			c.Return(true)
 			e.host.OnLayoutChange()
@@ -93,7 +96,7 @@ func (e *Engine) setRegionVisible(c *script.Call, operation string, visible bool
 	if !visible && e.refuseHidingInput(c, operation, id) {
 		return nil
 	}
-	updated, found, changed := e.layout.WithRegionVisibility(id, visible)
+	updated, found, changed, _ := e.layout.WithRegionVisibility(id, visible)
 	c.Return(found)
 	if !changed {
 		return nil
@@ -342,12 +345,50 @@ func optBool(tbl script.TableView, path, field string) (bool, error) {
 	}
 }
 
+// parseLayoutSize parses root-tree size strings: "auto", positive fractional
+// units such as "2fr", and integer percentages such as "30%". Fixed cell sizes
+// are represented as numbers by the caller and constructed with ui.Cells;
+// numeric strings are not accepted.
+func parseLayoutSize(raw string) (ui.LayoutSize, error) {
+	if raw == "auto" {
+		return ui.AutoSize(), nil
+	}
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q", raw)
+	}
+
+	kind := ui.LayoutSizeDefault
+	digits := ""
+	limit := ui.MaxLayoutCells
+	switch {
+	case strings.HasSuffix(raw, "fr"):
+		kind, digits = ui.LayoutSizeFraction, strings.TrimSuffix(raw, "fr")
+	case strings.HasSuffix(raw, "%"):
+		kind, digits, limit = ui.LayoutSizePercent, strings.TrimSuffix(raw, "%"), 100
+	default:
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q: expected auto, Nfr, or P%%", raw)
+	}
+	if digits == "" {
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q", raw)
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q: value must be a positive integer", raw)
+		}
+	}
+	value, err := strconv.Atoi(digits)
+	if err != nil || value < 1 || value > limit {
+		return ui.LayoutSize{}, fmt.Errorf("invalid layout size %q: value must be between 1 and %d", raw, limit)
+	}
+	return ui.LayoutSize{Kind: kind, Value: value}, nil
+}
+
 func parseNodeSize(value script.Value, path string) (ui.LayoutSize, error) {
 	switch value.Kind() {
 	case script.KindNil:
 		return ui.LayoutSize{}, nil
 	case script.KindString:
-		size, err := ui.ParseLayoutSize(value.Str())
+		size, err := parseLayoutSize(value.Str())
 		if err != nil {
 			return ui.LayoutSize{}, fmt.Errorf("%s: %w", path, err)
 		}
@@ -437,8 +478,7 @@ func validateLayoutArray(tbl script.TableView, path string) error {
 // would remove the input widget from the layout. Unknown regions are left
 // to the caller's own not-found handling.
 func (e *Engine) refuseHidingInput(c *script.Call, operation, id string) bool {
-	containsInput, found := e.layout.RegionContainsInput(id)
-	if !found || !containsInput {
+	if _, _, _, err := e.layout.WithRegionVisibility(id, false); !errors.Is(err, ui.ErrRegionContainsInput) {
 		return false
 	}
 	c.Return(nil, fmt.Sprintf("rune.ui.regions.%s: region %q contains input and cannot be hidden", operation, id))

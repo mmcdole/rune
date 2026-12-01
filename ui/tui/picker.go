@@ -21,6 +21,7 @@ type picker struct {
 	scrollOff int
 	config    pickerConfig
 	styles    styleSet
+	matchDesc bool // fuzzy-match descriptions too
 }
 
 // newPicker creates a new picker.
@@ -51,8 +52,8 @@ func (p *picker) Query() string {
 }
 
 // filterValue returns the string an item is fuzzy-matched against.
-func filterValue(item ui.PickerItem) string {
-	if item.MatchDesc && item.Description != "" {
+func filterValue(item ui.PickerItem, matchDesc bool) string {
+	if matchDesc && item.Description != "" {
 		return item.Text + " " + item.Description
 	}
 	return item.Text
@@ -73,7 +74,7 @@ func (p *picker) Filter(query string) {
 
 	searchStrings := make([]string, len(p.items))
 	for i, item := range p.items {
-		searchStrings[i] = filterValue(item)
+		searchStrings[i] = filterValue(item, p.matchDesc)
 	}
 
 	rawMatches := fuzzyFilter(query, searchStrings)
@@ -196,7 +197,7 @@ func (p *picker) renderItem(item ui.PickerItem, width int, selected bool, matche
 		row.write(" - ", false)
 		descOffset := len(textRunes) + 1
 		for idx, r := range []rune(desc) {
-			row.write(string(r), item.MatchDesc && matchSet[descOffset+idx])
+			row.write(string(r), p.matchDesc && matchSet[descOffset+idx])
 		}
 	}
 	return row.String(width)

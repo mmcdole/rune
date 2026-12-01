@@ -191,7 +191,7 @@ func TestInputValueAndCursorRoundTrip(t *testing.T) {
 	}
 }
 
-func TestInputSetCursorReleasesWholeLineSelection(t *testing.T) {
+func TestSetInputCursorReleasesWholeLineSelection(t *testing.T) {
 	in := newTestInput(40)
 	in.SetValue("north")
 	in.SelectAll()
