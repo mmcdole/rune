@@ -79,29 +79,6 @@ func TestExecutionScopeDoesNotEnterLuaAfterDeadline(t *testing.T) {
 	}
 }
 
-// expireDeadline moves the active watchdog deadline into the past.
-func expireDeadline(t *testing.T, engine *Engine) {
-	t.Helper()
-	if err := engine.setDeadline(time.Now().Add(-time.Second)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// runawayLoop returns an infinite loop the active backend's watchdog
-// can actually interrupt. Lunar polls its installed context at bounded
-// safe points, including loop back edges, so a bare loop works. LuaJIT compiles a bare loop into
-// a trace that never polls debug hooks — that escape is a documented
-// backend caveat (docs/luajit.md) — but any loop touching a host
-// function stays interpreter-bound (traces abort on C calls), which is
-// the realistic runaway class in a scripted client, and is what the
-// LuaJIT watchdog is tested against.
-func runawayLoop(engine *Engine) string {
-	if Backend() == "luajit" {
-		return `while true do rune._strip_ansi("x") end`
-	}
-	return "while true do end"
-}
-
 // TestWatchdogInterruptsRunawayScript verifies that a script stuck in an
 // infinite loop is interrupted after CallTimeout instead of hanging the
 // calling goroutine forever.
@@ -112,7 +89,7 @@ func TestWatchdogInterruptsRunawayScript(t *testing.T) {
 	engine.CallTimeout = 100 * time.Millisecond
 
 	start := time.Now()
-	err := engine.DoString("runaway", runawayLoop(engine))
+	err := engine.DoString("runaway", runawayLoop())
 	elapsed := time.Since(start)
 
 	if err == nil {
@@ -134,7 +111,7 @@ func TestWatchdogStateUsableAfterInterrupt(t *testing.T) {
 
 	engine.CallTimeout = 100 * time.Millisecond
 
-	if err := engine.DoString("runaway", runawayLoop(engine)); err == nil {
+	if err := engine.DoString("runaway", runawayLoop()); err == nil {
 		t.Fatal("expected runaway script to be interrupted")
 	}
 
@@ -174,7 +151,7 @@ func TestWatchdogPausedDuringBlockingHostCall(t *testing.T) {
 	}
 
 	// The re-armed deadline must still catch a runaway loop afterwards.
-	err := engine.DoString("runaway", "rune.input.open_editor(''); "+runawayLoop(engine))
+	err := engine.DoString("runaway", "rune.input.open_editor(''); "+runawayLoop())
 	if err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Errorf("watchdog not re-armed after pause: %v", err)
 	}
@@ -188,7 +165,7 @@ func TestWatchdogRunawayHookDoesNotHang(t *testing.T) {
 
 	engine.CallTimeout = 100 * time.Millisecond
 
-	setup := "rune.hooks.on('input', function() " + runawayLoop(engine) + " end, {priority = 1})"
+	setup := "rune.hooks.on('input', function() " + runawayLoop() + " end, {priority = 1})"
 	if err := engine.DoString("setup", setup); err != nil {
 		t.Fatalf("setup failed: %v", err)
 	}
@@ -261,7 +238,7 @@ func TestRunawayTriggerIsQuarantined(t *testing.T) {
 
 	if err := engine.DoString("runaway.lua", `
 		fired = 0
-		rune.trigger.contains("You hit", function() `+runawayLoop(engine)+` end)
+		rune.trigger.contains("You hit", function() `+runawayLoop()+` end)
 		rune.trigger.contains("troll", function() fired = fired + 1 end)
 	`); err != nil {
 		t.Fatal(err)
@@ -287,7 +264,7 @@ func TestRunawayQuarantineNotifiesRegistryListeners(t *testing.T) {
 	defer cleanup()
 	engine.CallTimeout = 50 * time.Millisecond
 
-	if err := engine.DoString("runaway.lua", `rune.bind("f5", function() `+runawayLoop(engine)+` end)`); err != nil {
+	if err := engine.DoString("runaway.lua", `rune.bind("f5", function() `+runawayLoop()+` end)`); err != nil {
 		t.Fatal(err)
 	}
 	host.DrainSnapshotChanges()
@@ -295,4 +272,27 @@ func TestRunawayQuarantineNotifiesRegistryListeners(t *testing.T) {
 	if binds, _, _ := host.DrainSnapshotChanges(); binds != 1 {
 		t.Fatalf("runaway quarantine sent %d bind change notifications, want 1", binds)
 	}
+}
+
+// expireDeadline moves the active watchdog deadline into the past.
+func expireDeadline(t *testing.T, engine *Engine) {
+	t.Helper()
+	if err := engine.setDeadline(time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runawayLoop returns an infinite loop the active backend's watchdog
+// can actually interrupt. Lunar polls its installed context at bounded
+// safe points, including loop back edges, so a bare loop works. LuaJIT compiles a bare loop into
+// a trace that never polls debug hooks — that escape is a documented
+// backend caveat (docs/luajit.md) — but any loop touching a host
+// function stays interpreter-bound (traces abort on C calls), which is
+// the realistic runaway class in a scripted client, and is what the
+// LuaJIT watchdog is tested against.
+func runawayLoop() string {
+	if Backend() == "luajit" {
+		return `while true do rune._strip_ansi("x") end`
+	}
+	return "while true do end"
 }

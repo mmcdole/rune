@@ -7,71 +7,10 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/ui"
 )
-
-func addPane(t *testing.T, m *model, name string, lines ...string) {
-	t.Helper()
-	pane := m.pane(name)
-	for _, line := range lines {
-		pane.write(line)
-	}
-	m.applyLayout()
-	m.render()
-}
-
-func resizeModel(t *testing.T, m *model, width, height int) *model {
-	t.Helper()
-	next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
-	return next.(*model)
-}
-
-func setLayout(m *model, root ui.LayoutNode) {
-	m.layout = normalized(ui.LayoutTree{Root: root})
-	m.applyLayout()
-	m.render()
-}
-
-func findLeaf(t *testing.T, plan layoutPlan, kind string, name string) *resolvedNode {
-	t.Helper()
-	for _, leaf := range plan.leaves {
-		if (leaf.node.Type == ui.LayoutTypePane) != (kind == ui.LayoutTypePane) {
-			continue
-		}
-		if kind == ui.LayoutTypePane {
-			if leaf.node.Name == name {
-				return leaf
-			}
-		} else {
-			leafName := leaf.node.Type
-			if leaf.node.Type == ui.LayoutTypeBar {
-				leafName = leaf.node.Name
-			}
-			if leafName == name {
-				return leaf
-			}
-		}
-	}
-	t.Fatalf("leaf %q was not placed", name)
-	return nil
-}
-
-func assertExactBlock(t *testing.T, rendered string, width, height int) []string {
-	t.Helper()
-	rows := strings.Split(rendered, "\n")
-	if len(rows) != height {
-		t.Fatalf("rendered height = %d, want %d", len(rows), height)
-	}
-	for row, content := range rows {
-		if got := ansi.StringWidth(content); got != width {
-			t.Fatalf("row %d width = %d, want %d: %q", row, got, width, content)
-		}
-	}
-	return rows
-}
 
 func TestCoreTreeProducesOneExactTerminalBlock(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 32, 12)
@@ -198,28 +137,6 @@ func TestRecursiveRowAndColumnGeometry(t *testing.T) {
 	}
 	assertExactBlock(t, m.View().Content, 100, 30)
 }
-
-type measuringWidget struct {
-	width, height                int
-	preferred                    func(width int) int
-	preferredCalls               int
-	text                         string
-	measuredWidth, measuredLimit int
-}
-
-var _ layoutWidget = (*measuringWidget)(nil)
-
-func (w *measuringWidget) minimumSize() image.Point { return image.Point{} }
-
-func (w *measuringWidget) setSize(width, height int) { w.width, w.height = width, height }
-
-func (w *measuringWidget) measureHeight(width, limit int) int {
-	w.preferredCalls++
-	w.measuredWidth, w.measuredLimit = width, limit
-	return min(limit, w.preferred(max(1, width)))
-}
-
-func (w *measuringWidget) view() string { return w.text }
 
 func TestLeafPreferredMatchesBorderPlacement(t *testing.T) {
 	for _, kind := range []string{ui.LayoutTypePane, ui.LayoutTypeInput} {
@@ -561,72 +478,6 @@ func TestFallbackDropsOversizedGapsInsideParent(t *testing.T) {
 	assertExactBlock(t, m.View().Content, 16, 2)
 }
 
-func TestHorizontalPaneBorderKeepsFullContentWidth(t *testing.T) {
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 4)
-	addPane(t, m, "chat", "12345678901234567890", "second")
-	setLayout(m, ui.LayoutNode{
-		Type:   ui.LayoutTypePane,
-		Name:   "chat",
-		Border: ui.PaneBorderHorizontal,
-	})
-
-	plan := m.layoutPlan
-	pane := findLeaf(t, plan, ui.LayoutTypePane, "chat")
-	if got, want := pane.content, image.Rect(0, 1, 20, 3); got != want {
-		t.Fatalf("horizontal-border content = %v, want %v", got, want)
-	}
-	rows := assertExactBlock(t, m.View().Content, 20, 4)
-	plain := make([]string, len(rows))
-	for i, row := range rows {
-		plain[i] = ansi.Strip(row)
-	}
-	if !strings.Contains(plain[0], " chat ") || strings.ContainsAny(plain[0], "┌┐") {
-		t.Fatalf("header = %q, want titled horizontal rule without corners", plain[0])
-	}
-	if plain[1] != "12345678901234567890" || !strings.HasPrefix(plain[2], "second") {
-		t.Fatalf("content rows = %q, want full twenty-cell width", plain[1:3])
-	}
-	if plain[3] != strings.Repeat("─", 20) {
-		t.Fatalf("closing rule = %q", plain[3])
-	}
-}
-
-func TestPaneBorderEdgesAreLogicalTrackMinima(t *testing.T) {
-	tests := []struct {
-		name   string
-		root   string
-		border ui.PaneBorder
-		want   int
-	}{
-		{name: "full border height", root: ui.LayoutTypeColumn, want: 2},
-		{name: "full border width", root: ui.LayoutTypeRow, want: 2},
-		{name: "horizontal border height", root: ui.LayoutTypeColumn, border: ui.PaneBorderHorizontal, want: 2},
-		{name: "horizontal border has no width minimum", root: ui.LayoutTypeRow, border: ui.PaneBorderHorizontal, want: 1},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 10, 10)
-			addPane(t, m, "chat")
-			setLayout(m, ui.LayoutNode{
-				Type: test.root,
-				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(1), Border: test.border},
-					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-				},
-			})
-
-			pane := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat")
-			got := pane.outer.Dy()
-			if test.root == ui.LayoutTypeRow {
-				got = pane.outer.Dx()
-			}
-			if got != test.want {
-				t.Fatalf("pane track = %d, want %d", got, test.want)
-			}
-		})
-	}
-}
-
 func TestExplicitMaximumCanClipPaneBordersWithoutFallingBackParent(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 10)
 	addPane(t, m, "chat")
@@ -672,101 +523,6 @@ func TestTinyFallbackStillRespectsHardMaximum(t *testing.T) {
 	}
 }
 
-func TestNestedMinimumIncludesGapsAndSharedBorderSeams(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		gap  int
-		want int
-	}{
-		{name: "shared seam", gap: 0, want: 3},
-		{name: "explicit gap", gap: 2, want: 6},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 10)
-			addPane(t, m, "one")
-			addPane(t, m, "two")
-			setLayout(m, ui.LayoutNode{
-				Type: ui.LayoutTypeColumn,
-				Children: []ui.LayoutNode{
-					{
-						Type: ui.LayoutTypeColumn,
-						Size: ui.Cells(1),
-						Gap:  test.gap,
-						Children: []ui.LayoutNode{
-							{Type: ui.LayoutTypePane, Name: "one"},
-							{Type: ui.LayoutTypePane, Name: "two"},
-						},
-					},
-					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-				},
-			})
-
-			if got := m.layoutPlan.output.Min.Y; got != test.want {
-				t.Fatalf("output starts at row %d, want nested minimum %d", got, test.want)
-			}
-		})
-	}
-}
-
-func TestPaneBordersOwnFourEdgesAndMergeNestedJunctions(t *testing.T) {
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 8)
-	for _, name := range []string{"west", "north", "south"} {
-		addPane(t, m, name)
-	}
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeRow,
-		Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypePane, Name: "west"},
-			{
-				Type: ui.LayoutTypeColumn,
-				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: "north"},
-					{Type: ui.LayoutTypePane, Name: "south"},
-				},
-			},
-		},
-	})
-
-	rows := assertExactBlock(t, m.View().Content, 20, 8)
-	plain := make([][]rune, len(rows))
-	for i, row := range rows {
-		plain[i] = []rune(ansi.Strip(row))
-	}
-	if plain[0][0] != '┌' || plain[0][10] != '┬' || plain[0][19] != '┐' {
-		t.Fatalf("top border junctions = %q", string(plain[0]))
-	}
-	if plain[4][10] != '├' || plain[4][19] != '┤' {
-		t.Fatalf("nested shared boundary = %q, want left and right T junctions", string(plain[4]))
-	}
-	if plain[7][0] != '└' || plain[7][10] != '┴' || plain[7][19] != '┘' {
-		t.Fatalf("bottom border junctions = %q", string(plain[7]))
-	}
-	west := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "west")
-	if got, want := west.content, image.Rect(1, 1, 10, 7); got != want {
-		t.Fatalf("west content = %v, want %v", got, want)
-	}
-}
-
-func TestPaneTitleClipsWideTextAndVisualizesControlsInsideCorners(t *testing.T) {
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 4)
-	addPane(t, m, "map")
-	title := "界界界界界界\nignored"
-	setLayout(m, ui.LayoutNode{
-		Type:  ui.LayoutTypePane,
-		Name:  "map",
-		Title: &title,
-	})
-
-	rows := assertExactBlock(t, m.View().Content, 12, 4)
-	top := []rune(ansi.Strip(rows[0]))
-	if top[0] != '┌' || top[len(top)-1] != '┐' {
-		t.Fatalf("wide clipped title overwrote pane corners: %q", string(top))
-	}
-	if strings.Contains(string(top), "\n") {
-		t.Fatalf("title injected a physical newline: %q", string(top))
-	}
-}
-
 func TestSearchUsesTheSameResolvedOutputRectangleAsView(t *testing.T) {
 	m := resizeModel(t, newModel(make(chan ui.UIEvent, 16)), 40, 16)
 	if got := m.layoutPlan.output.Dy(); got != 13 {
@@ -783,257 +539,6 @@ func TestSearchUsesTheSameResolvedOutputRectangleAsView(t *testing.T) {
 		t.Fatalf("output window height = %d, want resolved output height %d", got, plan.output.Dy())
 	}
 	assertExactBlock(t, m.View().Content, 40, 16)
-}
-
-func TestContainerDividersDrawBetweenActiveChildren(t *testing.T) {
-	noTitle := ""
-	band := func(hideSocial bool) ui.LayoutNode {
-		return ui.LayoutNode{
-			Type: ui.LayoutTypeColumn,
-			Children: []ui.LayoutNode{
-				{
-					Type: ui.LayoutTypeRow, Dividers: true, Size: ui.Cells(4),
-					Children: []ui.LayoutNode{
-						{Type: ui.LayoutTypePane, Name: "social", Size: ui.Fraction(2),
-							Border: ui.PaneBorderHorizontal, Title: &noTitle, Hidden: hideSocial},
-						{Type: ui.LayoutTypePane, Name: "map", Size: ui.Fraction(1),
-							Border: ui.PaneBorderHorizontal, Title: &noTitle},
-					},
-				},
-				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-			},
-		}
-	}
-
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 21, 8)
-	addPane(t, m, "social")
-	addPane(t, m, "map")
-	setLayout(m, band(false))
-
-	plan := m.layoutPlan
-	social := findLeaf(t, plan, ui.LayoutTypePane, "social")
-	mapLeaf := findLeaf(t, plan, ui.LayoutTypePane, "map")
-	if social.outer != image.Rect(0, 0, 13, 4) || mapLeaf.outer != image.Rect(14, 0, 21, 4) {
-		t.Fatalf("band rects = %v and %v, want the divider cell between x=13 and x=14",
-			social.outer, mapLeaf.outer)
-	}
-
-	rows := assertExactBlock(t, m.View().Content, 21, 8)
-	plain := make([][]rune, len(rows))
-	for i, row := range rows {
-		plain[i] = []rune(ansi.Strip(row))
-	}
-	if plain[0][0] != '─' || plain[0][20] != '─' {
-		t.Fatalf("horizontal panes grew outer walls: %q", string(plain[0]))
-	}
-	if plain[0][13] != '┬' || plain[1][13] != '│' || plain[2][13] != '│' || plain[3][13] != '┴' {
-		t.Fatalf("divider column = %q and %q, want tee, bar, bar, tee at x=13",
-			string(plain[0]), string(plain[3]))
-	}
-
-	setLayout(m, band(true))
-	rows = assertExactBlock(t, m.View().Content, 21, 8)
-	for i, row := range rows {
-		if strings.ContainsRune(ansi.Strip(row), '│') {
-			t.Fatalf("row %d still draws a divider with one active child: %q", i, row)
-		}
-	}
-}
-
-func TestContainerDividersReuseBorderedPaneSeams(t *testing.T) {
-	noTitle := ""
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 6)
-	addPane(t, m, "left")
-	addPane(t, m, "right")
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeRow, Dividers: true,
-		Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypePane, Name: "left", Title: &noTitle},
-			{Type: ui.LayoutTypePane, Name: "right", Title: &noTitle},
-		},
-	})
-
-	plan := m.layoutPlan
-	left := findLeaf(t, plan, ui.LayoutTypePane, "left")
-	right := findLeaf(t, plan, ui.LayoutTypePane, "right")
-	if left.outer != image.Rect(0, 0, 11, 6) || right.outer != image.Rect(10, 0, 20, 6) {
-		t.Fatalf("pane rects = %v and %v, want one shared boundary at x=10", left.outer, right.outer)
-	}
-
-	rows := assertExactBlock(t, m.View().Content, 20, 6)
-	middle := []rune(ansi.Strip(rows[2]))
-	for _, x := range []int{0, 10, 19} {
-		if middle[x] != '│' {
-			t.Fatalf("middle row = %q, want vertical rule at x=%d", string(middle), x)
-		}
-	}
-	if middle[9] == '│' || middle[11] == '│' {
-		t.Fatalf("divider added walls beside the shared seam: %q", string(middle))
-	}
-}
-
-func TestColumnDividerDrawsInsideDeclaredGap(t *testing.T) {
-	noTitle := ""
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 15, 9)
-	addPane(t, m, "north")
-	addPane(t, m, "south")
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeColumn, Dividers: true, Gap: 3,
-		Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypePane, Name: "north", Border: ui.PaneBorderNone, Title: &noTitle},
-			{Type: ui.LayoutTypePane, Name: "south", Border: ui.PaneBorderNone, Title: &noTitle},
-		},
-	})
-
-	plan := m.layoutPlan
-	north := findLeaf(t, plan, ui.LayoutTypePane, "north")
-	south := findLeaf(t, plan, ui.LayoutTypePane, "south")
-	if north.outer != image.Rect(0, 0, 15, 3) || south.outer != image.Rect(0, 6, 15, 9) {
-		t.Fatalf("pane rects = %v and %v, want a three-row gap", north.outer, south.outer)
-	}
-
-	rows := assertExactBlock(t, m.View().Content, 15, 9)
-	if got := ansi.Strip(rows[4]); got != strings.Repeat("─", 15) {
-		t.Fatalf("middle gap row = %q, want divider", got)
-	}
-	if strings.ContainsRune(ansi.Strip(rows[3]), '─') || strings.ContainsRune(ansi.Strip(rows[5]), '─') {
-		t.Fatalf("divider escaped the center of its gap: %q / %q", rows[3], rows[5])
-	}
-}
-
-func TestDividerContainerPropagatesItsContinuousBorder(t *testing.T) {
-	noTitle := ""
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 20, 8)
-	for _, name := range []string{"left", "right", "bottom"} {
-		addPane(t, m, name)
-	}
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeColumn,
-		Children: []ui.LayoutNode{
-			{
-				Type: ui.LayoutTypeRow, Dividers: true,
-				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: "left", Border: ui.PaneBorderHorizontal, Title: &noTitle},
-					{Type: ui.LayoutTypePane, Name: "right", Border: ui.PaneBorderHorizontal, Title: &noTitle},
-				},
-			},
-			{Type: ui.LayoutTypePane, Name: "bottom", Title: &noTitle},
-		},
-	})
-
-	plan := m.layoutPlan
-	left := findLeaf(t, plan, ui.LayoutTypePane, "left")
-	bottom := findLeaf(t, plan, ui.LayoutTypePane, "bottom")
-	if left.outer.Max.Y != bottom.outer.Min.Y+1 {
-		t.Fatalf("nested seam does not overlap: top ends at %d, bottom starts at %d",
-			left.outer.Max.Y, bottom.outer.Min.Y)
-	}
-
-	rows := assertExactBlock(t, m.View().Content, 20, 8)
-	seam := ansi.Strip(rows[bottom.outer.Min.Y])
-	if strings.Count(seam, "─") < 17 {
-		t.Fatalf("nested seam is not continuous: %q", seam)
-	}
-}
-
-// TestDividerJoinsBordersAndSeparatorsAboveAndBelow covers the user-visible
-// gap where a row divider stopped one cell short of the pane border above it
-// and the separator below it instead of meeting them with tees.
-func TestDividerJoinsBordersAndSeparatorsAboveAndBelow(t *testing.T) {
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 21, 12)
-	addPane(t, m, "chat")
-	addPane(t, m, "group")
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeColumn,
-		Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(4)},
-			{
-				Type:     ui.LayoutTypeRow,
-				Dividers: true,
-				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-					{Type: ui.LayoutTypePane, Name: "group", Border: ui.PaneBorderNone},
-				},
-			},
-			{Type: ui.LayoutTypeSeparator, Size: ui.AutoSize()},
-			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
-		},
-	})
-
-	plan := m.layoutPlan
-	separator := findLeaf(t, plan, "", ui.LayoutTypeSeparator)
-	if separator.outer != image.Rect(0, 8, 21, 9) || !separator.content.Empty() {
-		t.Fatalf("separator outer=%v content=%v, want row 8 drawn by the border grid", separator.outer, separator.content)
-	}
-
-	rows := assertExactBlock(t, m.View().Content, 21, 12)
-	plain := make([][]rune, len(rows))
-	for i, row := range rows {
-		plain[i] = []rune(ansi.Strip(row))
-	}
-	if plain[3][0] != '└' || plain[3][10] != '┬' || plain[3][20] != '┘' {
-		t.Fatalf("chat bottom border = %q, want the divider to meet it with a tee", string(plain[3]))
-	}
-	for y := 4; y < 8; y++ {
-		if plain[y][10] != '│' {
-			t.Fatalf("row %d = %q, want the divider bar at x=10", y, string(plain[y]))
-		}
-	}
-	if plain[8][0] != '─' || plain[8][10] != '┴' || plain[8][20] != '─' {
-		t.Fatalf("separator row = %q, want the divider to meet it with a tee", string(plain[8]))
-	}
-}
-
-// TestSeparatorDoesNotTeeIntoPaneCornersBelow keeps a rule that merely
-// touches a pane corner from joining it: the corner belongs to the pane.
-func TestSeparatorDoesNotTeeIntoPaneCornersBelow(t *testing.T) {
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 8)
-	addPane(t, m, "map")
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeColumn,
-		Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypeSeparator, Size: ui.AutoSize()},
-			{Type: ui.LayoutTypePane, Name: "map", Size: ui.Cells(4)},
-			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
-		},
-	})
-
-	rows := assertExactBlock(t, m.View().Content, 12, 8)
-	top := []rune(ansi.Strip(rows[0]))
-	paneTop := []rune(ansi.Strip(rows[1]))
-	if string(top) != strings.Repeat("─", 12) {
-		t.Fatalf("separator row = %q, want a plain rule with no tees", string(top))
-	}
-	if paneTop[0] != '┌' || paneTop[11] != '┐' {
-		t.Fatalf("pane top border = %q, want its own corners", string(paneTop))
-	}
-}
-
-// TestSeparatorInsideRowKeepsWidgetRendering: a separator placed by a row
-// has no horizontal rule to contribute, so it stays a widget.
-func TestSeparatorInsideRowKeepsWidgetRendering(t *testing.T) {
-	m := resizeModel(t, newModel(make(chan ui.UIEvent, 8)), 12, 4)
-	setLayout(m, ui.LayoutNode{
-		Type: ui.LayoutTypeColumn,
-		Children: []ui.LayoutNode{
-			{
-				Type: ui.LayoutTypeRow,
-				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-					{Type: ui.LayoutTypeSeparator, Size: ui.Cells(1)},
-				},
-			},
-			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
-		},
-	})
-	separator := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeSeparator)
-	if want := image.Rect(11, 0, 12, 1); separator.content != want {
-		t.Fatalf("row separator content=%v, want %v for widget rendering", separator.content, want)
-	}
-	rows := assertExactBlock(t, m.View().Content, 12, 4)
-	if got := ansi.Strip(rows[0]); got != strings.Repeat(" ", 11)+"─" {
-		t.Fatalf("row separator rendered %q, want a rule in the final cell", got)
-	}
 }
 
 // TestBarNameDoesNotReplaceBuiltinWidget verifies that bar and built-in names
@@ -1060,77 +565,215 @@ func TestBarNameDoesNotReplaceBuiltinWidget(t *testing.T) {
 	}
 }
 
-func TestSeparatorLeavesKeepCharactersAndShareBorderStyle(t *testing.T) {
-	m := newModel(make(chan ui.UIEvent, 16))
-	m.styles.paneBorder = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	m = resizeModel(t, m, 40, 12)
+func TestExplicitGapsRemainBetweenOutputAndInput(t *testing.T) {
+	for _, gap := range []int{1, 3} {
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 60, 20)
+		setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), gap))
+		input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+		output := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, ui.OutputPaneName)
+		if got := input.outer.Min.Y - output.outer.Max.Y; got != gap {
+			t.Fatalf("gap = %d, want %d", got, gap)
+		}
+	}
+}
 
-	// Exercise a custom rule, a standalone default rule inside a row, and
-	// a default rule owned by the border grid. No input rules can mask them.
-	next, _ := m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
-		Type: ui.LayoutTypeColumn,
-		Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypeSeparator, SeparatorChar: "═", Size: ui.AutoSize()},
-			{Type: ui.LayoutTypeRow, Size: ui.Cells(1), Children: []ui.LayoutNode{
-				{Type: ui.LayoutTypeSeparator},
-			}},
+func TestContainedInputModesPreserveLabelsAndCursor(t *testing.T) {
+	for _, mode := range []string{"normal", "draft_editor", "picker", "search"} {
+		for _, size := range []image.Point{image.Pt(100, 30), image.Pt(20, 8), image.Pt(3, 3), image.Pt(1, 1)} {
+			t.Run(fmt.Sprintf("%s/%dx%d", mode, size.X, size.Y), func(t *testing.T) {
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), size.X, size.Y)
+				setLayout(m, containedInputLayout(ui.PaneBorderFull, ui.AutoSize(), 0))
+				switch mode {
+				case "normal":
+					m.Update(setInputMsg{text: "north"})
+				case "draft_editor":
+					m.Update(setInputMsg{text: "first\nsecond"})
+				case "picker":
+					m.Update(ui.PickerOptions{Title: "Aliases", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
+				case "search":
+					m.Update(ui.SearchOptions{Query: "query"})
+				}
+				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+				if input.content.Empty() {
+					t.Fatal("input content was consumed by borders")
+				}
+				view := m.View().Content
+				assertExactBlock(t, view, size.X, size.Y)
+				plain := ansi.Strip(view)
+				if (mode == "search" || mode == "picker") && !strings.Contains(plain, "█") {
+					t.Fatalf("focused %s cursor missing:\n%s", mode, plain)
+				}
+				if size.X == 100 {
+					var labels []string
+					switch mode {
+					case "normal":
+						labels = []string{"north"}
+					case "draft_editor":
+						labels = []string{"VERBATIM", "Enter send", "first", "second"}
+					case "picker":
+						labels = []string{"Aliases:", "north", "south", "> "}
+					}
+					for _, label := range labels {
+						if !strings.Contains(plain, label) {
+							t.Errorf("missing %q:\n%s", label, plain)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestUpdateAppliesGeometryOnce(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: "probe", Size: ui.Cells(3)},
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}})
+	for _, msg := range []tea.Msg{
+		tea.WindowSizeMsg{Width: 90, Height: 30},
+		updateBarsMsg{"status": {Left: "changed status"}},
+		ui.SearchOptions{Query: "test"},
+		tea.KeyPressMsg{Code: tea.KeyEsc},
+		setInputMsg{text: "first\nsecond"},
+	} {
+		before := m.layouts
+		m.Update(msg)
+		m.View()
+		if got := m.layouts - before; got != 1 {
+			t.Fatalf("%T applied geometry %d times", msg, got)
+		}
+	}
+}
+
+func TestResolveAndViewDoNotResizeWidgets(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 24)
+	m.Update(setInputMsg{text: strings.Repeat("a\nb\n", 12)})
+	before := m.layoutPlan
+	live, count := m.output.live, m.output.newLines
+	for range 3 {
+		m.resolveLayout()
+		m.View()
+	}
+	if before.leaves[0] != m.layoutPlan.leaves[0] || before.output != m.layoutPlan.output ||
+		live != m.output.live || count != m.output.newLines {
+		t.Fatal("measurement or rendering changed applied geometry/navigation")
+	}
+}
+
+func TestAutoPaneMeasuresWrappedContentAndBounds(t *testing.T) {
+	for _, test := range []struct{ width, limit, want int }{
+		{12, 20, 4}, // 20 cells at inner width 10, plus two border rows.
+		{7, 20, 6},
+		{7, 4, 4},
+	} {
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), test.width, 24)
+		addPane(t, m, "chat", strings.Repeat("a", 20))
+		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize(), MaxSize: &test.limit},
 			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-			{Type: ui.LayoutTypeSeparator, Size: ui.AutoSize()},
-		},
-	}}))
-	m = next.(*model)
+			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+		}})
+		if got := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy(); got != test.want {
+			t.Errorf("width %d, limit %d: auto pane height %d, want %d", test.width, test.limit, got, test.want)
+		}
+	}
+}
 
-	rows := assertExactBlock(t, m.View().Content, m.width, m.height)
-	expected := styledCell(m.styles.paneBorder.Render("─"))
-	for _, row := range []int{0, 1, m.height - 1} {
-		char := "─"
-		if row == 0 {
-			char = "═"
+func TestSearchToDraftEditorUsesFinalGeometry(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 80, 30)
+	m.Update(ui.SearchOptions{Query: "missing"})
+	m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
+	leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if got, want := leaf.content.Dy(), m.input.measureHeight(leaf.content.Dx(), ui.MaxLayoutCells); got != want {
+		t.Fatalf("search -> draft editor allocated height %d, preferred %d", got, want)
+	}
+}
+
+func TestHorizontalPressureKeepsInputReachable(t *testing.T) {
+	for _, width := range []int{100, 40, 3, 1} {
+		m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, 20)
+		setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeRow, Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
+				{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+			}},
+			{Type: ui.LayoutTypePane, Name: "sidebar", Size: ui.Cells(100), Border: ui.PaneBorderNone},
+		}})
+		leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+		if leaf.outer.Empty() {
+			t.Fatalf("input disappeared at width %d", width)
 		}
-		if got := ansi.Strip(rows[row]); got != strings.Repeat(char, m.width) {
-			t.Fatalf("row %d = %q, want an independent %s separator", row, got, char)
-		}
-		for x := range m.width {
-			cell := m.canvas.CellAt(x, row)
-			if cell == nil || !cell.Style.Equal(&expected.Style) {
-				t.Fatalf("separator cell (%d,%d) does not use the configured border style", x, row)
+		assertExactBlock(t, m.View().Content, width, 20)
+	}
+}
+
+func TestOversizedAutoPreferenceUsesAvailableSpace(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 40, 24)
+	layout := ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypeColumn, Size: ui.AutoSize(), Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Cells(ui.MaxLayoutCells), Border: ui.PaneBorderNone},
+			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(ui.MaxLayoutCells), Border: ui.PaneBorderNone},
+		}},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}}}
+	if _, err := ui.NormalizeLayoutTree(layout); err != nil {
+		t.Fatalf("fixture must be a valid layout: %v", err)
+	}
+	m.Update(normalized(layout))
+	input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if input.outer.Max.Y != 24 || input.content.Empty() || m.layoutPlan.output.Empty() {
+		t.Fatalf("oversized preference left usable space unallocated: input=%v output=%v", input.outer, m.layoutPlan.output)
+	}
+}
+
+func TestNestedInputSurvivesConstrainedGeometryInEveryMode(t *testing.T) {
+	for _, width := range []int{1, 2, 3, 40, 100} {
+		for _, height := range []int{1, 2, 3, 8, 30} {
+			for _, mode := range []string{"normal", "draft_editor", "search"} {
+				m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), width, height)
+				setLayout(m, staggeredLayout())
+				switch mode {
+				case "normal":
+					m.Update(setInputMsg{text: "edit"})
+				case "draft_editor":
+					m.Update(setInputMsg{text: "one\ntwo\nthree\nfour\nfive"})
+				case "search":
+					m.Update(ui.SearchOptions{Query: "query"})
+				}
+				input := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+				if input.content.Empty() || !input.content.In(image.Rect(0, 0, width, height)) {
+					t.Fatalf("%s at %dx%d: input outside terminal: %v", mode, width, height, input.content)
+				}
+				view := m.View().Content
+				assertExactBlock(t, view, width, height)
+				if mode == "search" && !strings.Contains(ansi.Strip(view), "█") {
+					t.Fatalf("search at %dx%d lost its cursor: %q", width, height, view)
+				}
 			}
 		}
 	}
 }
 
-// The separator's contract: anything that is not exactly one display cell
-// falls back to the default so the rule always spans its assigned width.
-func TestSeparatorChar(t *testing.T) {
-	cases := []struct {
-		name  string
-		char  string
-		width int
-		want  string
-	}{
-		{"default", "", 5, "─────"},
-		{"double rule", "═", 5, "═════"},
-		{"ascii equals", "=", 3, "==="},
-		{"wide char falls back", "全", 4, "────"},
-		{"multi-char falls back", "==", 4, "────"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newSeparator(tc.char, lipgloss.NewStyle())
-			s.setSize(tc.width, 1)
-			if got := s.view(); got != tc.want {
-				t.Errorf("view() = %q, want %q", got, tc.want)
-			}
-		})
-	}
+type measuringWidget struct {
+	width, height                int
+	preferred                    func(width int) int
+	preferredCalls               int
+	text                         string
+	measuredWidth, measuredLimit int
 }
 
-func TestSeparatorUsesSuppliedStyle(t *testing.T) {
-	borderStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	s := newSeparator("═", borderStyle)
-	s.setSize(3, 1)
-	if got, want := s.view(), borderStyle.Render("═══"); got != want {
-		t.Fatalf("view() = %q, want supplied style %q", got, want)
-	}
+var _ layoutWidget = (*measuringWidget)(nil)
+
+func (w *measuringWidget) minimumSize() image.Point { return image.Point{} }
+
+func (w *measuringWidget) setSize(width, height int) { w.width, w.height = width, height }
+
+func (w *measuringWidget) measureHeight(width, limit int) int {
+	w.preferredCalls++
+	w.measuredWidth, w.measuredLimit = width, limit
+	return min(limit, w.preferred(max(1, width)))
 }
+
+func (w *measuringWidget) view() string { return w.text }

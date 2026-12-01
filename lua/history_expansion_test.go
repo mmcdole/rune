@@ -72,38 +72,6 @@ func TestHistoryReplaysSingleCommandRepeatsWithLiteralBraces(t *testing.T) {
 	assertHistory(t, host, "#2 say {one;;two}")
 }
 
-// commitAndDispatchTestCommand drives a single input line without local echo.
-// A literal false consumes the line before history and command processing.
-func commitAndDispatchTestCommand(t *testing.T, engine *Engine, host *MockHost, text string) bool {
-	t.Helper()
-	effective, proceed := processTestLine(engine, input.Line{Text: text, Mode: input.ModeCommand})
-	if !proceed {
-		return false
-	}
-	if err := engine.ExecuteInputLine(effective, false); err != nil {
-		t.Fatal(err)
-	}
-	host.HistoryAdd(effective.Text)
-	return true
-}
-
-func assertHistory(t *testing.T, host *MockHost, want ...string) {
-	t.Helper()
-	entries := host.HistoryEntries()
-	got := make([]string, len(entries))
-	for i, entry := range entries {
-		got[i] = entry.Text
-	}
-	if len(got) != len(want) {
-		t.Fatalf("history: expected %q, got %q", want, got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("history: expected %q, got %q", want, got)
-		}
-	}
-}
-
 func TestHistoryExpansionPreservesStoredSurroundingWhitespace(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
@@ -573,4 +541,36 @@ func TestVerbatimBangIsLiteral(t *testing.T) {
 	engine.ExecuteInputLine(effective, false)
 
 	assertCommands(t, host, []string{"!"})
+}
+
+// commitAndDispatchTestCommand drives a single input line without local echo.
+// A literal false consumes the line before history and command processing.
+func commitAndDispatchTestCommand(t *testing.T, engine *Engine, host *MockHost, text string) bool {
+	t.Helper()
+	effective, proceed := processTestLine(engine, input.Line{Text: text, Mode: input.ModeCommand})
+	if !proceed {
+		return false
+	}
+	if err := engine.ExecuteInputLine(effective, false); err != nil {
+		t.Fatal(err)
+	}
+	host.HistoryAdd(effective.Text)
+	return true
+}
+
+func assertHistory(t *testing.T, host *MockHost, want ...string) {
+	t.Helper()
+	entries := host.HistoryEntries()
+	got := make([]string, len(entries))
+	for i, entry := range entries {
+		got[i] = entry.Text
+	}
+	if len(got) != len(want) {
+		t.Fatalf("history: expected %q, got %q", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("history: expected %q, got %q", want, got)
+		}
+	}
 }

@@ -13,35 +13,6 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// Fixtures have fixed history, dimensions, and content; setup is never timed.
-// No benchmark waits for a wall-clock frame timer. Explicit ticks make the
-// amount of work per operation independent of the machine's speed.
-func renderFixture(width, height int, sidebar bool) *model {
-	m := newModel(make(chan ui.UIEvent, 4096))
-	m.width, m.height, m.initialized = width, height, true
-	if sidebar {
-		m.layout = normalized(ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
-			{Type: ui.LayoutTypeRow, Dividers: true, Children: []ui.LayoutNode{
-				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
-				{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Cells(width / 3)},
-			}},
-			{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
-		}}})
-	}
-	m.applyLayout()
-	for n := range 200 {
-		line := fmt.Sprintf("\x1b[32mRoom %03d\x1b[0m: a \x1b[1;31mdragon\x1b[0m watches the northern gate.", n)
-		m.output.write(line)
-		if sidebar {
-			m.pane("chat").write(line)
-		}
-	}
-	m.output.setPrompt("HP:100 >")
-	m.applyLayout()
-	m.render()
-	return m
-}
-
 func BenchmarkRenderScreen(b *testing.B) {
 	for _, size := range [][2]int{{80, 24}, {270, 66}} {
 		b.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(b *testing.B) {
@@ -63,6 +34,23 @@ func BenchmarkRenderLayout(b *testing.B) {
 				m.applyLayout()
 			}
 		})
+	}
+}
+
+func BenchmarkLayoutFrame(b *testing.B) {
+	m := newModel(make(chan ui.UIEvent, 100))
+	m.width, m.height, m.initialized = 160, 50, true
+	m.layout = normalized(ui.LayoutTree{Root: staggeredLayout()})
+	m.applyLayout()
+	for _, name := range []string{"map", "chat", "targets", "stats", "group", ui.OutputPaneName} {
+		m.pane(name).write(strings.Repeat("sample text\n", 30))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		m.applyLayout()
+		m.render()
+		m.View()
 	}
 }
 
@@ -135,13 +123,6 @@ func BenchmarkRenderFlood(b *testing.B) {
 		m.View()
 	}
 	b.ReportMetric(100, "lines/op")
-}
-
-type renderByteCounter struct{ bytes int64 }
-
-func (w *renderByteCounter) Write(p []byte) (int, error) {
-	w.bytes += int64(len(p))
-	return len(p), nil
 }
 
 // Includes Rune Update/View, the ANSI->cells conversion used by Bubble Tea,
@@ -284,33 +265,6 @@ func BenchmarkRenderIdle(b *testing.B) {
 	}
 }
 
-func autoLayoutFixture(kind string, draft int) *model {
-	m := renderFixture(270, 66, false)
-	output := ui.LayoutNode{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone}
-	input := ui.LayoutNode{Type: ui.LayoutTypeInput, Size: ui.AutoSize()}
-	chat := ui.LayoutNode{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize()}
-	if kind == "auto_side" {
-		m.layout.Root = ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{chat, output, input}}
-	} else if kind == "input_beside_pane" {
-		chat.Size = ui.Cells(90)
-		input.Size = ui.Fraction(1)
-		m.layout.Root = ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{output,
-			{Type: ui.LayoutTypeRow, Size: ui.AutoSize(), Children: []ui.LayoutNode{input, chat}},
-		}}
-	}
-	if _, err := ui.NormalizeLayoutTree(m.layout); err != nil {
-		panic(err)
-	}
-	m.pane("chat").write("chat line")
-	if draft > 0 {
-		m.input.setValue(strings.Repeat("say This is an unchanged draft line.\n", draft))
-	}
-	m.applyLayout()
-	m.render()
-	m.renderInterval, m.throttled = defaultRenderInterval, true
-	return m
-}
-
 func BenchmarkRenderAutoLayoutOutput(b *testing.B) {
 	for _, kind := range []string{"default", "auto_side", "input_beside_pane"} {
 		for _, draft := range []int{0, 1000} {
@@ -381,4 +335,11 @@ func BenchmarkRenderDraftEdit(b *testing.B) {
 			}
 		})
 	}
+}
+
+type renderByteCounter struct{ bytes int64 }
+
+func (w *renderByteCounter) Write(p []byte) (int, error) {
+	w.bytes += int64(len(p))
+	return len(p), nil
 }

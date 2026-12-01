@@ -173,7 +173,7 @@ func TestPushedDraftSendsNothingBack(t *testing.T) {
 func TestDraftModeTogglePreservesEditingState(t *testing.T) {
 	for _, draft := range []string{"look;east", "/lua -- keep the newline\nrune.echo('hello')"} {
 		t.Run(draft, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.handlePaste(draft)
 			h.in.setCursor(3, 0)
 			h.in.selectAll()
@@ -196,7 +196,7 @@ func TestDraftModeTogglePreservesEditingState(t *testing.T) {
 }
 
 func TestExplicitCommandModeSurvivesStructuredEdits(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.handlePaste("/lua -- comment\n")
 	h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
 	h.in.handlePaste("\trune.echo('hello')\n")
@@ -216,7 +216,7 @@ func TestExplicitCommandModeSurvivesStructuredEdits(t *testing.T) {
 }
 
 func TestAltEnterDoesNotOverrideSubmissionMode(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.handlePaste("first\nsecond")
 	h.in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
 	if len(h.submitted) != 0 || h.in.submissionMode != input.ModeVerbatim {
@@ -229,7 +229,7 @@ func TestAltEnterDoesNotOverrideSubmissionMode(t *testing.T) {
 }
 
 func TestMultilineCommandHistoryRestoresModeAndNavigation(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["down"] = input.Binding{Enabled: true}
 	draft := input.Command("/lua -- comment\nrune.echo('hello')")
 	h.in.setSubmission(draft, 0)
@@ -244,7 +244,7 @@ func TestMultilineCommandHistoryRestoresModeAndNavigation(t *testing.T) {
 }
 
 func TestKeepMultilineCommandSelectsAndReplacesWholeDraft(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setKeepOnSubmit(true)
 	draft := input.Command("/lua -- comment\nrune.echo('hello')")
 	h.in.setSubmission(draft, 0)
@@ -268,7 +268,7 @@ func TestKeepMultilineCommandSelectsAndReplacesWholeDraft(t *testing.T) {
 }
 
 func TestModeShortcutsRespectOverlayCaptureAndAltGr(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.handlePaste("look")
 	h.in.handleKey(altGrPress('v', "v"))
 	if h.in.value() != "lookv" || h.in.submissionMode != input.ModeCommand {
@@ -331,7 +331,7 @@ func TestExternalEditorHintTracksBindingUpdates(t *testing.T) {
 }
 
 func TestEscapeConfirmationDoesNotConsumeSubmit(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.handlePaste("first\nsecond")
 	h.in.handleKey(keyPress(tea.KeyEsc))
 	h.in.handleKey(keyPress(tea.KeyEnter))
@@ -346,7 +346,7 @@ func TestEscapeConfirmationDoesNotConsumeSubmit(t *testing.T) {
 func TestDraftEditorWrapDoesNotSplitSlashCommand(t *testing.T) {
 	for _, prefix := range []string{"/lua rune.echo('", "/echo "} {
 		t.Run(prefix, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.setSize(30, 0)
 			draft := prefix + strings.Repeat("long command ", 30)
 			if strings.HasPrefix(prefix, "/lua") {

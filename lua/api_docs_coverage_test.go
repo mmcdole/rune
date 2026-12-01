@@ -15,6 +15,15 @@ import (
 // table for every public rune.* function, and asserts it is mentioned somewhere
 // in those reference pages, so a new public function cannot ship undocumented.
 
+func TestPublicAPIDocumented(t *testing.T) {
+	documented := documentedNames(t)
+	for _, name := range publicCoreFunctions(t) {
+		if !documented[name] {
+			t.Errorf("public function %s (defined in lua/core) is not mentioned in website/src/content/docs/reference/api/", name)
+		}
+	}
+}
+
 // The per-registry management suite is documented once, as the shared
 // registry contract on reference/api/index.md (#managing), rather than
 // enumerated on every namespace page.
@@ -125,13 +134,4 @@ func documentedNames(t *testing.T) map[string]bool {
 		t.Fatalf("no rune.* tokens found under %s; are the reference pages present?", docDir)
 	}
 	return documented
-}
-
-func TestPublicAPIDocumented(t *testing.T) {
-	documented := documentedNames(t)
-	for _, name := range publicCoreFunctions(t) {
-		if !documented[name] {
-			t.Errorf("public function %s (defined in lua/core) is not mentioned in website/src/content/docs/reference/api/", name)
-		}
-	}
 }

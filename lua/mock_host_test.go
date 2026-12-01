@@ -196,21 +196,6 @@ func (m *MockHost) OnBarsChange() {
 	m.BarsChanges++
 }
 
-// DrainSnapshotChanges returns and resets the binds, layout, and bars
-// stale-snapshot notification counts.
-func (m *MockHost) DrainSnapshotChanges() (binds, layout, bars int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	binds, layout, bars = m.BindsChanges, m.LayoutChanges, m.BarsChanges
-	m.BindsChanges, m.LayoutChanges, m.BarsChanges = 0, 0, 0
-	return binds, layout, bars
-}
-
-func (m *MockHost) DrainLayoutChanges() int {
-	_, layout, _ := m.DrainSnapshotChanges()
-	return layout
-}
-
 func (m *MockHost) ShowPicker(opts ui.PickerOptions) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -428,6 +413,21 @@ func (m *MockHost) DrainScheduledTimers() []struct {
 	timers := m.ScheduledTimers
 	m.ScheduledTimers = nil
 	return timers
+}
+
+// DrainSnapshotChanges returns and resets the binds, layout, and bars
+// stale-snapshot notification counts.
+func (m *MockHost) DrainSnapshotChanges() (binds, layout, bars int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	binds, layout, bars = m.BindsChanges, m.LayoutChanges, m.BarsChanges
+	m.BindsChanges, m.LayoutChanges, m.BarsChanges = 0, 0, 0
+	return binds, layout, bars
+}
+
+func (m *MockHost) DrainLayoutChanges() int {
+	_, layout, _ := m.DrainSnapshotChanges()
+	return layout
 }
 
 func TestMockSetInputUsesVerbatimAdmissionAndStickyReset(t *testing.T) {

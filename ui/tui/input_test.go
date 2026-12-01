@@ -14,13 +14,6 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-func newTestInput(width int) *inputField {
-	styles := defaultStyles()
-	in := newInputField(styles, newSearch(newScrollback(100), styles))
-	in.setSize(width, in.measureHeight(width, ui.MaxLayoutCells))
-	return in
-}
-
 func TestModalPickerShowsResultsAboveItsQueryField(t *testing.T) {
 	in := newTestInput(40)
 	in.setValue("unfinished command")
@@ -45,14 +38,6 @@ func TestModalPickerShowsResultsAboveItsQueryField(t *testing.T) {
 	if in.value() != "unfinished command" || !strings.Contains(text.StripANSI(in.view()), "unfinished command") {
 		t.Fatal("closing picker did not restore the command draft")
 	}
-}
-
-func inputLabels(in *inputField) string {
-	var labels []string
-	for _, lbl := range in.labels() {
-		labels = append(labels, text.StripANSI(lbl.text))
-	}
-	return strings.Join(labels, "\n")
 }
 
 func TestInputRenderingHonorsAllocation(t *testing.T) {
@@ -455,7 +440,7 @@ func TestCommandLineScrollsHorizontallyToKeepCursorVisible(t *testing.T) {
 	}
 }
 
-func TestCommandLineLeavesMultilineKeysToTheController(t *testing.T) {
+func TestCommandLineLeavesMultilineKeysToDraftEditor(t *testing.T) {
 	in := newTestInput(40)
 	in.setValue("north")
 	for _, key := range []tea.KeyPressMsg{

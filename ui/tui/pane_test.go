@@ -20,7 +20,7 @@ func TestOutputPaneImplementsPaneLifecycle(t *testing.T) {
 		t.Fatal("output pane was not pre-created")
 	}
 	if output != m.output {
-		t.Fatal("output registry entry does not preserve controller identity")
+		t.Fatal("output registry entry does not preserve pane identity")
 	}
 
 	if m.pane(ui.OutputPaneName) != output {
@@ -338,21 +338,6 @@ func TestReplaceOrdinaryPaneCreatesAndSnapsToLive(t *testing.T) {
 	if got := status.view(); got != "HP 11\nMP 5" {
 		t.Fatalf("replaced pane content = %q", got)
 	}
-}
-
-func newTestPane(width, height int, lines ...string) (*pane, *scrollback) {
-	v := newPane(ui.OutputPaneName, 1000, defaultStyles())
-	buf := v.scrollback
-	v.setSize(width, height)
-	for _, l := range lines {
-		buf.append(l)
-		v.onNewLines(1)
-	}
-	return v, buf
-}
-
-func viewRows(v *pane) []string {
-	return strings.Split(v.view(), "\n")
 }
 
 func TestPanePromptFitsSingleRow(t *testing.T) {
@@ -1313,4 +1298,19 @@ func TestPrintedTabsAreExpanded(t *testing.T) {
 	if got := m.output.prompt; got != "HP      > " {
 		t.Errorf("prompt = %q, want tab expanded", got)
 	}
+}
+
+func newTestPane(width, height int, lines ...string) (*pane, *scrollback) {
+	v := newPane(ui.OutputPaneName, 1000, defaultStyles())
+	buf := v.scrollback
+	v.setSize(width, height)
+	for _, l := range lines {
+		buf.append(l)
+		v.onNewLines(1)
+	}
+	return v, buf
+}
+
+func viewRows(v *pane) []string {
+	return strings.Split(v.view(), "\n")
 }

@@ -15,7 +15,7 @@ func TestDefaultNewlineBindingsInBothInputModes(t *testing.T) {
 		{Code: 'j', Mod: tea.ModCtrl}, {Code: tea.KeyEnter, Mod: tea.ModShift},
 		{Code: tea.KeyEnter, Mod: tea.ModCtrl}, {Code: tea.KeyKpEnter, Mod: tea.ModShift},
 	} {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.setText("hello", 0)
 		h.in.handleKey(msg)
 		h.in.handleKey(msg)
@@ -49,7 +49,7 @@ func TestInputBindingsChangeRoutingAndHints(t *testing.T) {
 	if strings.Contains(labels, "Ctrl+J") || strings.Contains(labels, "Alt+Enter") {
 		t.Fatalf("unexpected secondary hint: %s", labels)
 	}
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setBindings(keys)
 	h.in.handlePaste("first\nsecond")
 	h.in.handleKey(keyPress(tea.KeyEnter))
@@ -68,7 +68,7 @@ func TestInputBindingsChangeRoutingAndHints(t *testing.T) {
 }
 
 func TestInputActionsRespectModalPicker(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setBindings(input.Bindings{
 		"f1": {Action: "input.submit", Enabled: true},
 		"f2": {Action: "input.newline", Enabled: true},
@@ -85,7 +85,7 @@ func TestInputActionsRespectModalPicker(t *testing.T) {
 }
 
 func TestInlinePickerEnterSelectsWithoutReboundSubmit(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setBindings(input.Bindings{"ctrl+s": {Action: "input.submit", Enabled: true}})
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2, Inline: true})
 	h.in.handleKey(keyPress(tea.KeyEnter))
@@ -126,7 +126,7 @@ func TestBindingReplacementRemovalAndDisabledHints(t *testing.T) {
 }
 
 func TestNamedActionRespectsTypingAndPhysicalKeypad(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	bindings := input.DefaultBindings()
 	bindings["j"] = input.Binding{Action: "input.submit", Enabled: true}
 	bindings["numpad_enter"] = input.Binding{Action: "input.newline", Enabled: true}
@@ -145,7 +145,7 @@ func TestNamedActionRespectsTypingAndPhysicalKeypad(t *testing.T) {
 func TestReboundCancelAcrossInputContexts(t *testing.T) {
 	for _, context := range []string{"normal", "draft_editor", "inline", "modal", "search"} {
 		t.Run(context, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			bindings := input.DefaultBindings()
 			delete(bindings, "esc")
 			bindings["ctrl+g"] = input.Binding{Action: "input.cancel", Enabled: true}
@@ -239,7 +239,7 @@ func TestExternalEditorAndCancelHintsFollowActions(t *testing.T) {
 func TestReboundExternalEditorUsesDraftAndRespectsOverlays(t *testing.T) {
 	for _, context := range []string{"normal", "draft_editor", "inline", "modal", "search"} {
 		t.Run(context, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			bindings := input.DefaultBindings()
 			delete(bindings, "ctrl+e")
 			bindings["f2"] = input.Binding{Action: "input.open_editor", Enabled: true}
@@ -295,7 +295,7 @@ func TestSearchCancelHintUsesBindingSnapshot(t *testing.T) {
 // A held editing key repeats faster than a Session round trip, so the default
 // word actions edit the widget directly instead of asking Lua to.
 func TestDefaultWordActionsEditInputDirectly(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setBindings(input.DefaultBindings())
 	h.in.setText("go north west", 0)
 	h.events = nil
@@ -336,7 +336,7 @@ func TestDefaultWordActionsEditInputDirectly(t *testing.T) {
 }
 
 func TestWordActionsInDraftEditorAndInlinePicker(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
 	h.in.handlePaste("say\nhello world")
 	h.in.handleKey(keyPress(tea.KeyF2))
@@ -344,7 +344,7 @@ func TestWordActionsInDraftEditorAndInlinePicker(t *testing.T) {
 		t.Fatalf("draft editor delete_word = %q", got)
 	}
 
-	h = newControllerHarness()
+	h = newInputHarness()
 	h.in.setBindings(input.Bindings{"f2": {Action: "input.delete_word", Enabled: true}})
 	h.in.setText("cast mis", 0)
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 4, Inline: true})

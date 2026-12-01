@@ -172,17 +172,6 @@ func newMockUI() *mockUI {
 	}
 }
 
-func cleanupTestSession(t testing.TB, s *Session) {
-	t.Cleanup(func() {
-		s.cancelBackgroundWork()
-		s.net.Disconnect()
-		s.backgroundWork.Wait()
-		s.engine.Close()
-		s.timer.Stop()
-		s.logStop()
-	})
-}
-
 func (m *mockUI) Run() error { <-m.done; return nil }
 func (m *mockUI) Quit() {
 	select {
@@ -217,13 +206,25 @@ func (m *mockUI) CommitPrompt(text string) {
 	m.displayEvents = append(m.displayEvents, "commit:"+text)
 }
 
-func (m *mockUI) SetInput(text string, rev uint64) {
-}
+func (m *mockUI) SetInput(text string, rev uint64) {}
 
 func (m *mockUI) SetInputSubmission(submission input.Submission, rev uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.submissions = append(m.submissions, submission)
+}
+
+func (m *mockUI) SetInputCursor(pos int, rev uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inputCursor = append(m.inputCursor, pos)
+}
+
+func (m *mockUI) OpenEditor(initial string) (string, bool) {
+	if m.openEditorFn != nil {
+		return m.openEditorFn(initial)
+	}
+	return "", false
 }
 
 func (m *mockUI) UpdateBars(content map[string]ui.BarContent) {
@@ -232,12 +233,14 @@ func (m *mockUI) UpdateBars(content map[string]ui.BarContent) {
 	m.bars = content
 	m.barPushes++
 }
+
 func (m *mockUI) UpdateBinds(keys input.Bindings) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.bindsPushed = keys
 	m.bindPushes++
 }
+
 func (m *mockUI) UpdateLayout(layout ui.LayoutTree) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -251,6 +254,14 @@ func (m *mockUI) UpdateConfig(cfg ui.Config) {
 	m.config = cfg
 	m.configPushes = append(m.configPushes, cfg)
 }
+
+func (m *mockUI) ShowPicker(opts ui.PickerOptions)                      {}
+func (m *mockUI) ShowSearch(opts ui.SearchOptions)                      {}
+func (m *mockUI) SetClipboard(text string)                              {}
+func (m *mockUI) WritePane(name, text string)                           {}
+func (m *mockUI) ReplacePane(name, text string)                         {}
+func (m *mockUI) ClearPane(name string)                                 {}
+func (m *mockUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *mockUI) pushedConfig() ui.Config {
 	m.mu.Lock()
@@ -302,27 +313,6 @@ func (m *mockUI) pushedBinds() input.Bindings {
 	return m.bindsPushed
 }
 
-func (m *mockUI) ShowPicker(opts ui.PickerOptions) {}
-func (m *mockUI) ShowSearch(opts ui.SearchOptions) {}
-func (m *mockUI) SetClipboard(text string)         {}
-func (m *mockUI) WritePane(name, text string)      {}
-func (m *mockUI) ReplacePane(name, text string)    {}
-func (m *mockUI) ClearPane(name string)            {}
-
-func (m *mockUI) SetInputCursor(pos int, rev uint64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.inputCursor = append(m.inputCursor, pos)
-}
-func (m *mockUI) OpenEditor(initial string) (string, bool) {
-	if m.openEditorFn != nil {
-		return m.openEditorFn(initial)
-	}
-	return "", false
-}
-
-func (m *mockUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
-
 func (m *mockUI) drainPrinted() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -349,22 +339,41 @@ func (m *mockUI) drainDisplayEvents() []string {
 
 // --- Session test helpers ---
 
-// newTestSession boots a Session against mocks with the real embedded
-// core scripts, without starting Run's goroutines - tests call the
-// same handlers the event loop dispatches to, synchronously.
-func newTestSession(t *testing.T) (*Session, *mockNetwork, *mockUI) {
+func cleanupTestSession(t testing.TB, s *Session) {
+	t.Cleanup(func() {
+		s.cancelBackgroundWork()
+		s.net.Disconnect()
+		s.backgroundWork.Wait()
+		s.engine.Close()
+		s.timer.Stop()
+		s.logStop()
+	})
+}
+
+// bootTestSession boots a Session against mocks with the real embedded core
+// scripts, without starting Run's goroutines - tests call the same handlers
+// the event loop dispatches to, synchronously. Printed startup lines are left
+// buffered so boot tests can inspect them.
+func bootTestSession(t *testing.T, cfg Config) (*Session, *mockNetwork, *mockUI) {
 	t.Helper()
 
 	net := newMockNetwork()
 	uiMock := newMockUI()
-	s := New(net, uiMock, Config{
-		ConfigDir: t.TempDir(),
-	})
+	s := New(net, uiMock, cfg)
 	if err := s.startup(); err != nil {
 		t.Fatalf("boot failed: %v", err)
 	}
-	uiMock.drainPrinted() // discard startup banner
 	cleanupTestSession(t, s)
+	return s, net, uiMock
+}
+
+// newTestSession boots a Session in a fresh temp config dir and discards the
+// startup banner.
+func newTestSession(t *testing.T) (*Session, *mockNetwork, *mockUI) {
+	t.Helper()
+
+	s, net, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir()})
+	uiMock.drainPrinted() // discard startup banner
 	return s, net, uiMock
 }
 

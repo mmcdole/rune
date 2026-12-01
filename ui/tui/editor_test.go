@@ -94,15 +94,15 @@ func TestDraftEditorLocalKeySemantics(t *testing.T) {
 		{Code: tea.KeyKpEnter, Mod: tea.ModCtrl},
 	} {
 		if in.handleEditKey(msg) {
-			t.Fatal("newline actions belong to the controller")
+			t.Fatal("newline actions belong to handleKey")
 		}
 	}
 
 	if in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyEnter}) {
-		t.Fatal("plain Enter belongs to the submit controller")
+		t.Fatal("plain Enter belongs to handleKey")
 	}
 	if in.handleEditKey(tea.KeyPressMsg{Code: tea.KeyKpEnter}) {
-		t.Fatal("keypad Enter belongs to the submit controller")
+		t.Fatal("keypad Enter belongs to handleKey")
 	}
 	if got := in.value(); got != "one\ntwo" {
 		t.Fatalf("plain Enter mutated draft: %q", got)

@@ -341,29 +341,6 @@ func TestKeyNamesMatchAcrossEncodings(t *testing.T) {
 	}
 }
 
-// decodedKeyNames runs raw terminal input through ultraviolet's decoder and
-// returns the name of each key press. Modifier and lock key presses, which
-// kitty flag 8 reports, are omitted.
-func decodedKeyNames(t *testing.T, raw string) []string {
-	t.Helper()
-	var d uv.EventDecoder
-	var names []string
-	for buf := []byte(raw); len(buf) > 0; {
-		n, ev := d.Decode(buf)
-		if n == 0 {
-			t.Fatalf("decoder stalled on %q", buf)
-		}
-		buf = buf[n:]
-		key, ok := ev.(uv.KeyPressEvent)
-		if !ok || (key.Code >= tea.KeyLeftShift && key.Code <= tea.KeyIsoLevel5Shift) ||
-			key.Code == tea.KeyCapsLock || key.Code == tea.KeyNumLock || key.Code == tea.KeyScrollLock {
-			continue
-		}
-		names = append(names, keyToString(tea.KeyPressMsg(key)))
-	}
-	return names
-}
-
 // TestCapturedKeyNamesMatch checks real captures written by keymatrix.py into
 // testdata/keycaptures/*.jsonl, one object per line: {"mode", "layout",
 // "label", "reads": [{"bytes": raw bytes as latin-1}]}. A label must name the
@@ -420,7 +397,7 @@ func TestCapturedKeyNamesMatch(t *testing.T) {
 // on). The decoded name was "shift+|" in the second case.
 func TestTextBindFiresInBothNumpadModes(t *testing.T) {
 	for _, raw := range []string{"§", "\x1b[124;130;167u"} {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.setBindings(input.Bindings{"§": {Enabled: true}})
 		h.in.handleKey(decodeKeyPress(t, raw))
 		if binds := h.executeBinds(); !slices.Equal(binds, []ui.ExecuteBindMsg{"§"}) || h.in.value() != "" {
@@ -431,7 +408,7 @@ func TestTextBindFiresInBothNumpadModes(t *testing.T) {
 
 func TestTextInputActionFiresInBothNumpadModes(t *testing.T) {
 	for _, raw := range []string{"!", "\x1b[49;130;33u"} {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.setBindings(input.Bindings{"!": {Action: "input.toggle_mode", Enabled: true}})
 		before := h.in.submissionMode
 		h.in.handleKey(decodeKeyPress(t, raw))
@@ -444,13 +421,36 @@ func TestTextInputActionFiresInBothNumpadModes(t *testing.T) {
 // One name per press: the layout key and Shift do not also name a text key,
 // or the bind would again depend on numpad mode.
 func TestTextKeyHasNoPhysicalActionName(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setBindings(input.Bindings{"shift+1": {Action: "input.toggle_mode", Enabled: true}})
 	before := h.in.submissionMode
 	h.in.handleKey(decodeKeyPress(t, "\x1b[49;130;33u"))
 	if h.in.submissionMode != before || h.in.value() != "!" {
 		t.Fatalf("shift+1 action ran: mode %v, draft %q", h.in.submissionMode, h.in.value())
 	}
+}
+
+// decodedKeyNames runs raw terminal input through ultraviolet's decoder and
+// returns the name of each key press. Modifier and lock key presses, which
+// kitty flag 8 reports, are omitted.
+func decodedKeyNames(t *testing.T, raw string) []string {
+	t.Helper()
+	var d uv.EventDecoder
+	var names []string
+	for buf := []byte(raw); len(buf) > 0; {
+		n, ev := d.Decode(buf)
+		if n == 0 {
+			t.Fatalf("decoder stalled on %q", buf)
+		}
+		buf = buf[n:]
+		key, ok := ev.(uv.KeyPressEvent)
+		if !ok || (key.Code >= tea.KeyLeftShift && key.Code <= tea.KeyIsoLevel5Shift) ||
+			key.Code == tea.KeyCapsLock || key.Code == tea.KeyNumLock || key.Code == tea.KeyScrollLock {
+			continue
+		}
+		names = append(names, keyToString(tea.KeyPressMsg(key)))
+	}
+	return names
 }
 
 func decodeKeyPress(t *testing.T, raw string) tea.KeyPressMsg {

@@ -15,8 +15,11 @@ type UI interface {
 	CommitPrompt(text string)
 	// Draft edits carry Session's revision for that edit. The UI echoes the
 	// latest revision it has applied in InputChangedMsg and CursorMovedMsg.
+	// Cursor positions are zero-based rune offsets.
 	SetInput(text string, rev uint64)
 	SetInputSubmission(submission input.Submission, rev uint64)
+	SetInputCursor(pos int, rev uint64)
+	OpenEditor(initial string) (string, bool)
 
 	// Updates
 	UpdateBars(content map[string]BarContent)
@@ -33,11 +36,6 @@ type UI interface {
 	WritePane(name, text string)
 	ReplacePane(name, text string)
 	ClearPane(name string)
-
-	// Input primitives. Cursor positions are zero-based rune offsets.
-	SetInputCursor(pos int, rev uint64)
-	OpenEditor(initial string) (string, bool)
-
 	// ScrollPane moves a named pane's scroll position. Lines applies to
 	// PaneScrollUp and PaneScrollDown only.
 	ScrollPane(name string, op PaneScrollOp, lines int)

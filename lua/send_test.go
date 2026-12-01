@@ -576,13 +576,6 @@ func TestSendExpansionStopsAtFirstFailedSend(t *testing.T) {
 	}
 }
 
-func head(s []string) []string {
-	if len(s) > 3 {
-		return s[:3]
-	}
-	return s
-}
-
 // A watchdog interruption inside an expansion must not leave the expansion
 // marked active, or every later rune.send would share the stale budget and
 // wedge permanently once a command fails or the budget runs out.
@@ -590,7 +583,7 @@ func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	engine.CallTimeout = 100 * time.Millisecond
-	if err := engine.DoString("setup", `rune.alias.exact("spin", function() `+runawayLoop(engine)+` end)`); err != nil {
+	if err := engine.DoString("setup", `rune.alias.exact("spin", function() `+runawayLoop()+` end)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.DoString("spin", `rune.send("spin")`); err == nil {
@@ -611,4 +604,11 @@ func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 	if got := host.DrainNetworkCalls(); len(got) != 1000 {
 		t.Fatalf("sent %d commands after recovery, want 1000", len(got))
 	}
+}
+
+func head(s []string) []string {
+	if len(s) > 3 {
+		return s[:3]
+	}
+	return s
 }

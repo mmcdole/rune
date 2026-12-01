@@ -281,45 +281,6 @@ func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	}
 }
 
-func assertOutputWindowRowCentered(t *testing.T, view, want string) {
-	t.Helper()
-	rows := strings.Split(view, "\n")
-	for i, row := range rows {
-		if runetext.StripANSI(row) != want {
-			continue
-		}
-		center := (len(rows) - 1) / 2
-		if i < center-1 || i > center+1 {
-			t.Fatalf("row %q rendered at output window row %d of %d, want it centered near %d\n%s",
-				want, i, len(rows), center, runetext.StripANSI(view))
-		}
-		return
-	}
-	t.Fatalf("row %q is outside the output window:\n%s", want, runetext.StripANSI(view))
-}
-
-func assertOutputWindowRowHighlighted(t *testing.T, view, want string) {
-	t.Helper()
-	for _, row := range strings.Split(view, "\n") {
-		if runetext.StripANSI(row) != want {
-			continue
-		}
-		if !strings.Contains(row, "\x1b[") {
-			t.Fatalf("row %q is visible but not highlighted:\n%s", want, runetext.StripANSI(view))
-		}
-		return
-	}
-	t.Fatalf("row %q is outside the output window:\n%s", want, runetext.StripANSI(view))
-}
-
-func newTestBuffer(lines ...string) *scrollback {
-	buf := newScrollback(1000)
-	for _, l := range lines {
-		buf.append(l)
-	}
-	return buf
-}
-
 func TestScanOlderReturnsChronologicalWindow(t *testing.T) {
 	buf := newTestBuffer("a thief", "quiet", "the THIEF again")
 	matches, more := scanOlder(buf, substringMatcher("thief"), buf.seq(2), searchPageSize)
@@ -430,18 +391,6 @@ func TestScanOlderPagesNearestMatches(t *testing.T) {
 	if more {
 		t.Error("scan that reached the oldest row must not report more")
 	}
-}
-
-func newTestSearch(lines ...string) *search {
-	return newSearch(newTestBuffer(lines...), defaultStyles())
-}
-
-// Preserve search state and allocate its inputField renderer within the limit.
-func searchInput(s *search, width, limit int) *inputField {
-	in := newInputField(s.styles, s)
-	in.mode = modeSearch
-	in.setSize(width, in.measureHeight(width, limit))
-	return in
 }
 
 func TestSearchOpenPreservesQueryAndTypingReplaces(t *testing.T) {
@@ -708,4 +657,47 @@ func TestSearchListShowsMatchPastRowWidth(t *testing.T) {
 	if !strings.Contains(row, "thief") || !strings.Contains(row, "…") {
 		t.Fatalf("list row = %q, want the match visible behind an ellipsis", row)
 	}
+}
+
+func assertOutputWindowRowCentered(t *testing.T, view, want string) {
+	t.Helper()
+	rows := strings.Split(view, "\n")
+	for i, row := range rows {
+		if runetext.StripANSI(row) != want {
+			continue
+		}
+		center := (len(rows) - 1) / 2
+		if i < center-1 || i > center+1 {
+			t.Fatalf("row %q rendered at output window row %d of %d, want it centered near %d\n%s",
+				want, i, len(rows), center, runetext.StripANSI(view))
+		}
+		return
+	}
+	t.Fatalf("row %q is outside the output window:\n%s", want, runetext.StripANSI(view))
+}
+
+func assertOutputWindowRowHighlighted(t *testing.T, view, want string) {
+	t.Helper()
+	for _, row := range strings.Split(view, "\n") {
+		if runetext.StripANSI(row) != want {
+			continue
+		}
+		if !strings.Contains(row, "\x1b[") {
+			t.Fatalf("row %q is visible but not highlighted:\n%s", want, runetext.StripANSI(view))
+		}
+		return
+	}
+	t.Fatalf("row %q is outside the output window:\n%s", want, runetext.StripANSI(view))
+}
+
+func newTestSearch(lines ...string) *search {
+	return newSearch(newTestBuffer(lines...), defaultStyles())
+}
+
+// Preserve search state and allocate its inputField renderer within the limit.
+func searchInput(s *search, width, limit int) *inputField {
+	in := newInputField(s.styles, s)
+	in.mode = modeSearch
+	in.setSize(width, in.measureHeight(width, limit))
+	return in
 }

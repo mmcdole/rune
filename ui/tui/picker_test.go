@@ -12,55 +12,6 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// newInlinePickerModel builds a model with an inline picker open over a
-// command-style item list and the input seeded with text, returning the
-// event channel so tests can observe picker cancel messages.
-func newInlinePickerModel(t *testing.T, dismissOnSpace bool, initial string) (*model, chan ui.UIEvent) {
-	t.Helper()
-
-	events := make(chan ui.UIEvent, 64)
-	m := newModel(events)
-
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = next.(*model)
-
-	next, _ = m.Update(ui.PickerOptions{
-		Items: []ui.PickerItem{
-			{Text: "/connect", Value: "/connect"},
-			{Text: "/disconnect", Value: "/disconnect"},
-		},
-		CallbackID:     1,
-		Inline:         true,
-		DismissOnSpace: dismissOnSpace,
-	})
-	m = next.(*model)
-
-	next, _ = m.Update(setInputMsg{text: initial})
-	m = next.(*model)
-
-	if m.input.mode != modePickerInline {
-		t.Fatalf("expected inline picker mode after setup, got %v", m.input.mode)
-	}
-	drainPickerCancels(events) // discard setup noise
-	return m, events
-}
-
-// drainPickerCancels empties the event channel and returns any
-// picker cancellation messages (Accepted == false) it contained.
-func drainPickerCancels(events chan ui.UIEvent) []ui.PickerSelectMsg {
-	var cancels []ui.PickerSelectMsg
-	for {
-		select {
-		case ev := <-events:
-			if sel, ok := ev.(ui.PickerSelectMsg); ok && !sel.Accepted {
-				cancels = append(cancels, sel)
-			}
-		default:
-			return cancels
-		}
-	}
-}
-
 // TestInlinePickerDismissesOnSpace verifies that a dismiss_on_space picker
 // resets its mode and cancels its callback when an argument separator is typed.
 func TestInlinePickerDismissesOnSpace(t *testing.T) {
@@ -148,25 +99,6 @@ func TestInlinePickerDismissesOnLuaEditWithSpace(t *testing.T) {
 	if len(cancels) != 1 || cancels[0].CallbackID != 1 {
 		t.Fatalf("expected one cancel for cb1, got %v", cancels)
 	}
-}
-
-func newTestPicker(maxVisible int, texts ...string) *picker {
-	p := newPicker(maxVisible, defaultStyles())
-	items := make([]ui.PickerItem, len(texts))
-	for i, txt := range texts {
-		items[i] = ui.PickerItem{Text: txt, Value: txt}
-	}
-	p.setItems(items, false)
-	return p
-}
-
-// Measure and allocate inputField within the supplied limit before rendering.
-func pickerInput(p *picker, width, limit int) *inputField {
-	in := newTestInput(width)
-	in.picker = p
-	in.mode = modePickerModal
-	in.setSize(width, in.measureHeight(width, limit))
-	return in
 }
 
 func TestPickerFilterNarrowsMatches(t *testing.T) {
@@ -328,4 +260,72 @@ func TestPickerMatchDescAndQueryEditing(t *testing.T) {
 	if !ok || sel.Value != "n" {
 		t.Fatalf("picker selection with MatchDesc = %+v (%v), want north", sel, ok)
 	}
+}
+
+// newInlinePickerModel builds a model with an inline picker open over a
+// command-style item list and the input seeded with text, returning the
+// event channel so tests can observe picker cancel messages.
+func newInlinePickerModel(t *testing.T, dismissOnSpace bool, initial string) (*model, chan ui.UIEvent) {
+	t.Helper()
+
+	events := make(chan ui.UIEvent, 64)
+	m := newModel(events)
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(*model)
+
+	next, _ = m.Update(ui.PickerOptions{
+		Items: []ui.PickerItem{
+			{Text: "/connect", Value: "/connect"},
+			{Text: "/disconnect", Value: "/disconnect"},
+		},
+		CallbackID:     1,
+		Inline:         true,
+		DismissOnSpace: dismissOnSpace,
+	})
+	m = next.(*model)
+
+	next, _ = m.Update(setInputMsg{text: initial})
+	m = next.(*model)
+
+	if m.input.mode != modePickerInline {
+		t.Fatalf("expected inline picker mode after setup, got %v", m.input.mode)
+	}
+	drainPickerCancels(events) // discard setup noise
+	return m, events
+}
+
+// drainPickerCancels empties the event channel and returns any
+// picker cancellation messages (Accepted == false) it contained.
+func drainPickerCancels(events chan ui.UIEvent) []ui.PickerSelectMsg {
+	var cancels []ui.PickerSelectMsg
+	for {
+		select {
+		case ev := <-events:
+			if sel, ok := ev.(ui.PickerSelectMsg); ok && !sel.Accepted {
+				cancels = append(cancels, sel)
+			}
+		default:
+			return cancels
+		}
+	}
+}
+
+func newTestPicker(maxVisible int, texts ...string) *picker {
+	p := newPicker(maxVisible, defaultStyles())
+	items := make([]ui.PickerItem, len(texts))
+	for i, txt := range texts {
+		items[i] = ui.PickerItem{Text: txt, Value: txt}
+	}
+	p.setItems(items, false)
+	return p
+}
+
+// Measure and allocate inputField within the supplied limit before rendering.
+func pickerInput(p *picker, width, limit int) *inputField {
+	in := newTestInput(width)
+	in.picker = p
+	in.mode = modePickerModal
+	in.setSize(width, in.measureHeight(width, limit))
+	return in
 }

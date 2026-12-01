@@ -386,37 +386,6 @@ func (m *model) wheelPane(x, y int) string {
 	return ""
 }
 
-// --- inputHost implementation ---
-
-// submit offers a submission and its following draft to the session as one
-// transition. It rejects invalid command text or a busy engine with a
-// visible warning rather than blocking the render loop; false tells the
-// input field to retain the current local draft.
-func (m *model) submit(msg ui.InputSubmittedMsg) bool {
-	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
-		warning := "Command not run - invalid text or terminal controls."
-		if key := m.input.keys.Hint("toggle_mode"); key != "" {
-			warning += " Use " + key + " for verbatim."
-		}
-		m.showWarning(warning)
-		return false
-	}
-	if m.tryPost(msg) {
-		return true
-	}
-	m.showWarning("Input not sent - engine lagging")
-	return false
-}
-
-func (m *model) notifySession(event ui.UIEvent) {
-	if m.tryPost(event) {
-		return
-	}
-	// Blocking would deadlock the render loop, but a lost event must be
-	// visible: it can desync input state or strand a picker callback.
-	m.showWarning("UI event dropped - engine lagging")
-}
-
 func (m *model) tryPost(event ui.UIEvent) bool {
 	select {
 	case m.events <- event:
@@ -447,6 +416,37 @@ func (m *model) reportScrollState() bool {
 	}
 	m.reportedScroll = state
 	return true
+}
+
+// --- inputHost implementation ---
+
+// submit offers a submission and its following draft to the session as one
+// transition. It rejects invalid command text or a busy engine with a
+// visible warning rather than blocking the render loop; false tells the
+// input field to retain the current local draft.
+func (m *model) submit(msg ui.InputSubmittedMsg) bool {
+	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
+		warning := "Command not run - invalid text or terminal controls."
+		if key := m.input.keys.Hint("toggle_mode"); key != "" {
+			warning += " Use " + key + " for verbatim."
+		}
+		m.showWarning(warning)
+		return false
+	}
+	if m.tryPost(msg) {
+		return true
+	}
+	m.showWarning("Input not sent - engine lagging")
+	return false
+}
+
+func (m *model) notifySession(event ui.UIEvent) {
+	if m.tryPost(event) {
+		return
+	}
+	// Blocking would deadlock the render loop, but a lost event must be
+	// visible: it can desync input state or strand a picker callback.
+	m.showWarning("UI event dropped - engine lagging")
 }
 
 // handleScrollKey handles output window scrolling keys.
@@ -524,6 +524,8 @@ func (m *model) cancelSearch() {
 	m.searchView.priorFocus = nil
 	m.notifySession(ui.SearchStateChangedMsg(false))
 }
+
+// --- Search view helpers ---
 
 // clearCommittedSearchFocus retires the accepted marker before deliberate
 // output window navigation. An active search still owns its preview marker.

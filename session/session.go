@@ -371,6 +371,27 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 	}
 }
 
+func (s *Session) handleInternalEvent(event internalEvent) {
+	defer s.flushPresentation()
+	switch event := event.(type) {
+	case connectFinished:
+		s.handleConnectFinished(event)
+	case httpFinished:
+		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
+	}
+}
+
+func (s *Session) handleTimer(evt timer.Event) {
+	defer s.flushPresentation()
+	s.engine.OnTimer(evt.ID)
+}
+
+// handleBarTick re-renders bars, whose content may depend on time.
+func (s *Session) handleBarTick() {
+	defer s.flushPresentation()
+	s.barsDirty = true
+}
+
 func (s *Session) setInput(text string) {
 	text = input.NormalizeDraftText(text)
 	s.inputRev++
@@ -398,16 +419,6 @@ func (s *Session) setInputCursor(pos int) {
 	s.ui.SetInputCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
 }
 
-func (s *Session) handleInternalEvent(event internalEvent) {
-	defer s.flushPresentation()
-	switch event := event.(type) {
-	case connectFinished:
-		s.handleConnectFinished(event)
-	case httpFinished:
-		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
-	}
-}
-
 // postInternalEvent returns false instead of stranding a producer after its
 // Session lifetime has ended. The up-front Err check makes cancellation
 // deterministic: without it, a cancelled context racing a writable queue may
@@ -422,15 +433,4 @@ func (s *Session) postInternalEvent(ctx context.Context, event internalEvent) bo
 	case s.internalEvents <- event:
 		return true
 	}
-}
-
-func (s *Session) handleTimer(evt timer.Event) {
-	defer s.flushPresentation()
-	s.engine.OnTimer(evt.ID)
-}
-
-// handleBarTick re-renders bars, whose content may depend on time.
-func (s *Session) handleBarTick() {
-	defer s.flushPresentation()
-	s.barsDirty = true
 }

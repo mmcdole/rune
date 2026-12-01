@@ -11,60 +11,9 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// recordingSearchEffects records search calls so tests can
-// assert the settle-exactly-once invariant.
-type recordingSearchEffects struct {
-	opens    int
-	scope    searchScope
-	previews []bool // ok flag of each previewSearch call
-	commits  int
-	cancels  int
-}
-
-func (r *recordingSearchEffects) openSearch() searchScope {
-	r.opens++
-	return r.scope
-}
-func (r *recordingSearchEffects) previewSearch(_ searchMatch, ok bool) {
-	r.previews = append(r.previews, ok)
-}
-func (r *recordingSearchEffects) commitSearch() { r.commits++ }
-func (r *recordingSearchEffects) cancelSearch() { r.cancels++ }
-
-// controllerHarness drives an inputField directly, recording UI events
-// and submitted lines.
-type controllerHarness struct {
-	recordingSearchEffects
-	in         *inputField
-	events     []ui.UIEvent
-	submitted  []input.Submission
-	nextDrafts []string
-	accept     bool
-	buf        *scrollback
-}
-
-func newControllerHarness() *controllerHarness {
-	h := &controllerHarness{
-		accept: true,
-		buf:    newScrollback(100),
-	}
-	styles := defaultStyles()
-	h.in = newInputField(styles, newSearch(h.buf, styles))
-	h.in.host = h
-	return h
-}
-
-func (h *controllerHarness) notifySession(ev ui.UIEvent) { h.events = append(h.events, ev) }
-func (h *controllerHarness) submit(msg ui.InputSubmittedMsg) bool {
-	h.submitted = append(h.submitted, msg.Submission)
-	h.nextDrafts = append(h.nextDrafts, msg.NextDraft)
-	return h.accept
-}
-func (h *controllerHarness) handleScrollKey(tea.KeyPressMsg) bool { return false }
-
 func TestReplacingPickerSettlesBothCallbacks(t *testing.T) {
 	for _, inline := range []bool{false, true} {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: inline})
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2})
 		h.in.handleKey(keyPress(tea.KeyEsc))
@@ -75,64 +24,6 @@ func TestReplacingPickerSettlesBothCallbacks(t *testing.T) {
 	}
 }
 
-func keyPress(code rune) tea.KeyPressMsg {
-	return tea.KeyPressMsg{Code: code}
-}
-
-func ctrlPress(code rune) tea.KeyPressMsg {
-	return tea.KeyPressMsg{Code: code, Mod: tea.ModCtrl}
-}
-
-func textPress(text string) tea.KeyPressMsg {
-	code := tea.KeyExtended
-	if runes := []rune(text); len(runes) == 1 {
-		code = runes[0]
-		if code == ' ' {
-			code = tea.KeySpace
-		}
-	}
-	return tea.KeyPressMsg{Code: code, Text: text}
-}
-
-func altGrPress(code rune, text string) tea.KeyPressMsg {
-	return tea.KeyPressMsg{Code: code, Text: text, Mod: tea.ModCtrl | tea.ModAlt}
-}
-
-func (h *controllerHarness) inputChanges() []ui.InputChangedMsg {
-	var out []ui.InputChangedMsg
-	for _, ev := range h.events {
-		if changed, ok := ev.(ui.InputChangedMsg); ok {
-			out = append(out, changed)
-		}
-	}
-	return out
-}
-
-func (h *controllerHarness) executeBinds() []ui.ExecuteBindMsg {
-	var out []ui.ExecuteBindMsg
-	for _, ev := range h.events {
-		if bind, ok := ev.(ui.ExecuteBindMsg); ok {
-			out = append(out, bind)
-		}
-	}
-	return out
-}
-
-func (h *controllerHarness) pickerSelects() []ui.PickerSelectMsg {
-	var out []ui.PickerSelectMsg
-	for _, ev := range h.events {
-		if sel, ok := ev.(ui.PickerSelectMsg); ok {
-			out = append(out, sel)
-		}
-	}
-	return out
-}
-
-var pickerTestItems = []ui.PickerItem{
-	{Text: "/connect", Value: "/connect"},
-	{Text: "/disconnect", Value: "/disconnect"},
-}
-
 // TestPickerCallbackSettledOnEveryExit verifies that every path out of picker
 // mode sends exactly one accepted or cancelled PickerSelectMsg and resets the
 // mode, including exits with no selected item.
@@ -140,7 +31,7 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 	cases := []struct {
 		name     string
 		inline   bool
-		setup    func(h *controllerHarness)
+		setup    func(h *inputHarness)
 		key      tea.KeyPressMsg
 		accepted bool
 		value    string
@@ -169,7 +60,7 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 		},
 		{
 			name: "modal enter with no match cancels",
-			setup: func(h *controllerHarness) {
+			setup: func(h *inputHarness) {
 				h.in.picker.filter("zzz")
 			},
 			key:      keyPress(tea.KeyEnter),
@@ -191,7 +82,7 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 		{
 			name:   "inline tab with no match cancels",
 			inline: true,
-			setup: func(h *controllerHarness) {
+			setup: func(h *inputHarness) {
 				h.in.setText("zzz", 0)
 			},
 			key:      keyPress(tea.KeyTab),
@@ -215,7 +106,7 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.showPicker(ui.PickerOptions{
 				Items:      pickerTestItems,
 				CallbackID: 1,
@@ -243,11 +134,11 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 	}
 }
 
-// TestAcceptedSubmissionClearsLocalDraftOnce verifies the controller clears
+// TestAcceptedSubmissionClearsLocalDraftOnce verifies the input field clears
 // only its own draft. InputSubmittedMsg carries the same transition to Session,
 // so a second InputChangedMsg would duplicate it.
 func TestAcceptedSubmissionClearsLocalDraftOnce(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setText("look north", 0)
 	h.events = nil
 
@@ -279,7 +170,7 @@ func TestKeypadEnterSubmitsNormalAndDraftEditorInput(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.setText(tt.draft, 0)
 			h.events = nil
 
@@ -307,7 +198,7 @@ func TestNumpadBindUsesSameNameAcrossInputEncodings(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.keys["numpad8"] = input.Binding{Enabled: true}
 
 			h.in.handleKey(tt.msg)
@@ -342,7 +233,7 @@ func TestModifiedNumpadBindUsesSameNameAcrossInputEncodings(t *testing.T) {
 	for _, encoding := range encodings {
 		for _, mode := range modes {
 			t.Run(encoding.name+"/"+mode.name, func(t *testing.T) {
-				h := newControllerHarness()
+				h := newInputHarness()
 				h.in.keys["ctrl+numpad8"] = input.Binding{Enabled: true}
 				h.in.setText(mode.draft, 0)
 				h.events = nil
@@ -361,7 +252,7 @@ func TestModifiedNumpadBindUsesSameNameAcrossInputEncodings(t *testing.T) {
 }
 
 func TestNormalBoundKpNavigationWinsWithDraft(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["numpad8"] = input.Binding{Enabled: true}
 	h.in.keys["up"] = input.Binding{Enabled: true}
 	h.in.setText("look", 0)
@@ -383,7 +274,7 @@ func TestNormalBoundKpNavigationWinsWithDraft(t *testing.T) {
 
 func TestUnboundKpNavigationActsAsNavigationKey(t *testing.T) {
 	t.Run("bound base key dispatches", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["up"] = input.Binding{Enabled: true}
 
 		h.in.handleKey(keyPress(tea.KeyKpUp))
@@ -394,7 +285,7 @@ func TestUnboundKpNavigationActsAsNavigationKey(t *testing.T) {
 	})
 
 	t.Run("editing key moves the cursor", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.setText("ab", 0)
 		h.events = nil
 
@@ -414,7 +305,7 @@ func TestUnboundKpNavigationActsAsNavigationKey(t *testing.T) {
 
 func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 	t.Run("unmodified key stays local", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["numpad8"] = input.Binding{Enabled: true}
 		h.in.setSize(80, 0)
 		h.in.setText("one\ntwo", 0)
@@ -434,7 +325,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 	})
 
 	t.Run("consumed modified key stays local", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["ctrl+numpad7"] = input.Binding{Enabled: true}
 		h.in.setText("one\ntwo", 0)
 		h.events = nil
@@ -450,7 +341,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 	})
 
 	t.Run("unconsumed modified key keeps physical bind", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["ctrl+numpad8"] = input.Binding{Enabled: true}
 		h.in.keys["ctrl+up"] = input.Binding{Enabled: true}
 		h.in.setText("one\ntwo", 0)
@@ -468,7 +359,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 	})
 
 	t.Run("unconsumed unmodified key does not delegate", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["numpad5"] = input.Binding{Enabled: true}
 		h.in.setText("one\ntwo", 0)
 		h.events = nil
@@ -481,7 +372,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 	})
 
 	t.Run("unconsumed chord falls back to base bind", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["ctrl+up"] = input.Binding{Enabled: true}
 		h.in.setText("one\ntwo", 0)
 		h.events = nil
@@ -496,7 +387,7 @@ func TestDraftEditorKpNavigationUsesEditingBeforeBinds(t *testing.T) {
 
 func TestPickerKpNavigationFollowsModePolicy(t *testing.T) {
 	t.Run("inline physical bind wins", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["numpad2"] = input.Binding{Enabled: true}
 		h.in.keys["down"] = input.Binding{Enabled: true}
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: true})
@@ -514,7 +405,7 @@ func TestPickerKpNavigationFollowsModePolicy(t *testing.T) {
 	})
 
 	t.Run("inline unbound key navigates locally", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["down"] = input.Binding{Enabled: true}
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: true})
 		h.events = nil
@@ -531,7 +422,7 @@ func TestPickerKpNavigationFollowsModePolicy(t *testing.T) {
 	})
 
 	t.Run("modal always navigates locally", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["numpad2"] = input.Binding{Enabled: true}
 		h.in.keys["down"] = input.Binding{Enabled: true}
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
@@ -552,7 +443,7 @@ func TestPickerKpNavigationFollowsModePolicy(t *testing.T) {
 // TestSearchModeTreatsKpNavigationAsNavigation guards both the trap-all rule
 // and the direction of NumLock-off keypad navigation.
 func TestSearchModeTreatsKpNavigationAsNavigation(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.buf.append("thief one")
 	h.buf.append("quiet row")
 	h.buf.append("thief two")
@@ -585,7 +476,7 @@ func TestSearchModeTreatsKpNavigationAsNavigation(t *testing.T) {
 }
 
 func TestUnboundDECKPAMKeysTypeTheirCharacters(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 
 	h.in.handleKey(keyPress(tea.KeyKp8))
 	h.in.handleKey(keyPress(tea.KeyKpMinus))
@@ -610,7 +501,7 @@ func TestBoundNumpadEnterPrecedesSubmit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.keys["numpad_enter"] = input.Binding{Enabled: true}
 			h.in.setText(tt.draft, 0)
 			h.events = nil
@@ -631,7 +522,7 @@ func TestBoundNumpadEnterPrecedesSubmit(t *testing.T) {
 }
 
 func TestBoundCtrlNumpadEnterOverridesDefaultNewline(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["ctrl+numpad_enter"] = input.Binding{Enabled: true}
 	h.in.setText("hello", 0)
 	h.events = nil
@@ -650,7 +541,7 @@ func TestBoundCtrlNumpadEnterOverridesDefaultNewline(t *testing.T) {
 // one-character paste must be inserted as data even when that same printable
 // key is configured as a hotkey for an empty input line.
 func TestBracketedPasteBypassesPrintableBind(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["j"] = input.Binding{Enabled: true}
 
 	h.in.handlePaste("j")
@@ -671,7 +562,7 @@ func TestBracketedPasteBypassesPrintableBind(t *testing.T) {
 }
 
 func TestOneLineControlPasteEntersDraftEditorWithoutLosingData(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	raw := "say\x1b]52;c;x\a\x00"
 
 	h.in.handlePaste(raw)
@@ -689,7 +580,7 @@ func TestOneLineControlPasteEntersDraftEditorWithoutLosingData(t *testing.T) {
 // normalized only for newline convention. It must not submit or route source
 // semicolons through command expansion merely because text was pasted.
 func TestMultilinePasteEntersDraftEditorLosslessly(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	pasted := "  player->command(\"turn on <channel>\");\r\n\t// PLAYER_SILENT  \r\n\r\nlast;  "
 	want := "  player->command(\"turn on <channel>\");\n\t// PLAYER_SILENT  \n\nlast;  "
 
@@ -711,7 +602,7 @@ func TestMultilinePasteEntersDraftEditorLosslessly(t *testing.T) {
 }
 
 func TestPasteMsgFiltersModalPickerWithoutChangingDraft(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.showPicker(ui.PickerOptions{
 		Items:      pickerTestItems,
 		CallbackID: 1,
@@ -731,7 +622,7 @@ func TestPasteMsgFiltersModalPickerWithoutChangingDraft(t *testing.T) {
 }
 
 func TestPasteMsgEditsSearchQueryWithoutChangingDraft(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.buf.append("a thief passes")
 	h.in.showSearch(ui.SearchOptions{})
 	previews := len(h.previews)
@@ -758,7 +649,7 @@ func TestAltGrTextIsTypedInEveryInputMode(t *testing.T) {
 	msg := altGrPress('q', "@")
 
 	t.Run("normal", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.keys["ctrl+alt+q"] = input.Binding{Enabled: true}
 		h.in.setText("say ", 0)
 		h.events = nil
@@ -774,7 +665,7 @@ func TestAltGrTextIsTypedInEveryInputMode(t *testing.T) {
 	})
 
 	t.Run("inline picker", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: true})
 		h.in.setText("/", 0)
 		h.events = nil
@@ -787,7 +678,7 @@ func TestAltGrTextIsTypedInEveryInputMode(t *testing.T) {
 	})
 
 	t.Run("modal picker", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 
 		h.in.handleKey(msg)
@@ -798,7 +689,7 @@ func TestAltGrTextIsTypedInEveryInputMode(t *testing.T) {
 	})
 
 	t.Run("search", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.showSearch(ui.SearchOptions{})
 
 		h.in.handleKey(msg)
@@ -810,7 +701,7 @@ func TestAltGrTextIsTypedInEveryInputMode(t *testing.T) {
 	})
 
 	t.Run("draft_editor", func(t *testing.T) {
-		h := newControllerHarness()
+		h := newInputHarness()
 		h.in.setText("say\n", 0)
 		h.events = nil
 
@@ -826,7 +717,7 @@ func TestAltGrTextIsTypedInEveryInputMode(t *testing.T) {
 // of Ctrl+Enter. It inserts LF and transitions an ordinary draft into the
 // visible draft editor instead of submitting it or delegating to Lua.
 func TestCtrlJInsertsDraftEditorNewline(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setText("hello", 0)
 	h.events = nil
 
@@ -863,7 +754,7 @@ func TestCtrlEnterInDraftEditorInsertsNewline(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.setText("hello\nworld", 0)
 			h.events = nil
 
@@ -884,7 +775,7 @@ func TestCtrlEnterInDraftEditorInsertsNewline(t *testing.T) {
 }
 
 func TestCtrlJLeavesInlinePickerForDraftEditor(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.showPicker(ui.PickerOptions{
 		Items:      pickerTestItems,
 		CallbackID: 1,
@@ -914,10 +805,10 @@ func TestCtrlJLeavesInlinePickerForDraftEditor(t *testing.T) {
 }
 
 // TestDraftEditorEnterSubmitsVerbatimExactAndClears verifies mode and content
-// cross the controller boundary together; command separators and whitespace
+// cross the input boundary together; command separators and whitespace
 // are still untouched when ownership transfers to the session.
 func TestDraftEditorEnterSubmitsVerbatimExactAndClears(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	draft := "  say one; say two  \n\t#2 north  \n\n/quit"
 	h.in.setText(draft, 0)
 	h.events = nil
@@ -940,7 +831,7 @@ func TestDraftEditorEnterSubmitsVerbatimExactAndClears(t *testing.T) {
 }
 
 func TestDraftEditorModeStaysVerbatimAfterJoiningLines(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setText("one;\ntwo", 0)
 	h.in.setCursor(len([]rune("one;\n")), 0)
 	h.events = nil
@@ -960,7 +851,7 @@ func TestDraftEditorModeStaysVerbatimAfterJoiningLines(t *testing.T) {
 // the text the user just tried to submit. No cleared-state notification is
 // valid until the receiver accepts ownership.
 func TestFailedDraftEditorSubmissionRetainsDraft(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.accept = false
 	draft := "first;  \n\tsecond"
 	h.in.setText(draft, 0)
@@ -984,7 +875,7 @@ func TestFailedDraftEditorSubmissionRetainsDraft(t *testing.T) {
 }
 
 func TestDraftEditorEscapeRequiresConfirmation(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setSize(80, 0)
 	draft := "first\nsecond"
 	h.in.setText(draft, 0)
@@ -1019,33 +910,33 @@ func TestDraftEditorEscapeRequiresConfirmation(t *testing.T) {
 func TestModifiedEscapeDoesNotCancelInternalModes(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*controllerHarness)
+		setup func(*inputHarness)
 		mode  inputMode
 	}{
 		{
 			name: "draft_editor",
-			setup: func(h *controllerHarness) {
+			setup: func(h *inputHarness) {
 				h.in.setText("first\nsecond", 0)
 			},
 			mode: modeDraftEditor,
 		},
 		{
 			name: "modal picker",
-			setup: func(h *controllerHarness) {
+			setup: func(h *inputHarness) {
 				h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 			},
 			mode: modePickerModal,
 		},
 		{
 			name: "inline picker",
-			setup: func(h *controllerHarness) {
+			setup: func(h *inputHarness) {
 				h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: true})
 			},
 			mode: modePickerInline,
 		},
 		{
 			name: "search",
-			setup: func(h *controllerHarness) {
+			setup: func(h *inputHarness) {
 				h.in.showSearch(ui.SearchOptions{})
 			},
 			mode: modeSearch,
@@ -1054,7 +945,7 @@ func TestModifiedEscapeDoesNotCancelInternalModes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			tt.setup(h)
 			h.events = nil
 			cancels := h.cancels
@@ -1076,7 +967,7 @@ func TestModifiedEscapeDoesNotCancelInternalModes(t *testing.T) {
 
 // TestCtrlEInDraftEditorRequestsExternalEditor verifies the current draft reaches Session.
 func TestCtrlEInDraftEditorRequestsExternalEditor(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	draft := "one\ntwo"
 	h.in.setText(draft, 0)
 	h.events = nil
@@ -1096,11 +987,11 @@ func TestCtrlEInDraftEditorRequestsExternalEditor(t *testing.T) {
 }
 
 func TestSetSubmissionForcesOneLineVerbatimDraftEditor(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setSubmission(input.Verbatim("say hello;look"), 0)
 
 	if h.in.mode != modeDraftEditor {
-		t.Fatal("one-line verbatim history entry did not force render mode")
+		t.Fatal("one-line verbatim history entry did not force draft_editor mode")
 	}
 	if got := h.in.value(); got != "say hello;look" {
 		t.Fatalf("restored input = %q", got)
@@ -1119,7 +1010,7 @@ func TestSetSubmissionForcesOneLineVerbatimDraftEditor(t *testing.T) {
 }
 
 func TestRecalledVerbatimHistoryFallsThroughAtVisualBoundaries(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["up"] = input.Binding{Enabled: true}
 	h.in.keys["down"] = input.Binding{Enabled: true}
 	h.in.setSize(40, 0)
@@ -1153,7 +1044,7 @@ func TestRecalledVerbatimHistoryFallsThroughAtVisualBoundaries(t *testing.T) {
 }
 
 func TestEditingRecalledVerbatimKeepsArrowsLocal(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["up"] = input.Binding{Enabled: true}
 	h.in.setSubmission(input.Verbatim("one line"), 0)
 	h.events = nil
@@ -1171,7 +1062,7 @@ func TestEditingRecalledVerbatimKeepsArrowsLocal(t *testing.T) {
 }
 
 func TestSetSubmissionCommandOverridesStickyDraftEditor(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setSubmission(input.Verbatim("same"), 0)
 	h.in.setSubmission(input.Command("same"), 0)
 
@@ -1189,7 +1080,7 @@ func TestSetSubmissionCommandOverridesStickyDraftEditor(t *testing.T) {
 // the new input text to the session before the selection callback
 // fires, so the callback observes fresh input state.
 func TestInlineTabReportsCompletedInput(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.showPicker(ui.PickerOptions{
 		Items:      pickerTestItems,
 		CallbackID: 1,
@@ -1234,7 +1125,7 @@ func TestInlineTabReportsCompletedInput(t *testing.T) {
 // movement even while a draft is in progress (non-printable bound keys
 // are never gated on empty input).
 func TestReboundHomeOverridesInputCursor(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.keys["home"] = input.Binding{Enabled: true}
 
 	h.in.handleKey(textPress("look"))
@@ -1254,38 +1145,38 @@ func TestReboundHomeOverridesInputCursor(t *testing.T) {
 func TestSearchSettledOnEveryExit(t *testing.T) {
 	cases := []struct {
 		name    string
-		exit    func(h *controllerHarness)
+		exit    func(h *inputHarness)
 		commits int
 		cancels int
 	}{
 		{
 			name:    "escape cancels",
-			exit:    func(h *controllerHarness) { h.in.handleKey(keyPress(tea.KeyEsc)) },
+			exit:    func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEsc)) },
 			cancels: 1,
 		},
 		{
 			name:    "ctrl+c cancels",
-			exit:    func(h *controllerHarness) { h.in.handleKey(ctrlPress('c')) },
+			exit:    func(h *inputHarness) { h.in.handleKey(ctrlPress('c')) },
 			cancels: 1,
 		},
 		{
 			name:    "enter commits",
-			exit:    func(h *controllerHarness) { h.in.handleKey(keyPress(tea.KeyEnter)) },
+			exit:    func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEnter)) },
 			commits: 1,
 		},
 		{
 			name:    "keypad enter commits",
-			exit:    func(h *controllerHarness) { h.in.handleKey(keyPress(tea.KeyKpEnter)) },
+			exit:    func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyKpEnter)) },
 			commits: 1,
 		},
 		{
 			name:    "SetText cancels once",
-			exit:    func(h *controllerHarness) { h.in.setText("go north", 0) },
+			exit:    func(h *inputHarness) { h.in.setText("go north", 0) },
 			cancels: 1,
 		},
 		{
 			name: "opening a picker cancels the search",
-			exit: func(h *controllerHarness) {
+			exit: func(h *inputHarness) {
 				h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 			},
 			cancels: 1,
@@ -1294,7 +1185,7 @@ func TestSearchSettledOnEveryExit(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.buf.append("a thief passes")
 			h.in.showSearch(ui.SearchOptions{Query: "thief"})
 			if h.in.mode != modeSearch {
@@ -1324,7 +1215,7 @@ func TestSearchSettledOnEveryExit(t *testing.T) {
 // TestSearchOpensWithPreviewAndSteps verifies opening previews the
 // newest match and Up/Down re-preview as the selection steps.
 func TestSearchOpensWithPreviewAndSteps(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.buf.append("thief one")
 	h.buf.append("quiet row")
 	h.buf.append("thief two")
@@ -1352,7 +1243,7 @@ func TestSearchOpensWithPreviewAndSteps(t *testing.T) {
 // TestSearchTrapsBoundKeys verifies modeSearch behaves like the modal
 // picker: bound keys edit the query instead of dispatching to Lua.
 func TestSearchTrapsBoundKeys(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.buf.append("j marks the spot")
 	h.in.keys["j"] = input.Binding{Enabled: true}
 	h.in.keys["ctrl+t"] = input.Binding{Enabled: true}
@@ -1372,7 +1263,7 @@ func TestSearchTrapsBoundKeys(t *testing.T) {
 // TestSearchIgnoredWhileDraftEditorActive verifies ShowSearch over a structured
 // draft is a no-op: no mode change, no effects.
 func TestSearchIgnoredWhileDraftEditorActive(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setText("line one\nline two", 0)
 	if h.in.mode != modeDraftEditor {
 		t.Fatalf("expected modeDraftEditor, got %v", h.in.mode)
@@ -1391,7 +1282,7 @@ func TestSearchIgnoredWhileDraftEditorActive(t *testing.T) {
 // TestSearchOverPickerSettlesPickerFirst verifies the picker's callback
 // settles exactly once (cancelled) when search opens over it.
 func TestSearchOverPickerSettlesPickerFirst(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.buf.append("a thief passes")
 	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 
@@ -1407,23 +1298,6 @@ func TestSearchOverPickerSettlesPickerFirst(t *testing.T) {
 }
 
 // --- keep-in-input (keep_input config) ---
-
-// submitKept submits text with keep-on-submit active and returns the
-// harness in the kept-selected state.
-func submitKept(t *testing.T, text string) *controllerHarness {
-	t.Helper()
-	h := newControllerHarness()
-	h.in.setKeepOnSubmit(true)
-	h.in.setText(text, 0)
-	h.events = nil
-
-	h.in.handleKey(keyPress(tea.KeyEnter))
-
-	if len(h.submitted) != 1 || h.submitted[0] != input.Command(text) {
-		t.Fatalf("expected submit of %q, got %v", text, h.submitted)
-	}
-	return h
-}
 
 func TestKeepOnSubmitKeepsCommandSelectedAndResends(t *testing.T) {
 	h := submitKept(t, "north")
@@ -1529,7 +1403,7 @@ func TestKeepOnSubmitSelectedFiresPrintableBind(t *testing.T) {
 }
 
 func TestKeepOnSubmitEmptySubmissionStaysClear(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setKeepOnSubmit(true)
 
 	h.in.handleKey(keyPress(tea.KeyEnter))
@@ -1544,7 +1418,7 @@ func TestKeepOnSubmitEmptySubmissionStaysClear(t *testing.T) {
 }
 
 func TestKeepOnSubmitVerbatimStillClears(t *testing.T) {
-	h := newControllerHarness()
+	h := newInputHarness()
 	h.in.setKeepOnSubmit(true)
 	want := input.Verbatim("say one\nsay two")
 	h.in.setSubmission(want, 0)
@@ -1578,7 +1452,7 @@ func TestDisablingKeepReleasesSelection(t *testing.T) {
 
 // Regression for #134: a terminal can report Shift+Backspace separately.
 func TestShiftBackspaceDeletesInEveryInputMode(t *testing.T) {
-	for _, mode := range []string{"normal", "render", "inline", "modal", "search", "selected", "selected render"} {
+	for _, mode := range []string{"normal", "draft_editor", "inline", "modal", "search", "selected", "selected draft_editor"} {
 		for _, tc := range []struct {
 			name   string
 			text   string
@@ -1595,14 +1469,14 @@ func TestShiftBackspaceDeletesInEveryInputMode(t *testing.T) {
 				continue
 			}
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
-				h := newControllerHarness()
+				h := newInputHarness()
 				in := h.in
 				in.setValue(tc.text)
 				in.setCursor(tc.cursor, 0)
 				value := in.value
 				want := tc.want
 				switch mode {
-				case "render", "selected render":
+				case "draft_editor", "selected draft_editor":
 					in.openDraftEditor(tc.text, tc.cursor)
 				case "inline", "modal":
 					h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, Inline: mode == "inline"})
@@ -1614,7 +1488,7 @@ func TestShiftBackspaceDeletesInEveryInputMode(t *testing.T) {
 					h.in.showSearch(ui.SearchOptions{Query: tc.text})
 					value = func() string { return in.search.query }
 				}
-				if mode == "selected" || mode == "selected render" {
+				if mode == "selected" || mode == "selected draft_editor" {
 					in.selectAll()
 					want = ""
 				}
@@ -1628,16 +1502,16 @@ func TestShiftBackspaceDeletesInEveryInputMode(t *testing.T) {
 }
 
 func TestShiftBackspaceBindingPrecedence(t *testing.T) {
-	for _, mode := range []string{"normal", "inline", "render"} {
+	for _, mode := range []string{"normal", "inline", "draft_editor"} {
 		t.Run(mode, func(t *testing.T) {
-			h := newControllerHarness()
+			h := newInputHarness()
 			h.in.keys["shift+backspace"] = input.Binding{Enabled: true}
 			h.in.setValue("HELLO")
 			h.in.cursorEnd()
 			if mode == "inline" {
 				h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, Inline: true})
 			}
-			if mode == "render" {
+			if mode == "draft_editor" {
 				h.in.openDraftEditor("HELLO", 5)
 			}
 			h.events = nil
@@ -1649,7 +1523,7 @@ func TestShiftBackspaceBindingPrecedence(t *testing.T) {
 				}
 			}
 			want, wantBinds := "HELLO", 1
-			if mode == "render" {
+			if mode == "draft_editor" {
 				want, wantBinds = "HELL", 0
 			}
 			if got := h.in.value(); got != want || binds != wantBinds {
@@ -1657,4 +1531,21 @@ func TestShiftBackspaceBindingPrecedence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// submitKept submits text with keep-on-submit active and returns the
+// harness in the kept-selected state.
+func submitKept(t *testing.T, text string) *inputHarness {
+	t.Helper()
+	h := newInputHarness()
+	h.in.setKeepOnSubmit(true)
+	h.in.setText(text, 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 1 || h.submitted[0] != input.Command(text) {
+		t.Fatalf("expected submit of %q, got %v", text, h.submitted)
+	}
+	return h
 }

@@ -21,9 +21,9 @@ import (
 const defaultCallTimeout = 5 * time.Second
 
 // Engine drives Rune's scripting environment through the engine-neutral
-// script seam. It is a pure mechanism: it knows how to run Lua code and
-// expose APIs. It does NOT know about core scripts, config dirs, or
-// boot sequences.
+// script seam. It runs Lua code, embeds and loads the core scripts
+// (LoadCore), and exposes rune._* primitives; Session owns the event
+// loop, boot/reload orchestration, and user init.lua.
 type Engine struct {
 	vm   script.Engine
 	host Host
