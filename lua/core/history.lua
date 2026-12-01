@@ -29,18 +29,16 @@ end
 
 -- Record Command-mode text without sending it or running input processing.
 -- Go validates the text and applies the normal history storage rules.
-function rune.history.add(cmd)
-    rune._history.add(cmd)
-end
+rune.history.add = rune._history.add
 
 -- Navigation
 
--- index: 0 = at the draft, 1..n = position in history (1 = newest).
--- draft: the Command-mode text that was in the input when navigation began.
-local index, draft = 0, ""
+local index = 0 -- 0 = at draft, 1..n = position in history (1 = newest)
+local draft = ""
 
 local function history_reset()
-    index, draft = 0, ""
+    index = 0
+    draft = ""
 end
 
 -- Entries are found in Go one at a time (rune._history.find), so Up and
@@ -67,8 +65,7 @@ local function history_up()
     -- Search backwards from the current position for the next entry that
     -- starts with the draft (an empty draft matches every entry). No match,
     -- or already at the oldest: stay where we are.
-    local pos, text, mode = rune._history.find(
-        draft, index + 1, 1)
+    local pos, text, mode = rune._history.find(draft, index + 1, 1)
     if pos then
         index = pos
         rune._input.restore(text, mode)
@@ -88,8 +85,7 @@ local function history_down()
 
     -- Search forwards for the next newer entry that starts with the draft
     -- (an empty draft matches every entry). None left: back to the draft.
-    local pos, text, mode = rune._history.find(
-        draft, index - 1, -1)
+    local pos, text, mode = rune._history.find(draft, index - 1, -1)
     if pos then
         index = pos
         rune._input.restore(text, mode)
@@ -110,7 +106,7 @@ rune.bind("down", history_down)
 -- return to the draft that was present before the picker opened.
 rune.bind("ctrl+r", function()
     local history = rune._history.entries()
-    local typed = rune.input.get()
+    local saved_draft = rune.input.get()
 
     -- Reverse history for display (newest first).
     local items = {}
@@ -130,7 +126,8 @@ rune.bind("ctrl+r", function()
             local history_index = tonumber(value)
             local entry = history[history_index]
             if entry then
-                index, draft = #history - history_index + 1, typed
+                index = #history - history_index + 1
+                draft = saved_draft
                 rune._input.restore(entry.text, entry.mode)
             end
         end

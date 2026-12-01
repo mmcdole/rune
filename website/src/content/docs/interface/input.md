@@ -1,6 +1,6 @@
 ---
 title: Input & History
-description: The normal command line, history, completion, scrolling, the lossless multiline draft editor, and editing input in $EDITOR.
+description: The normal command line, history, completion, scrolling, the lossless draft editor, and editing input in $EDITOR.
 ---
 
 The single-line input supports command history, fuzzy search, tab completion,
@@ -136,15 +136,15 @@ selection.
 
 <span id="multiline-verbatim-composer"></span>
 
-## Multiline draft editor
+## Draft editor
 
-A plain one-line paste stays in normal input. Pasting structured text opens
-the multiline draft editor. Newlines, tabs, blank lines, indentation, trailing spaces, and
+A plain one-line paste stays in normal input. Pasting text with newlines, tabs,
+or control characters opens the draft editor. Newlines, tabs, blank lines, indentation, trailing spaces, and
 terminal control bytes are kept in the draft; CRLF and bare CR line endings are
 normalized to LF. You can also press `Ctrl+J` to insert the first newline
 and enter the draft editor.
 
-The multiline draft editor displays `COMMAND` or `VERBATIM` and its physical line
+The draft editor displays `COMMAND` or `VERBATIM` and its physical line
 count on the left, with the configured mode-toggle hint on the right
 (`Alt+V command` or `Alt+V verbatim` by default).
 The footer shows the primary submit and newline bindings in both modes,
@@ -175,7 +175,7 @@ its usual action; for example, Enter still submits. A binding update also
 dismisses confirmation. See the [input action table](/reference/api/input/#input-bindings)
 for rebinding and cancel behavior across all input contexts.
 
-Structured paste initially chooses Verbatim. Once you explicitly switch modes,
+A paste that opens the draft editor initially chooses Verbatim. Once you explicitly switch modes,
 your choice stays with that draft through edits, additional pastes, and external
 editor changes. Removing the last newline does not switch modes. A fresh draft
 starts in Command mode.
@@ -257,9 +257,9 @@ normalizes CRLF and bare CR to LF and removes exactly one final LF used as the
 text file terminator. Additional blank lines, indentation, tabs, trailing
 spaces, and an intentionally empty result are preserved.
 
-A structured editor result opens the draft editor and initially selects Verbatim.
-An explicit mode choice stays in effect, including Command mode for multiline
-Lua. Replacing a draft with one non-empty line preserves its mode.
+An external editor result that needs the draft editor opens it and initially
+selects Verbatim. An explicit mode choice stays in effect, including Command
+mode for multiline Lua. Replacing a draft with one non-empty line preserves its mode.
 
 ## The default keymap
 

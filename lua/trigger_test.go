@@ -2,7 +2,7 @@ package lua
 
 // Trigger semantics (triggers.lua): the variant matrix for match
 // types, handles, raw/ANSI matching, capture substitution, and
-// rewrite chaining. Span triggers live in span_test.go; registry
+// rewrite chaining. Span triggers live in trigger_span_test.go; registry
 // semantics (upsert, priority, once) in registry_test.go; the e2e
 // wiring proof in test/e2e/scenarios/output.json.
 

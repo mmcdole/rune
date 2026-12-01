@@ -9,15 +9,15 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-// axisTrack is the measured, main-axis input to allocateAxis. Size comes from
+// axisTrack is the measured, main-axis input to allocateAxis. size comes from
 // a normalized layout tree, so it is already valid and never the default
-// kind. Min is zero when omitted, Max is zero when unbounded, and Auto is the
+// kind. min is zero when omitted, max is zero when unbounded, and auto is the
 // measured preferred size used only by ui.LayoutSizeAuto.
 type axisTrack struct {
-	Size ui.LayoutSize
-	Min  int
-	Max  int
-	Auto int
+	size ui.LayoutSize
+	min  int
+	max  int
+	auto int
 }
 
 // errLayoutTooSmall reports that an axis cannot honor its tracks' minima.
@@ -30,8 +30,8 @@ var errLayoutTooSmall = errors.New("layout extent is smaller than its minimum si
 //
 // Fixed, percentage, and auto sizes are preferred sizes. Fractional tracks
 // divide the remainder. If preferred sizes overcommit the axis, tracks shrink
-// toward Min in this order: fractional, percentage, then fixed and auto.
-// Max caps every track. An impossible minimum returns errLayoutTooSmall.
+// toward min in this order: fractional, percentage, then fixed and auto.
+// max caps every track. An impossible minimum returns errLayoutTooSmall.
 func allocateAxis(extent int, tracks []axisTrack) ([]int, error) {
 	if extent < 0 {
 		return nil, fmt.Errorf("layout extent must not be negative")
@@ -44,7 +44,7 @@ func allocateAxis(extent int, tracks []axisTrack) ([]int, error) {
 	available := extent
 	minimum := 0
 	for _, track := range tracks {
-		minimum += track.Min
+		minimum += track.min
 	}
 	if minimum > available {
 		return nil, fmt.Errorf("%w: tracks need at least %d cells, have %d",
@@ -57,16 +57,16 @@ func allocateAxis(extent int, tracks []axisTrack) ([]int, error) {
 	nonFlexTotal := 0
 	for i, track := range tracks {
 		var target int
-		switch track.Size.Kind {
+		switch track.size.Kind {
 		case ui.LayoutSizeCells:
-			target = track.Size.Value
+			target = track.size.Value
 		case ui.LayoutSizePercent:
-			target = roundedPercent(available, track.Size.Value)
+			target = roundedPercent(available, track.size.Value)
 		case ui.LayoutSizeAuto:
-			target = track.Auto
+			target = track.auto
 		case ui.LayoutSizeFraction:
 			flexIndices = append(flexIndices, i)
-			flexWeights = append(flexWeights, track.Size.Value)
+			flexWeights = append(flexWeights, track.size.Value)
 			continue
 		}
 		sizes[i] = clampTrack(target, track)
@@ -80,7 +80,7 @@ func allocateAxis(extent int, tracks []axisTrack) ([]int, error) {
 		}
 	} else {
 		for _, index := range flexIndices {
-			sizes[index] = tracks[index].Min
+			sizes[index] = tracks[index].min
 		}
 	}
 
@@ -109,9 +109,9 @@ func roundedPercent(total, percent int) int {
 }
 
 func clampTrack(size int, track axisTrack) int {
-	size = max(size, track.Min)
-	if track.Max > 0 {
-		size = min(size, track.Max)
+	size = max(size, track.min)
+	if track.max > 0 {
+		size = min(size, track.max)
 	}
 	return size
 }
@@ -155,10 +155,10 @@ func shrinkTracks(sizes []int, tracks []axisTrack, amount int, kinds ...ui.Layou
 	capacities := make([]int, 0, len(tracks))
 	totalCapacity := 0
 	for i, track := range tracks {
-		if !slices.Contains(kinds, track.Size.Kind) || sizes[i] <= track.Min {
+		if !slices.Contains(kinds, track.size.Kind) || sizes[i] <= track.min {
 			continue
 		}
-		capacity := sizes[i] - track.Min
+		capacity := sizes[i] - track.min
 		indices = append(indices, i)
 		capacities = append(capacities, capacity)
 		totalCapacity += capacity
@@ -179,11 +179,11 @@ func growFractions(sizes []int, tracks []axisTrack, amount int) {
 		indices := make([]int, 0, len(tracks))
 		weights := make([]int, 0, len(tracks))
 		for i, track := range tracks {
-			if track.Size.Kind != ui.LayoutSizeFraction || (track.Max > 0 && sizes[i] >= track.Max) {
+			if track.size.Kind != ui.LayoutSizeFraction || (track.max > 0 && sizes[i] >= track.max) {
 				continue
 			}
 			indices = append(indices, i)
-			weights = append(weights, track.Size.Value)
+			weights = append(weights, track.size.Value)
 		}
 		if len(indices) == 0 {
 			return
@@ -193,7 +193,7 @@ func growFractions(sizes []int, tracks []axisTrack, amount int) {
 		consumed := 0
 		for i, index := range indices {
 			grant := grants[i]
-			if maxSize := tracks[index].Max; maxSize > 0 {
+			if maxSize := tracks[index].max; maxSize > 0 {
 				grant = min(grant, maxSize-sizes[index])
 			}
 			sizes[index] += grant

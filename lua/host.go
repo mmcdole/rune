@@ -8,7 +8,7 @@ import (
 )
 
 // Host provides all services the Lua engine needs from the host application.
-// In production, Session implements this interface.
+// In production, session provides it through an unexported luaHost adapter.
 type Host interface {
 	// Network
 	Send(data string) error
@@ -31,21 +31,20 @@ type Host interface {
 	PaneWrite(name, text string)
 	PaneReplace(name, text string)
 	PaneClear(name string)
+	// PaneScroll scrolls a pane. Lines applies to PaneScrollUp and PaneScrollDown only.
+	PaneScroll(name string, op ui.PaneScrollOp, lines int)
 	ShowPicker(opts ui.PickerOptions)
 	ShowSearch(opts ui.SearchOptions)
 	ClipboardSet(text string)
-	GetInput() string
-	SetInput(text string)
-	SetInputSubmission(submission input.Submission)
 
 	// Input primitives
 	// Cursor positions are zero-based UTF-8 byte offsets.
+	InputGet() string
+	InputSet(text string)
+	InputSetSubmission(submission input.Submission)
 	InputGetCursor() int
 	InputSetCursor(pos int)
 	OpenEditor(initial string) (string, bool)
-
-	// Pane scrolling. Lines applies to PaneScrollUp and PaneScrollDown only.
-	ScrollPane(name string, op ui.PaneScrollOp, lines int)
 
 	// Clock
 	Now() time.Time
@@ -64,8 +63,10 @@ type Host interface {
 	Reload()
 
 	// History
-	GetHistoryEntries() []input.Submission
-	AddToHistory(cmd string)
+	// HistoryEntries returns the recorded submissions, oldest first.
+	// The returned slice is read-only and valid only for the duration of the call.
+	HistoryEntries() []input.Submission
+	HistoryAdd(cmd string)
 
 	// Durable store: a Go-owned key→JSON store backed by
 	// <config>/store.json; survives client exit. Values are raw JSON
@@ -94,7 +95,6 @@ type Host interface {
 	// Each notification marks one UI snapshot stale. The host republishes
 	// each stale snapshot once, after the current event, so several changes
 	// from one callback publish once and never re-enter Lua mid-callback.
-	OnConfigChange() // a setting changed; Engine.Config has the new values
 	OnBindsChange()  // a bind or its enabled state changed
 	OnLayoutChange() // the layout tree or a placement's visibility changed
 	OnBarsChange()   // a bar, or state its renderer reads, changed

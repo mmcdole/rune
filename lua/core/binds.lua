@@ -19,12 +19,12 @@
 
 local yellow = rune.style.yellow
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "bind",
     on_change = rune._ui.binds_changed,
 }
 
-rune.binds = registry:expose({})
+rune.binds = registry:expose()
 
 -- Actions the UI runs itself; anything else must be a function.
 local editor_actions = {
@@ -41,30 +41,31 @@ local editor_actions = {
 -- An array is shorthand for independent bindings; returns an array of handles.
 function rune.bind(key, action, opts)
     if type(action) ~= "function" and not editor_actions[action] then
-        error("rune.bind: expected a callback or known input action", 2)
+        rune._raise("rune.bind: expected a callback or known input action")
     end
     local keys = type(key) == "table" and key or {key}
-    local count = 0
+    local count, highest = 0, 0
     for index, value in pairs(keys) do
         if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or
             type(value) ~= "string" or value == "" then
-            error("rune.bind: expected a key or non-empty array of keys", 2)
+            rune._raise("rune.bind: expected a key or non-empty array of keys")
         end
         count = count + 1
+        if index > highest then
+            highest = index
+        end
     end
-    if count == 0 or count ~= #keys then
-        error("rune.bind: expected a key or non-empty array of keys", 2)
+    if count == 0 or highest ~= count then
+        rune._raise("rune.bind: expected a key or non-empty array of keys")
     end
-    -- Validate options before changing any assignments.
-    if opts ~= nil and type(opts) ~= "table" then
-        error("rune.bind: opts must be a table", 2)
-    end
+    local source
+    opts, source = registry:validate_options(opts, "rune.bind")
     local handles = {}
     for _, name in ipairs(keys) do
         handles[#handles + 1] = registry:add({
             name = name,
             action = action,
-        }, opts, "rune.bind")
+        }, opts, "rune.bind", source)
     end
     return type(key) == "table" and handles or handles[1]
 end
@@ -126,7 +127,7 @@ rune.bind({"alt+right", "ctrl+right"}, "input.word_right")
 -- /binds - List all key bindings
 rune.command.add("binds", function()
     -- The key is the name, so there is no separate name column to print.
-    rune.registry._print_list("Binds", rune.binds.list(), function(b)
+    rune._registry.print_list("Binds", rune.binds.list(), function(b)
         return string.format("%-16s", yellow(b.key))
     end)
 end, "List all key bindings")

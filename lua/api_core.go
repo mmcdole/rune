@@ -1,20 +1,86 @@
 package lua
 
 import (
+	"math"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/text"
+	"github.com/mmcdole/rune/ui"
 )
 
-// fail returns nil plus err's message to the script. Primitives use it for
-// recoverable runtime failures (not connected, file not found); raising is
-// reserved for programmer errors like wrong argument types (c.Str and friends).
-func fail(c *script.Call, err error) error {
-	c.Return(nil, err.Error())
-	return nil
+// ClientState holds the current client state for Lua access.
+type ClientState struct {
+	Connected    bool
+	Address      string
+	Scrolled     bool // output is scrolled back from live tailing
+	ScrollLines  int  // Lines behind live (when scrolled)
+	SearchActive bool // scrollback-search navigator is trapping input
+	Width        int  // Terminal width
+	Height       int  // Terminal height
 }
 
-// registerCoreFuncs registers internal rune._* primitives (wrapped by Lua).
+// engineConfig is Rune's typed application configuration. Go owns the values,
+// defaults, and validation; Lua exposes the public rune.config facade.
+type engineConfig struct {
+	commandSeparator string
+	historyCharacter string
+	ui               ui.Config
+}
+
+func defaultConfig() engineConfig {
+	return engineConfig{
+		commandSeparator: ";",
+		historyCharacter: "!",
+	}
+}
+
+// Config returns the current UI-facing configuration.
+func (e *Engine) Config() ui.Config { return e.config.ui }
+
+// UpdateState pushes new client state to the Lua rune._state table.
+// Called by Session when connection or scroll state changes.
+func (e *Engine) UpdateState(state ClientState) {
+	e.vm.SetModuleField("rune._state", "connected", state.Connected)
+	e.vm.SetModuleField("rune._state", "address", state.Address)
+	scrollMode := "live"
+	if state.Scrolled {
+		scrollMode = "scrolled"
+	}
+	e.vm.SetModuleField("rune._state", "scroll_mode", scrollMode)
+	e.vm.SetModuleField("rune._state", "scroll_lines", state.ScrollLines)
+	e.vm.SetModuleField("rune._state", "search_active", state.SearchActive)
+	e.vm.SetModuleField("rune._state", "width", state.Width)
+	e.vm.SetModuleField("rune._state", "height", state.Height)
+}
+
+// registerCoreFuncs registers the line object type and internal rune._*
+// primitives (wrapped by Lua).
 func (e *Engine) registerCoreFuncs() {
+	// Line objects arrive in output and prompt hooks: :raw() keeps ANSI
+	// codes, :clean() strips them.
+	e.vm.RegisterType("line", map[string]script.GoFunc{
+		"raw": func(c *script.Call) error {
+			line, ok := c.Payload(1).(*text.Line)
+			if !ok {
+				return c.Errorf("line expected")
+			}
+			c.Return(line.Raw)
+			return nil
+		},
+		"clean": func(c *script.Call) error {
+			line, ok := c.Payload(1).(*text.Line)
+			if !ok {
+				return c.Errorf("line expected")
+			}
+			c.Return(line.Clean)
+			return nil
+		},
+	})
+
 	e.vm.RegisterModule("rune", map[string]script.GoFunc{
 		// rune._send_raw(text): Bypasses alias processing, writes directly to socket.
 		// Returns true, or nil + error message.
@@ -94,4 +160,222 @@ func (e *Engine) registerCoreFuncs() {
 			return nil
 		},
 	}, nil)
+}
+
+// registerConfigFuncs registers the rune._config primitives behind the public
+// rune.config.get/set wrappers in base.lua.
+func (e *Engine) registerConfigFuncs() {
+	e.vm.RegisterModule("rune._config", map[string]script.GoFunc{
+		"get": func(c *script.Call) error {
+			if c.Arg(1).Kind() != script.KindString {
+				return c.Errorf("config key must be a string")
+			}
+			switch key := c.Str(1); key {
+			case "command_separator":
+				c.Return(e.config.commandSeparator)
+			case "history_character":
+				c.Return(e.config.historyCharacter)
+			case "keep_input":
+				c.Return(e.config.ui.KeepInput)
+			case "numpad":
+				c.Return(e.config.ui.Numpad)
+			case "mouse":
+				c.Return(e.config.ui.Mouse)
+			default:
+				return c.Errorf("unknown config key %q", key)
+			}
+			return nil
+		},
+
+		"set": func(c *script.Call) error {
+			if c.Arg(1).Kind() != script.KindString {
+				return c.Errorf("config key must be a string")
+			}
+			switch key := c.Str(1); key {
+			case "command_separator":
+				if c.Arg(2).Kind() != script.KindString {
+					return c.Errorf("config %q must be a string", key)
+				}
+				separator := c.Str(2)
+				if separator == "" {
+					return c.Errorf("config %q must not be empty", key)
+				}
+				e.config.commandSeparator = separator
+			case "history_character":
+				if c.Arg(2).Kind() != script.KindString {
+					return c.Errorf("config %q must be a string", key)
+				}
+				value := c.Str(2)
+				if value == "/" {
+					return c.Errorf("config %q cannot use reserved character /", key)
+				}
+				if !validHistoryCharacter(value) {
+					return c.Errorf("config %q must be empty or one visible non-whitespace character", key)
+				}
+				e.config.historyCharacter = value
+			case "keep_input":
+				e.config.ui.KeepInput = c.Bool(2)
+			case "numpad":
+				e.config.ui.Numpad = c.Bool(2)
+			case "mouse":
+				e.config.ui.Mouse = c.Bool(2)
+			default:
+				return c.Errorf("unknown config key %q", key)
+			}
+			return nil
+		},
+	}, nil)
+}
+
+// registerStateFuncs creates the rune._state table that Go pushes
+// client state into. Lua exposes it as the read-only rune.state proxy
+// (base.lua), so scripts cannot corrupt Go-owned state.
+func (e *Engine) registerStateFuncs() {
+	// Initialize with defaults
+	e.vm.RegisterModule("rune._state", nil, map[string]any{
+		"connected":     false,
+		"address":       "",
+		"scroll_mode":   "live",
+		"scroll_lines":  0,
+		"search_active": false,
+		"width":         0,
+		"height":        0,
+	})
+}
+
+// registerStoreFuncs registers rune._store.* (durable, disk-backed) and
+// rune._session.* (in-memory, kept across /reload) primitives. The public
+// rune.store and rune.session APIs are defined in Lua (base.lua).
+func (e *Engine) registerStoreFuncs() {
+	e.vm.RegisterModule("rune._store", map[string]script.GoFunc{
+		// rune._store.set(key, value): value may be a string, number,
+		// boolean, or JSON-able table; nil deletes the key.
+		// Returns true, or nil + error message.
+		"set": func(c *script.Call) error {
+			key := c.Str(1)
+			value := c.Arg(2)
+
+			if value.IsNil() {
+				if err := e.host.StoreDelete(key); err != nil {
+					return fail(c, err)
+				}
+				c.Return(true)
+				return nil
+			}
+
+			raw, err := encodeJSONValue(value, nil, boundedJSON)
+			if err != nil {
+				return fail(c, err)
+			}
+			if err := e.host.StoreSet(key, raw); err != nil {
+				return fail(c, err)
+			}
+			c.Return(true)
+			return nil
+		},
+
+		// rune._store.get(key): returns the decoded value, or nil.
+		"get": func(c *script.Call) error {
+			key := c.Str(1)
+			raw, ok := e.host.StoreGet(key)
+			if !ok {
+				c.Return(nil)
+				return nil
+			}
+			v, err := decodeJSON(raw, compatibleJSON)
+			if err != nil {
+				return fail(c, err)
+			}
+			c.Return(script.Tree{V: v})
+			return nil
+		},
+
+		// rune._store.delete(key): returns true, or nil + error message.
+		"delete": func(c *script.Call) error {
+			key := c.Str(1)
+			if err := e.host.StoreDelete(key); err != nil {
+				return fail(c, err)
+			}
+			c.Return(true)
+			return nil
+		},
+	}, nil)
+
+	e.vm.RegisterModule("rune._session", map[string]script.GoFunc{
+		// rune._session.set(key, value): store a string
+		"set": func(c *script.Call) error {
+			key := c.Str(1)
+			value := c.Str(2)
+			e.sessionStore[key] = value
+			return nil
+		},
+
+		// rune._session.get(key): returns the string, or nil if unset
+		"get": func(c *script.Call) error {
+			key := c.Str(1)
+			if v, ok := e.sessionStore[key]; ok {
+				c.Return(v)
+			} else {
+				c.Return(nil)
+			}
+			return nil
+		},
+
+		// rune._session.delete(key): remove a key
+		"delete": func(c *script.Call) error {
+			key := c.Str(1)
+			delete(e.sessionStore, key)
+			return nil
+		},
+	}, nil)
+}
+
+// ---------------------------------------------------------------------------
+// Call helpers
+// ---------------------------------------------------------------------------
+
+func validHistoryCharacter(value string) bool {
+	if value == "" {
+		return true
+	}
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) != 1 {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(value)
+	return unicode.IsGraphic(r) && !unicode.IsSpace(r) && runewidth.RuneWidth(r) > 0
+}
+
+// fail returns nil plus err's message to the script. Primitives use it for
+// recoverable runtime failures (not connected, file not found); raising is
+// reserved for programmer errors like wrong argument types (c.Str and friends).
+func fail(c *script.Call, err error) error {
+	c.Return(nil, err.Error())
+	return nil
+}
+
+// nonEmptyStringArg reads argument 1 as a non-empty string or returns a
+// caller-attributed error naming api and argName.
+func nonEmptyStringArg(c *script.Call, api, argName string) (string, error) {
+	if v := c.Arg(1); v.Kind() == script.KindString && v.Str() != "" {
+		return v.Str(), nil
+	}
+	return "", c.Errorf("%s: %s must be a non-empty string", api, argName)
+}
+
+// finiteInt returns v's integer value when v is a finite whole number in [min, max].
+func finiteInt(v script.Value, min, max int) (int, bool) {
+	if v.Kind() != script.KindNumber {
+		return 0, false
+	}
+	n := v.Num()
+	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n ||
+		n < float64(min) || n > float64(max) {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// toDuration converts script number seconds to Go duration.
+func toDuration(seconds float64) time.Duration {
+	return time.Duration(seconds * float64(time.Second))
 }

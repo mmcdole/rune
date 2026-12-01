@@ -7,33 +7,17 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
-func countEdges(edges, mask borderEdges) int {
-	return bits.OnesCount8(uint8(edges & mask))
-}
-
-func (n *resolvedNode) hasBorder(edge borderEdges) bool {
-	return n != nil && n.edges&edge != 0
-}
-
-// axisEdges returns the edges that begin and end a run along axis, and the
-// two edges across it.
-func axisEdges(axis splitAxis) (start, end, cross borderEdges) {
-	if axis == axisHorizontal {
-		return borderLeft, borderRight, borderTop | borderBottom
-	}
-	return borderTop, borderBottom, borderLeft | borderRight
-}
-
-func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, after bool) {
-	start, end, _ := axisEdges(axis)
-	return children[index].hasBorder(end), children[index+1].hasBorder(start)
-}
-
 // boundary records the gap and shared-cell overlap between two children.
 type boundary struct {
 	gap           int
 	overlap       bool
 	before, after borderEdges // shared edges supplied by each neighbor
+}
+
+type childAllocation struct {
+	sizes       []int
+	boundaries  []boundary
+	constrained bool
 }
 
 // With no declared gap, a divider needs a cell only when neither child
@@ -61,17 +45,6 @@ func childBoundaries(node ui.LayoutNode, children []*resolvedNode, axis splitAxi
 	return boundaries
 }
 
-func boundarySpace(boundaries []boundary) int {
-	total := 0
-	for _, boundary := range boundaries {
-		total += boundary.gap
-		if boundary.overlap {
-			total--
-		}
-	}
-	return total
-}
-
 // A container requests the union of its descendants' cross-axis edges. When
 // that edge is shared, descendants without their own border reserve the same
 // boundary cell rather than rendering content into it. Along the split axis,
@@ -91,32 +64,14 @@ func containerBorders(node ui.LayoutNode, children []*resolvedNode) borderEdges 
 	return edges
 }
 
-func nodeAxis(node ui.LayoutNode) splitAxis {
-	if node.Type == ui.LayoutTypeRow {
-		return axisHorizontal
+func assignSharedEdges(node *resolvedNode, inherited borderEdges) {
+	node.shared = inherited
+	if node.widget != nil {
+		return
 	}
-	return axisVertical
-}
-
-func axisExtent(rect image.Rectangle, axis splitAxis) int {
-	if axis == axisHorizontal {
-		return rect.Dx()
+	for i, child := range node.children {
+		assignSharedEdges(child, childSharedEdges(node, i, inherited, node.boundaries))
 	}
-	return rect.Dy()
-}
-
-func crossExtent(rect image.Rectangle, axis splitAxis) int {
-	if axis == axisHorizontal {
-		return rect.Dy()
-	}
-	return rect.Dx()
-}
-
-func childRect(parent image.Rectangle, axis splitAxis, position, size int) image.Rectangle {
-	if axis == axisHorizontal {
-		return image.Rect(position, parent.Min.Y, position+size, parent.Max.Y)
-	}
-	return image.Rect(parent.Min.X, position, parent.Max.X, position+size)
 }
 
 // The allocation carries the seam decisions. Constrained allocations have
@@ -137,216 +92,6 @@ func childSharedEdges(node *resolvedNode, index int, inherited borderEdges, boun
 	return shared
 }
 
-func assignSharedEdges(node *resolvedNode, inherited borderEdges) {
-	node.shared = inherited
-	if node.widget != nil {
-		return
-	}
-	for i, child := range node.children {
-		assignSharedEdges(child, childSharedEdges(node, i, inherited, node.boundaries))
-	}
-}
-
-func (m *model) leafPreferred(leaf *resolvedNode, axis splitAxis, cross int) int {
-	if axis != axisVertical {
-		return 1
-	}
-	insets := leaf.edges | leaf.shared
-	contentWidth := max(1, max(0, cross)-countEdges(insets, borderLeft|borderRight))
-	borderRows := countEdges(insets, borderTop|borderBottom)
-	limit := ui.MaxLayoutCells
-	if m.height > 0 {
-		limit = min(limit, m.height)
-	}
-	if maximum := nodeMaximum(leaf.node); maximum > 0 {
-		limit = min(limit, maximum)
-	}
-	return borderRows + leaf.widget.MeasureHeight(contentWidth, max(0, limit-borderRows))
-}
-
-func (m *model) preferred(node *resolvedNode, axis splitAxis, cross int) int {
-	if node.widget != nil {
-		return m.leafPreferred(node, axis, cross)
-	}
-
-	direction := nodeAxis(node.node)
-	if direction == axis {
-		total := boundarySpace(node.boundaries)
-		for _, child := range node.children {
-			desired := 0
-			switch child.node.Size.Kind {
-			case ui.LayoutSizeCells:
-				desired = child.node.Size.Value
-			default:
-				// An auto container asks every non-fixed child for its
-				// intrinsic preference. Fraction and percent rules take
-				// effect later if the container is assigned a different size.
-				desired = m.preferred(child, axis, cross)
-			}
-			desired = max(desired, m.minimum(child, axis))
-			if maximum := nodeMaximum(child.node); maximum > 0 {
-				desired = min(desired, maximum)
-			}
-			total += desired
-		}
-		return total
-	}
-
-	// A row's preferred height depends on the widths assigned to its children;
-	// wrapped input, search, and multiline widgets are then measurable side by
-	// side.
-	if axis == axisVertical && direction == axisHorizontal {
-		widths := m.allocateChildren(node, max(0, cross), axisHorizontal, 1).sizes
-		preferred := 0
-		for i, child := range node.children {
-			preferred = max(preferred, m.preferred(child, axisVertical, widths[i]))
-		}
-		return preferred
-	}
-
-	// Widgets do not expose a preferred-width contract. Layout validation rejects
-	// auto-sized children of rows, so recursive cross-axis measurement uses only
-	// intrinsic minima.
-	preferred := 0
-	for _, child := range node.children {
-		preferred = max(preferred, m.intrinsicMinimum(child, axis))
-	}
-	return preferred
-}
-
-func (m *model) minimum(node *resolvedNode, axis splitAxis) int {
-	minimum := 0
-	if node.node.MinSize != nil {
-		minimum = *node.node.MinSize
-	}
-	minimum = max(minimum, m.intrinsicMinimum(node, axis))
-	if node.widget != nil && node.node.Type != ui.LayoutTypePane && node.node.Size.Kind == ui.LayoutSizeCells {
-		minimum = min(minimum, node.node.Size.Value)
-	}
-	// max_size is a hard user constraint. If it is smaller than intrinsic
-	// borders, degrade those borders inside the capped rectangle instead of making
-	// the parent allocation inconsistent and triggering a global fallback.
-	if maximum := nodeMaximum(node.node); maximum > 0 {
-		minimum = min(minimum, maximum)
-	}
-	return minimum
-}
-
-// intrinsicMinimum is independent of the node's own track constraint. A
-// node's min_size is expressed along its parent's axis and therefore must not
-// leak into cross-axis measurement.
-func (m *model) intrinsicMinimum(node *resolvedNode, axis splitAxis) int {
-	if node.widget != nil {
-		minimum := node.widget.MinimumSize()
-		insets := node.edges | node.shared
-		if axis == axisVertical {
-			return minimum.Y + countEdges(insets, borderTop|borderBottom)
-		}
-		return minimum.X + countEdges(insets, borderLeft|borderRight)
-	}
-
-	direction := nodeAxis(node.node)
-	if direction == axis {
-		total := boundarySpace(node.boundaries)
-		for _, child := range node.children {
-			total += m.minimum(child, axis)
-		}
-		return max(0, total)
-	}
-	widest := 0
-	for _, child := range node.children {
-		widest = max(widest, m.intrinsicMinimum(child, axis))
-	}
-	return widest
-}
-
-func nodeMaximum(node ui.LayoutNode) int {
-	if node.MaxSize == nil {
-		return 0
-	}
-	return *node.MaxSize
-}
-
-type childAllocation struct {
-	sizes       []int
-	boundaries  []boundary
-	constrained bool
-}
-
-func fallbackAllocation(
-	children []*resolvedNode,
-	extent int,
-	axis splitAxis,
-	tracks []axisTrack,
-) childAllocation {
-	count := len(children)
-	result := childAllocation{
-		constrained: true,
-		sizes:       make([]int, count),
-		boundaries:  make([]boundary, max(0, count-1)),
-	}
-	extent = max(0, extent)
-	if extent == 0 || count == 0 {
-		return result
-	}
-
-	// Retry without gaps or ordinary minima, preserving the original sizing
-	// rules and hard maxima. Keep the input reachable on either axis.
-	relaxed := append([]axisTrack(nil), tracks...)
-	for i := range relaxed {
-		relaxed[i].Min = 0
-	}
-	remaining := extent
-	// Reserve input's subtree minimum first, then other declared/measured minima
-	// in layout order. No pane names or scrollback-specific priority here.
-	for _, protectInput := range []bool{true, false} {
-		for i, child := range children {
-			if child.hasInput != protectInput {
-				continue
-			}
-			minimum := tracks[i].Min
-			if child.hasInput {
-				minimum = max(1, interactionMinimum(child, axis))
-			}
-			grant := min(minimum, remaining)
-			if relaxed[i].Max > 0 {
-				grant = min(grant, relaxed[i].Max)
-			}
-			relaxed[i].Min = grant
-			remaining -= grant
-		}
-	}
-
-	// The relaxed minima were granted from extent, so they always fit and
-	// allocation cannot fail; on the impossible error the sizes stay zero.
-	if sizes, err := allocateAxis(extent, relaxed); err == nil {
-		result.sizes = sizes
-	}
-	return result
-}
-
-// Under pressure, preserve content rather than the borders included in normal
-// minima. In particular the input can fall back to one editable row.
-func interactionMinimum(node *resolvedNode, axis splitAxis) int {
-	if node.widget != nil {
-		minimum := node.widget.MinimumSize()
-		if axis == axisHorizontal {
-			return minimum.X
-		}
-		return minimum.Y
-	}
-	minimum := 0
-	for _, child := range node.children {
-		value := interactionMinimum(child, axis)
-		if nodeAxis(node.node) == axis {
-			minimum += value
-		} else {
-			minimum = max(minimum, value)
-		}
-	}
-	return minimum
-}
-
 func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis, cross int) childAllocation {
 	boundaries := node.boundaries
 	space := boundarySpace(boundaries)
@@ -354,12 +99,12 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 	tracks := make([]axisTrack, len(node.children))
 	for i, child := range node.children {
 		track := axisTrack{
-			Size: child.node.Size,
-			Min:  m.minimum(child, axis),
-			Max:  nodeMaximum(child.node),
+			size: child.node.Size,
+			min:  minimum(child, axis),
+			max:  nodeMaximum(child.node),
 		}
-		if track.Size.Kind == ui.LayoutSizeAuto {
-			track.Auto = m.preferred(child, axis, cross)
+		if axis == axisVertical && track.size.Kind == ui.LayoutSizeAuto {
+			track.auto = m.preferredHeight(child, cross)
 		}
 		tracks[i] = track
 	}
@@ -397,4 +142,244 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 		return fallbackAllocation(node.children, extent, axis, tracks)
 	}
 	return childAllocation{sizes: sizes, boundaries: boundaries}
+}
+
+func fallbackAllocation(
+	children []*resolvedNode,
+	extent int,
+	axis splitAxis,
+	tracks []axisTrack,
+) childAllocation {
+	count := len(children)
+	result := childAllocation{
+		constrained: true,
+		sizes:       make([]int, count),
+		boundaries:  make([]boundary, max(0, count-1)),
+	}
+	extent = max(0, extent)
+	if extent == 0 || count == 0 {
+		return result
+	}
+
+	// Retry without gaps or ordinary minima, preserving the original sizing
+	// rules and hard maxima. Keep the input reachable on either axis.
+	relaxed := append([]axisTrack(nil), tracks...)
+	for i := range relaxed {
+		relaxed[i].min = 0
+	}
+	remaining := extent
+	// Reserve input's subtree minimum first, then other declared/measured minima
+	// in layout order. No pane names or scrollback-specific priority here.
+	for _, protectInput := range []bool{true, false} {
+		for i, child := range children {
+			if child.hasInput != protectInput {
+				continue
+			}
+			minSize := tracks[i].min
+			if child.hasInput {
+				minSize = max(1, interactionMinimum(child, axis))
+			}
+			grant := min(minSize, remaining)
+			if relaxed[i].max > 0 {
+				grant = min(grant, relaxed[i].max)
+			}
+			relaxed[i].min = grant
+			remaining -= grant
+		}
+	}
+
+	// The relaxed minima were granted from extent, so they always fit and
+	// allocation cannot fail; on the impossible error the sizes stay zero.
+	if sizes, err := allocateAxis(extent, relaxed); err == nil {
+		result.sizes = sizes
+	}
+	return result
+}
+
+// Under pressure, preserve content rather than the borders included in normal
+// minima. In particular the input can fall back to one editable row.
+func interactionMinimum(node *resolvedNode, axis splitAxis) int {
+	if node.widget != nil {
+		minSize := node.widget.minimumSize()
+		if axis == axisHorizontal {
+			return minSize.X
+		}
+		return minSize.Y
+	}
+	minSize := 0
+	for _, child := range node.children {
+		value := interactionMinimum(child, axis)
+		if nodeAxis(node.node) == axis {
+			minSize += value
+		} else {
+			minSize = max(minSize, value)
+		}
+	}
+	return minSize
+}
+
+func (m *model) preferredHeight(node *resolvedNode, width int) int {
+	if node.widget != nil {
+		return m.leafPreferredHeight(node, width)
+	}
+
+	if nodeAxis(node.node) == axisVertical {
+		total := boundarySpace(node.boundaries)
+		for _, child := range node.children {
+			desired := 0
+			switch child.node.Size.Kind {
+			case ui.LayoutSizeCells:
+				desired = child.node.Size.Value
+			default:
+				// An auto container asks every non-fixed child for its
+				// intrinsic preference. Fraction and percent rules take
+				// effect later if the container is assigned a different size.
+				desired = m.preferredHeight(child, width)
+			}
+			desired = max(desired, minimum(child, axisVertical))
+			if maximum := nodeMaximum(child.node); maximum > 0 {
+				desired = min(desired, maximum)
+			}
+			total += desired
+		}
+		return total
+	}
+
+	// A row's preferred height depends on the widths assigned to its children;
+	// wrapped input, search, and multiline widgets are then measurable side by
+	// side.
+	widths := m.allocateChildren(node, max(0, width), axisHorizontal, 1).sizes
+	preferred := 0
+	for i, child := range node.children {
+		preferred = max(preferred, m.preferredHeight(child, widths[i]))
+	}
+	return preferred
+}
+
+func (m *model) leafPreferredHeight(leaf *resolvedNode, width int) int {
+	insets := leaf.edges | leaf.shared
+	contentWidth := max(1, max(0, width)-countEdges(insets, borderLeft|borderRight))
+	borderRows := countEdges(insets, borderTop|borderBottom)
+	limit := ui.MaxLayoutCells
+	if m.height > 0 {
+		limit = min(limit, m.height)
+	}
+	if maximum := nodeMaximum(leaf.node); maximum > 0 {
+		limit = min(limit, maximum)
+	}
+	return borderRows + leaf.widget.measureHeight(contentWidth, max(0, limit-borderRows))
+}
+
+func minimum(node *resolvedNode, axis splitAxis) int {
+	minSize := 0
+	if node.node.MinSize != nil {
+		minSize = *node.node.MinSize
+	}
+	minSize = max(minSize, intrinsicMinimum(node, axis))
+	if node.widget != nil && node.node.Type != ui.LayoutTypePane && node.node.Size.Kind == ui.LayoutSizeCells {
+		minSize = min(minSize, node.node.Size.Value)
+	}
+	// max_size is a hard user constraint. If it is smaller than intrinsic
+	// borders, degrade those borders inside the capped rectangle instead of making
+	// the parent allocation inconsistent and triggering a global fallback.
+	if maximum := nodeMaximum(node.node); maximum > 0 {
+		minSize = min(minSize, maximum)
+	}
+	return minSize
+}
+
+// intrinsicMinimum is independent of the node's own track constraint. A
+// node's min_size is expressed along its parent's axis and therefore must not
+// leak into cross-axis measurement.
+func intrinsicMinimum(node *resolvedNode, axis splitAxis) int {
+	if node.widget != nil {
+		minSize := node.widget.minimumSize()
+		insets := node.edges | node.shared
+		if axis == axisVertical {
+			return minSize.Y + countEdges(insets, borderTop|borderBottom)
+		}
+		return minSize.X + countEdges(insets, borderLeft|borderRight)
+	}
+
+	direction := nodeAxis(node.node)
+	if direction == axis {
+		total := boundarySpace(node.boundaries)
+		for _, child := range node.children {
+			total += minimum(child, axis)
+		}
+		return max(0, total)
+	}
+	widest := 0
+	for _, child := range node.children {
+		widest = max(widest, intrinsicMinimum(child, axis))
+	}
+	return widest
+}
+
+func boundarySpace(boundaries []boundary) int {
+	total := 0
+	for _, b := range boundaries {
+		total += b.gap
+		if b.overlap {
+			total--
+		}
+	}
+	return total
+}
+
+func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, after bool) {
+	start, end, _ := axisEdges(axis)
+	return children[index].hasBorder(end), children[index+1].hasBorder(start)
+}
+
+func (n *resolvedNode) hasBorder(edge borderEdges) bool {
+	return n != nil && n.edges&edge != 0
+}
+
+// axisEdges returns the edges that begin and end a run along axis, and the
+// two edges across it.
+func axisEdges(axis splitAxis) (start, end, cross borderEdges) {
+	if axis == axisHorizontal {
+		return borderLeft, borderRight, borderTop | borderBottom
+	}
+	return borderTop, borderBottom, borderLeft | borderRight
+}
+
+func countEdges(edges, mask borderEdges) int {
+	return bits.OnesCount8(uint8(edges & mask))
+}
+
+func nodeAxis(node ui.LayoutNode) splitAxis {
+	if node.Type == ui.LayoutTypeRow {
+		return axisHorizontal
+	}
+	return axisVertical
+}
+
+func nodeMaximum(node ui.LayoutNode) int {
+	if node.MaxSize == nil {
+		return 0
+	}
+	return *node.MaxSize
+}
+
+func axisExtent(rect image.Rectangle, axis splitAxis) int {
+	if axis == axisHorizontal {
+		return rect.Dx()
+	}
+	return rect.Dy()
+}
+
+func crossExtent(rect image.Rectangle, axis splitAxis) int {
+	if axis == axisHorizontal {
+		return rect.Dy()
+	}
+	return rect.Dx()
+}
+
+func childRect(parent image.Rectangle, axis splitAxis, position, size int) image.Rectangle {
+	if axis == axisHorizontal {
+		return image.Rect(position, parent.Min.Y, position+size, parent.Max.Y)
+	}
+	return image.Rect(parent.Min.X, position, parent.Max.X, position+size)
 }

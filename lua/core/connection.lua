@@ -24,13 +24,8 @@ local green, red, yellow, gray = rune.style.green, rune.style.red, rune.style.ye
 local WORLDS_KEY = "worlds"
 local USAGE_CONNECT = "[Usage] /connect <world> | /connect <host> <port> [tls|tls+insecure]"
 
-function rune.connect(address)
-    rune._connect(address)
-end
-
-function rune.disconnect()
-    rune._disconnect()
-end
+rune.connect = rune._connect
+rune.disconnect = rune._disconnect
 
 -- World bookmarks
 

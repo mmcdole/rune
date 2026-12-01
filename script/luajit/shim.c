@@ -64,7 +64,7 @@ void rune_release_mcode_reserve(void) {
 
 #endif /* _WIN32 */
 
-/* Implemented in Go (engine.go). */
+/* Implemented in Go (scope.go). */
 extern int runeSeamDispatch(lua_State *L);
 extern int runeSeamGC(lua_State *L);
 

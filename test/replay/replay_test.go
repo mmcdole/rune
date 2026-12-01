@@ -79,7 +79,6 @@ func (u *countingUI) Print(text string) {
 		}
 	}
 }
-func (u *countingUI) Echo(string)                                 { u.prints.Add(1) }
 func (u *countingUI) SetPrompt(string)                            { u.prompts.Add(1) }
 func (u *countingUI) CommitPrompt(string)                         { u.prompts.Add(1) }
 func (u *countingUI) SetInput(string, uint64)                     {}
@@ -94,7 +93,7 @@ func (u *countingUI) SetClipboard(string)                         {}
 func (u *countingUI) WritePane(string, string)                    { u.panes.Add(1) }
 func (u *countingUI) ReplacePane(string, string)                  {}
 func (u *countingUI) ClearPane(string)                            {}
-func (u *countingUI) InputSetCursor(int, uint64)                  {}
+func (u *countingUI) SetInputCursor(int, uint64)                  {}
 func (u *countingUI) OpenEditor(string) (string, bool)            { return "", false }
 func (u *countingUI) ScrollPane(string, ui.PaneScrollOp, int)     {}
 

@@ -18,7 +18,7 @@
 //     continue the innermost script callback. Once that callback returns,
 //     they start a new outer execution as usual.
 //   - Init and Close cannot run before an enclosing Engine execution call has
-//     returned. This includes host functions and CallModuleScoped consumers;
+//     returned. This includes host functions and CallModule consumers;
 //     host-triggered lifecycle work must therefore be deferred.
 //   - Accessor methods (Str, Num, Table, ...) raise a script-level
 //     type error by unwinding the call; host code must not recover it.
@@ -59,15 +59,11 @@ type Engine interface {
 	DoFile(path string) error
 
 	// CallModule invokes <module>.<fn> if it exists and is a function;
-	// found=false otherwise. nret fixes the result count; results are
-	// materialized (scalars only — composite results become Foreign).
-	CallModule(module, fn string, nret int, args ...any) (results []Result, found bool, err error)
-
-	// CallModuleScoped invokes <module>.<fn> and passes the raw results
-	// to consume within a live call scope, so composite results (tables)
-	// can be read through Values/TableViews. The values die when consume
-	// returns.
-	CallModuleScoped(module, fn string, nret int, args []any, consume func([]Value) error) (found bool, err error)
+	// found=false otherwise. nret fixes the result count. When nret > 0 and
+	// consume is non-nil, the raw results are passed to consume within a live
+	// call scope so composite results (tables) can be read through
+	// Values/TableViews; the values die when consume returns.
+	CallModule(module, fn string, nret int, args []any, consume func([]Value) error) (found bool, err error)
 
 	// SetDeadline arms the watchdog: script execution is interrupted
 	// (best-effort, engine-appropriate) once t passes, with an error that
@@ -114,36 +110,4 @@ func (k Kind) String() string {
 		return kindNames[k]
 	}
 	return "unknown"
-}
-
-// Result is a materialized call result. Only scalar kinds carry data;
-// composite results are reported as their Kind with no access.
-type Result struct {
-	Kind Kind
-	Bool bool
-	Num  float64
-	Str  string
-}
-
-// False reports an explicit boolean false (Lua's "handled/hide" flag).
-func (r Result) False() bool { return r.Kind == KindBool && !r.Bool }
-
-// String renders the result like the engine would (tostring semantics
-// for scalars).
-func (r Result) String() string {
-	switch r.Kind {
-	case KindString:
-		return r.Str
-	case KindNumber:
-		return formatNumber(r.Num)
-	case KindBool:
-		if r.Bool {
-			return "true"
-		}
-		return "false"
-	case KindNil:
-		return "nil"
-	default:
-		return r.Kind.String()
-	}
 }

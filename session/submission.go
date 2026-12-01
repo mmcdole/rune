@@ -11,6 +11,8 @@ import (
 	"github.com/mmcdole/rune/ui"
 )
 
+const historyLimit = 10000
+
 // submit owns one accepted submission: update the draft, finish the prompt,
 // then process each line through history expansion, input hooks, echo, and
 // execution. Only the surviving lines become one grouped history entry.
@@ -67,7 +69,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 		if !hidden {
 			history = append(history, line.Text)
 			if styled, show := s.engine.OnEcho(line.Text); show {
-				s.ui.Echo(styled)
+				s.ui.Print(text.SanitizeDisplay(styled))
 			}
 		}
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
@@ -80,5 +82,20 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 	// Waiting until now also keeps this entry out of its own history expansion.
 	if len(history) > 0 {
 		s.addHistorySubmission(input.Submission{Text: strings.Join(history, "\n"), Mode: submission.Mode})
+	}
+}
+
+// addHistorySubmission records the immutable submission as one history item.
+// Adjacent entries dedupe only when both text and interpretation match.
+func (s *Session) addHistorySubmission(entry input.Submission) {
+	if entry.Text == "" {
+		return
+	}
+	if len(s.historyEntries) > 0 && s.historyEntries[len(s.historyEntries)-1] == entry {
+		return
+	}
+	s.historyEntries = append(s.historyEntries, entry)
+	if len(s.historyEntries) > historyLimit {
+		s.historyEntries = s.historyEntries[len(s.historyEntries)-historyLimit:]
 	}
 }

@@ -23,21 +23,24 @@ rune.http = {}
 local pending = {}
 
 local function start(method, url, body, opts, callback)
+    if type(opts) == "function" and callback == nil then
+        callback, opts = opts, nil
+    end
     if type(url) ~= "string" or url == "" then
-        error("rune.http: url must be a non-empty string", 3)
+        rune._raise("rune.http: url must be a non-empty string")
     end
     if opts ~= nil and type(opts) ~= "table" then
-        error("rune.http: opts must be a table", 3)
+        rune._raise("rune.http: opts must be a table")
     end
     if callback ~= nil and type(callback) ~= "function" then
-        error("rune.http: callback must be a function", 3)
+        rune._raise("rune.http: callback must be a function")
     end
     opts = opts or {}
     if opts.headers ~= nil and type(opts.headers) ~= "table" then
-        error("rune.http: opts.headers must be a table", 3)
+        rune._raise("rune.http: opts.headers must be a table")
     end
     if opts.timeout ~= nil and type(opts.timeout) ~= "number" then
-        error("rune.http: opts.timeout must be a number (seconds)", 3)
+        rune._raise("rune.http: opts.timeout must be a number (seconds)")
     end
 
     local id = rune._http.request({
@@ -59,10 +62,6 @@ end
 -- a message when the request itself failed (DNS, timeout, TLS, ...).
 -- Both opts and callback are optional; get(url, callback) works.
 function rune.http.get(url, opts, callback)
-    if type(opts) == "function" and callback == nil then
-        callback = opts
-        opts = nil
-    end
     start("GET", url, nil, opts, callback)
 end
 
@@ -71,11 +70,7 @@ end
 -- server needs one (none is sent by default).
 function rune.http.post(url, body, opts, callback)
     if type(body) ~= "string" then
-        error("rune.http.post: body must be a string", 2)
-    end
-    if type(opts) == "function" and callback == nil then
-        callback = opts
-        opts = nil
+        rune._raise("rune.http.post: body must be a string")
     end
     start("POST", url, body, opts, callback)
 end

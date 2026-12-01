@@ -1,7 +1,7 @@
 package tui
 
 // scrollback is a ring buffer of logical lines of terminal output.
-// Lines are stored unwrapped; Output wraps them to its width on demand.
+// Lines are stored unwrapped; panes wrap them to their width on demand.
 type scrollback struct {
 	lines    []string
 	head     int
@@ -20,8 +20,8 @@ func newScrollback(capacity int) *scrollback {
 	}
 }
 
-// Append adds a line to the buffer.
-func (sb *scrollback) Append(line string) {
+// append adds a line to the buffer.
+func (sb *scrollback) append(line string) {
 	sb.lines[sb.tail] = line
 	sb.tail = (sb.tail + 1) % len(sb.lines)
 	sb.appended++
@@ -33,22 +33,22 @@ func (sb *scrollback) Append(line string) {
 	}
 }
 
-// Count returns the number of lines.
-func (sb *scrollback) Count() int {
+// len returns the number of retained lines.
+func (sb *scrollback) len() int {
 	return sb.count
 }
 
-// Clear removes all buffered lines while keeping sequence numbers monotonic so
+// clear removes all buffered lines while keeping sequence numbers monotonic so
 // stale search anchors can never refer to newly appended content.
-func (sb *scrollback) Clear() {
+func (sb *scrollback) clear() {
 	clear(sb.lines)
 	sb.head = 0
 	sb.tail = 0
 	sb.count = 0
 }
 
-// At retrieves a line by index (0 = oldest).
-func (sb *scrollback) At(i int) string {
+// at retrieves a line by index (0 = oldest).
+func (sb *scrollback) at(i int) string {
 	if i < 0 || i >= sb.count {
 		return ""
 	}
@@ -56,16 +56,16 @@ func (sb *scrollback) At(i int) string {
 	return sb.lines[actualIndex]
 }
 
-// Seq returns the absolute sequence number of the line at index i.
+// seq returns the absolute sequence number of the line at index i.
 // Indices shift as the full ring evicts old lines; sequence numbers
 // never do, so they can anchor positions across appends.
-func (sb *scrollback) Seq(i int) uint64 {
+func (sb *scrollback) seq(i int) uint64 {
 	return sb.appended - uint64(sb.count) + uint64(i)
 }
 
-// IndexOf maps an absolute sequence number back to a current index;
+// indexOf maps an absolute sequence number back to a current index;
 // ok is false when that line has been evicted (or never existed).
-func (sb *scrollback) IndexOf(seq uint64) (int, bool) {
+func (sb *scrollback) indexOf(seq uint64) (int, bool) {
 	oldest := sb.appended - uint64(sb.count)
 	if seq < oldest || seq >= sb.appended {
 		return 0, false

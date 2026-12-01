@@ -65,7 +65,7 @@ representative E2E wiring test is useful coverage of different boundaries.
 | Layer | Location | What belongs here |
 |---|---|---|
 | **Go unit and transport** | `input/`, `text/`, `timer/`, `network/`, `ui/`, `ui/tui/`, `session/partial_line_test.go` | Behavior needing no Lua VM or running Session. Pure parsers and layout logic, timer lifecycle, and real or controlled transport I/O. Parser tests assert framing and batch ownership; Protocol tests assert ordered effects and final negotiation state; identity negotiation asserts exact bytes (`negotiate_test.go`). Session's partial-line assembler is pure despite living beside its owner. Widgets assert `View()` strings; Model tests cover Bubble Tea message dispatch and rendering. |
-| **Script backend** | `script/lunar/`, `script/luajit/`, `lua/backend_reentry_test.go` | VM execution contracts and backend-specific behavior, without the embedded feature core. Shared contracts that drive the build-selected engine must run with both backend selections. |
+| **Script backend** | `script/lunar/`, `script/luajit/`, `lua/backend_test.go` | VM execution contracts and backend-specific behavior, without the embedded feature core. Shared contracts that drive the build-selected engine must run with both backend selections. |
 | **Lua layer** | `lua/` | Anything the embedded Lua core + MockHost can express: features, hooks, registries, quarantine, watchdog. Most feature work lands here. Mock state proves the host call; it does not prove persistence to disk or live Session wiring. |
 | **Session integration** | feature files in `session/` | Exact ordering and state across Session-owned components: prompts, submissions, sends, reload, and presentation. Also real host integrations the MockHost cannot prove: filesystem persistence across restart, logging, HTTP callbacks, and boot with broken files. Drive handlers synchronously, explicitly processing internal events for async completions. If a lower layer can express the contract, test it there instead. |
 | **E2E scenarios** | `test/e2e/scenarios/*.json` | User-visible behavior through the live client: real event loop, real TCP, mocked terminal. One representative per feature contract, plus bug regressions that need this boundary. |
@@ -85,7 +85,7 @@ in raw strings; adding a matching variant is adding a struct literal.
 
 Test files are named for the feature, so "bug in X" maps to "open X's test
 file": `lua/watchdog_test.go`, `session/prompt_test.go`, and
-`ui/tui/output_test.go`, for example. Keep shared setup and mocks in helper
+`ui/tui/pane_test.go`, for example. Keep shared setup and mocks in helper
 files. Split a mixed file along feature boundaries, not at an arbitrary
 line count. Keep a test's name aligned with what its assertions prove.
 
@@ -164,7 +164,7 @@ such as `session/prompt_test.go`, `session/submission_test.go`, and
 
 ## What NOT to test
 
-One-line forwarders (`session/lua_ui.go`), interface marker methods
+One-line forwarders (`session/host.go`), interface marker methods
 (`ui/messages.go`), `config.Dir`-class trivia. Tests of configuration
 precedence or atomic message delivery protect real contracts and are not
 mere forwarder tests. Coverage percentage is a diagnostic, not a target.

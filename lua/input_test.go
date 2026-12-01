@@ -1,8 +1,9 @@
 package lua
 
-// Tests for input.lua, history.lua, and completion.lua: history navigation
-// and tab completion. The MockHost input state stands in for the real input
-// widget. Only simulated user edits notify draft changes manually.
+// Tests for input.lua, history.lua, and completion.lua: history navigation,
+// input pipeline fallback, and tab completion. The MockHost input state stands
+// in for the real input widget. Only simulated user edits notify draft changes
+// manually.
 
 import (
 	"fmt"
@@ -17,13 +18,13 @@ import (
 // typeInput simulates the user typing: the widget updates its state,
 // then the UI notifies the session, which fires input_changed.
 func typeInput(engine *Engine, host *MockHost, text string) {
-	host.SetInput(text)
+	host.InputSet(text)
 	engine.NotifyDraftChanged(text)
 }
 
 func assertInput(t *testing.T, host *MockHost, want string) {
 	t.Helper()
-	if got := host.GetInput(); got != want {
+	if got := host.InputGet(); got != want {
 		t.Errorf("input = %q, want %q", got, want)
 	}
 }
@@ -45,7 +46,7 @@ func assertInputMode(t *testing.T, host *MockHost, want input.SubmissionMode) {
 func TestHistoryNavigationCyclesWithEmptyDraft(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("alpha"), input.Command("bravo"), input.Command("charlie"),
 	}
 
@@ -65,7 +66,7 @@ func TestHistoryNavigationCyclesWithEmptyDraft(t *testing.T) {
 func TestHistoryNavigationPrefixMatching(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("north"), input.Command("say hi"), input.Command("nod"),
 	}
 
@@ -88,14 +89,14 @@ func TestHistoryNavigationPrefixMatching(t *testing.T) {
 func TestHistoryNavigationResetOnExternalEdit(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{input.Command("look"), input.Command("smile")}
+	host.History = []input.Submission{input.Command("look"), input.Command("smile")}
 
 	engine.HandleKeyBind("up")
 	assertInput(t, host, "smile")
 
 	// The user edits the recalled entry; the next Up must not treat
 	// the edit as a history position.
-	host.SetInput("smile!")
+	host.InputSet("smile!")
 	engine.HandleKeyBind("up")
 	// New draft is "smile!", which matches nothing - input unchanged.
 	assertInput(t, host, "smile!")
@@ -104,7 +105,7 @@ func TestHistoryNavigationResetOnExternalEdit(t *testing.T) {
 func TestHistoryNavigationResetOnSubmit(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{input.Command("first"), input.Command("second")}
+	host.History = []input.Submission{input.Command("first"), input.Command("second")}
 
 	engine.HandleKeyBind("up")
 	engine.HandleKeyBind("up")
@@ -112,7 +113,7 @@ func TestHistoryNavigationResetOnSubmit(t *testing.T) {
 
 	// Submitting input resets navigation (input hook at priority 1).
 	dispatchTestCommand(engine, "go")
-	host.SetInput("")
+	host.InputSet("")
 
 	engine.HandleKeyBind("up")
 	assertInput(t, host, "second") // back at the newest entry
@@ -121,7 +122,7 @@ func TestHistoryNavigationResetOnSubmit(t *testing.T) {
 func TestHistoryNavigationRestoresSubmissionMode(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("same"),
 		input.Verbatim("same"),
 	}
@@ -145,7 +146,7 @@ func TestHistoryNavigationRestoresSubmissionMode(t *testing.T) {
 func TestHistoryPublicAndInternalAPIs(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("north"),
 		input.Verbatim("say hi;look"),
 	}
@@ -175,7 +176,7 @@ func TestHistoryAddRejectsTerminalControls(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := host.HistoryEntries, []input.Submission{input.Command("north")}; !slices.Equal(got, want) {
+	if got, want := host.History, []input.Submission{input.Command("north")}; !slices.Equal(got, want) {
 		t.Fatalf("history after rejected command = %+v, want %+v", got, want)
 	}
 }
@@ -184,8 +185,8 @@ func TestHistoryPickerRestoresVerbatimMode(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	verbatim := "say hi;look\n\tsecond\x1b"
-	host.SetInput("draft")
-	host.HistoryEntries = []input.Submission{
+	host.InputSet("draft")
+	host.History = []input.Submission{
 		input.Command("north"),
 		input.Verbatim(verbatim),
 	}
@@ -216,7 +217,7 @@ func TestHistoryPickerRestoresVerbatimMode(t *testing.T) {
 func TestInputSetPreservesSubmissionModeButRestoreForcesMode(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.SetInputSubmission(input.Verbatim("one line"))
+	host.InputSetSubmission(input.Verbatim("one line"))
 
 	if err := engine.DoString("sticky_set", `rune.input.set("edited")`); err != nil {
 		t.Fatal(err)
@@ -234,7 +235,7 @@ func TestClearInputBinds(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
-	host.SetInput("another one")
+	host.InputSet("another one")
 	engine.HandleKeyBind("ctrl+u")
 	assertInput(t, host, "")
 }
@@ -355,9 +356,9 @@ func TestCompletionMidLineInsertsWithoutTrailingSpace(t *testing.T) {
 	engine.OnOutput(text.NewLine("goblin"))
 
 	// Complete in the middle of the line: "kill gob| now".
-	host.SetInput("kill gob now")
+	host.InputSet("kill gob now")
 	host.InputSetCursor(8)
-	engine.NotifyDraftChanged(host.GetInput())
+	engine.NotifyDraftChanged(host.InputGet())
 
 	engine.HandleKeyBind("tab")
 	// Mid-line completions get no trailing space.
@@ -371,9 +372,9 @@ func TestCompletionMidLineWithMultibyteInput(t *testing.T) {
 
 	engine.OnOutput(text.NewLine("goblin"))
 
-	host.SetInput("café gob now")
+	host.InputSet("café gob now")
 	host.InputSetCursor(len("café gob"))
-	engine.NotifyDraftChanged(host.GetInput())
+	engine.NotifyDraftChanged(host.InputGet())
 
 	engine.HandleKeyBind("tab")
 	assertInput(t, host, "café goblin now")
@@ -426,4 +427,154 @@ func TestScriptDraftObserversSeeCanonicalText(t *testing.T) {
   assert(rune.input.get() == seen)
  `)
 	assertInput(t, host, "one\ntwo\nthree")
+}
+
+// rune._history.find walks history one entry at a time in Go, so Up and Down
+// never copy the whole list into Lua.
+func TestHistoryFind(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.History = []input.Submission{
+		input.Command("say hi"), input.Command("kill rat"), input.Command("say bye"),
+	}
+
+	assertLua(t, engine, `
+		local function check(want_pos, want_text, prefix, from, step)
+			local pos, text, mode = rune._history.find(prefix, from, step)
+			assert(pos == want_pos, ("find(%q, %d, %d) pos = %s, want %s"):format(
+				prefix, from, step, tostring(pos), tostring(want_pos)))
+			assert(text == want_text, ("find(%q, %d, %d) text = %s"):format(
+				prefix, from, step, tostring(text)))
+			if pos then assert(mode == "command", "mode = " .. tostring(mode)) end
+		end
+
+		-- Positions count from the newest entry (1 = "say bye").
+		check(1, "say bye", "", 1, 1)       -- empty prefix: the entry at from
+		check(3, "say hi", "", 3, -1)
+		check(1, "say bye", "say", 1, 1)    -- older, from the newest
+		check(3, "say hi", "say", 2, 1)     -- skips "kill rat"
+		check(1, "say bye", "say", 2, -1)   -- newer
+		check(2, "kill rat", "kill", 3, -1)
+		check(nil, nil, "cast", 1, 1)       -- no match
+		check(nil, nil, "", 4, 1)           -- past the oldest
+		check(nil, nil, "", 0, -1)          -- past the newest
+
+		assert(not pcall(rune._history.find, "", 1, 2), "step other than 1/-1 raises")
+	`)
+}
+
+func TestHistoryNavigationResetsWhenEntryTrimmed(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.History = []input.Submission{
+		input.Command("alpha"), input.Command("bravo"),
+	}
+
+	engine.HandleKeyBind("up")
+	engine.HandleKeyBind("up")
+	assertInput(t, host, "alpha")
+
+	// History trimmed at its limit: the shown entry's position is gone.
+	host.History = host.History[1:]
+	engine.HandleKeyBind("down")
+	assertInput(t, host, "alpha") // reset to the draft, input left as is
+	engine.HandleKeyBind("up")
+	assertInput(t, host, "alpha") // a new search from the draft "alpha": none
+}
+
+func TestMissingInputDispatcherUsesGoFallback(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	if err := engine.DoString("remove dispatcher", `rune.input._execute_input_line = nil`); err != nil {
+		t.Fatal(err)
+	}
+
+	dispatchTestCommand(engine, "north")
+	dispatchTestLine(engine, input.Line{Text: "/quit", Mode: input.ModeVerbatim})
+	dispatchTestCommand(engine, "/quit")
+	dispatchTestCommand(engine, "/reload")
+
+	if got, want := host.DrainNetworkCalls(), []string{"north", "/quit"}; !slices.Equal(got, want) {
+		t.Fatalf("fallback sends = %q, want %q", got, want)
+	}
+	if !host.QuitCalled || host.ReloadCalls != 1 {
+		t.Fatalf("fallback escape hatches: quit=%v reload=%d", host.QuitCalled, host.ReloadCalls)
+	}
+}
+
+func TestMalformedInputHookResultCancelsLine(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	if err := engine.DoString("malformed hooks", `
+		function rune.hooks._call()
+			return true
+		end
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	if dispatchTestCommand(engine, "north") {
+		t.Fatal("malformed input-hook result was accepted")
+	}
+	if sent := host.DrainNetworkCalls(); len(sent) != 0 {
+		t.Fatalf("malformed input-hook result sent %q", sent)
+	}
+	warned := false
+	for _, line := range host.DrainPrintCalls() {
+		warned = warned || strings.Contains(line, "core Lua pipeline is incomplete")
+	}
+	if !warned {
+		t.Fatal("malformed input-hook result produced no visible warning")
+	}
+}
+
+func TestInputLineRejectsInvalidRewrites(t *testing.T) {
+	for _, tc := range []struct{ name, setup string }{
+		{"terminal control", `rune.hooks.on("input", function() return string.char(27) end)`},
+		{"multiline", `rune.hooks.on("input", function() return "north\nsouth" end)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine, host, cleanup := setupTest(t)
+			defer cleanup()
+			if err := engine.DoString(tc.name, tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			if dispatchTestCommand(engine, "north") {
+				t.Fatal("invalid rewrite accepted")
+			}
+			if got := host.DrainNetworkCalls(); len(got) != 0 {
+				t.Fatalf("sent %q", got)
+			}
+		})
+	}
+}
+
+func TestMissingInputPreparationUsesGoFallback(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `rune.input = nil`)
+	dispatchTestCommand(engine, "north")
+	dispatchTestCommand(engine, "/quit")
+	dispatchTestCommand(engine, "/reload")
+	assertCommands(t, host, []string{"north"})
+	if !host.QuitCalled || host.ReloadCalls != 1 {
+		t.Fatal("missing input module disabled recovery commands")
+	}
+}
+
+func TestFailingInputPreparationIsNotRetried(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+        function rune.input._process_submitted_line(text)
+            rune.send_raw("once")
+            error("preparation failed after send")
+        end
+    `)
+	if dispatchTestCommand(engine, "north") {
+		t.Fatal("failed preparation was accepted")
+	}
+	assertCommands(t, host, []string{"once"})
 }

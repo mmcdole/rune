@@ -14,7 +14,7 @@ func stringPtr(s string) *string { return &s }
 func TestLegacyLayoutTableIsRejectedWithoutRaising(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	baseline := engine.GetLayout()
+	baseline := engine.Layout()
 	host.DrainLayoutChanges()
 	host.DrainPrintCalls()
 
@@ -38,7 +38,7 @@ func TestLegacyLayoutTableIsRejectedWithoutRaising(t *testing.T) {
 			}
 			assertLua(t, engine, `assert(legacy_marker == true, "script did not continue after the rejected layout")`)
 			assertLua(t, engine, `assert(legacy_result == false, "rune.ui.layout must return false for a rejected table")`)
-			if got := engine.GetLayout(); !reflect.DeepEqual(got, baseline) {
+			if got := engine.Layout(); !reflect.DeepEqual(got, baseline) {
 				t.Fatalf("rejected layout replaced the active tree: %#v", got)
 			}
 			if n := host.DrainLayoutChanges(); n != 0 {
@@ -126,7 +126,7 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := engine.GetLayout(); !reflect.DeepEqual(got, want) {
+	if got := engine.Layout(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("parsed native tree =\n%#v\nwant\n%#v", got, want)
 	}
 }
@@ -138,7 +138,7 @@ func TestLayoutAllowsNoOutputAndNamespacesResourceNames(t *testing.T) {
 	if err := engine.DoString("input-only layout", `rune.ui.layout({ type = "input" })`); err != nil {
 		t.Fatalf("input-only tree layout: %v", err)
 	}
-	if got, want := engine.GetLayout(), (ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeInput}}); !reflect.DeepEqual(got, want) {
+	if got, want := engine.Layout(), (ui.LayoutTree{Root: ui.LayoutNode{Type: ui.LayoutTypeInput}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("input-only layout = %#v, want %#v", got, want)
 	}
 
@@ -187,7 +187,7 @@ func TestLayoutNormalizesIntrinsicLeafDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := engine.GetLayout(); !reflect.DeepEqual(got, want) {
+	if got := engine.Layout(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("intrinsic defaults =\n%#v\nwant\n%#v", got, want)
 	}
 }
@@ -213,7 +213,7 @@ func TestLayoutAcceptsEmptySingletonAndUnsizedRowLeaves(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	for _, child := range engine.GetLayout().Root.Children[2].Children {
+	for _, child := range engine.Layout().Root.Children[2].Children {
 		if child.Size != ui.Fraction(1) {
 			t.Errorf("unsized row child %s = %v, want 1fr", child.Type, child.Size)
 		}
@@ -266,7 +266,7 @@ func TestLayoutParsesConciseMudClientExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := engine.GetLayout(); !reflect.DeepEqual(got, want) {
+	if got := engine.Layout(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("concise layout =\n%#v\nwant\n%#v", got, want)
 	}
 }
@@ -286,7 +286,7 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	baseline := engine.GetLayout()
+	baseline := engine.Layout()
 	host.DrainLayoutChanges()
 
 	tests := []struct {
@@ -355,7 +355,7 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 			if !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error %q does not contain %q", err, test.want)
 			}
-			if got := engine.GetLayout(); !reflect.DeepEqual(got, baseline) {
+			if got := engine.Layout(); !reflect.DeepEqual(got, baseline) {
 				t.Fatalf("invalid replacement mutated layout:\n got  %#v\n want %#v", got, baseline)
 			}
 			if got := host.DrainLayoutChanges(); got != 0 {
@@ -368,7 +368,7 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 func TestLayoutRejectsCyclicNodeTableAtomically(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	baseline := engine.GetLayout()
+	baseline := engine.Layout()
 	host.DrainLayoutChanges()
 
 	err := engine.DoString("cyclic layout", `
@@ -379,7 +379,7 @@ func TestLayoutRejectsCyclicNodeTableAtomically(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("cyclic layout error = %v, want cycle error", err)
 	}
-	if got := engine.GetLayout(); !reflect.DeepEqual(got, baseline) {
+	if got := engine.Layout(); !reflect.DeepEqual(got, baseline) {
 		t.Fatalf("cyclic layout mutated state: got %#v, want %#v", got, baseline)
 	}
 	if got := host.DrainLayoutChanges(); got != 0 {
@@ -409,7 +409,7 @@ func TestRegionVisibilityPreservesPriorSnapshotsAndPublishesChanges(t *testing.T
 		t.Fatal(err)
 	}
 	host.DrainLayoutChanges()
-	before := engine.GetLayout()
+	before := engine.Layout()
 
 	assertLua(t, engine, `
 		assert(rune.ui.regions.is_hidden("workspace") == true)
@@ -426,7 +426,7 @@ func TestRegionVisibilityPreservesPriorSnapshotsAndPublishesChanges(t *testing.T
 	if !before.Root.Children[0].Hidden {
 		t.Fatal("region show mutated the previously returned layout snapshot")
 	}
-	if got := engine.GetLayout().Root.Children[0].Hidden; got {
+	if got := engine.Layout().Root.Children[0].Hidden; got {
 		t.Fatal("region remained hidden after show")
 	}
 
@@ -446,7 +446,7 @@ func TestRegionVisibilityPreservesPriorSnapshotsAndPublishesChanges(t *testing.T
 	if got := host.DrainLayoutChanges(); got != 1 {
 		t.Fatalf("toggle published %d presentation changes, want 1", got)
 	}
-	if got := engine.GetLayout().Root.Children[0].Hidden; !got {
+	if got := engine.Layout().Root.Children[0].Hidden; !got {
 		t.Fatal("toggle did not hide the region")
 	}
 
@@ -484,7 +484,7 @@ func TestRegionContainingInputCanBeIdentifiedButNotHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.DrainLayoutChanges()
-	before := engine.GetLayout()
+	before := engine.Layout()
 
 	assertLua(t, engine, `
 		assert(rune.ui.regions.is_hidden("io") == false)
@@ -504,7 +504,7 @@ func TestRegionContainingInputCanBeIdentifiedButNotHidden(t *testing.T) {
 	if got := host.DrainLayoutChanges(); got != 0 {
 		t.Fatalf("refused region operations published %d presentation changes", got)
 	}
-	if got := engine.GetLayout(); !reflect.DeepEqual(got, before) {
+	if got := engine.Layout(); !reflect.DeepEqual(got, before) {
 		t.Fatalf("refused region operations mutated layout:\n got  %#v\n want %#v", got, before)
 	}
 }
@@ -523,5 +523,47 @@ func TestRegionVisibilityAPIRejectsInvalidIDs(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "id must be a non-empty string") {
 			t.Fatalf("%s error = %v, want non-empty string error", call, err)
 		}
+	}
+}
+
+func TestParseLayoutSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		raw  string
+		want ui.LayoutSize
+	}{
+		{raw: "auto", want: ui.AutoSize()},
+		{raw: "1fr", want: ui.Fraction(1)},
+		{raw: "12fr", want: ui.Fraction(12)},
+		{raw: "1%", want: ui.Percent(1)},
+		{raw: "30%", want: ui.Percent(30)},
+		{raw: "100%", want: ui.Percent(100)},
+	}
+	for _, test := range tests {
+		t.Run(test.raw, func(t *testing.T) {
+			got, err := parseLayoutSize(test.raw)
+			if err != nil {
+				t.Fatalf("parseLayoutSize(%q): %v", test.raw, err)
+			}
+			if got != test.want {
+				t.Fatalf("parseLayoutSize(%q) = %+v, want %+v", test.raw, got, test.want)
+			}
+		})
+	}
+}
+
+func TestParseLayoutSizeRejectsNonCanonicalForms(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		"", "40", " auto", "auto ", "Auto", "fr", "0fr", "1.5fr",
+		"%", "0%", "101%", "30.5%", "-1fr", "+1fr", "1FR",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := parseLayoutSize(raw); err == nil {
+				t.Fatalf("parseLayoutSize(%q) unexpectedly succeeded", raw)
+			}
+		})
 	}
 }

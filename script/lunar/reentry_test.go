@@ -14,14 +14,18 @@ func TestEngineCallModuleUsesActiveFrame(t *testing.T) {
 	e := New()
 	e.RegisterModule("test", map[string]script.GoFunc{
 		"invoke": func(c *script.Call) error {
-			results, found, err := e.CallModule("test", c.Str(1), 1)
+			var out string
+			found, err := e.CallModule("test", c.Str(1), 1, nil, func(vals []script.Value) error {
+				out = vals[0].String()
+				return nil
+			})
 			if err != nil {
 				return err
 			}
 			if !found {
 				return c.Errorf("nested function not found")
 			}
-			c.Return(results[0].String())
+			c.Return(out)
 			return nil
 		},
 		"leaf": func(c *script.Call) error {
@@ -52,14 +56,18 @@ func TestEngineCallModuleKeepsCoroutineAffinity(t *testing.T) {
 	e := New()
 	e.RegisterModule("test", map[string]script.GoFunc{
 		"invoke_bool": func(c *script.Call) error {
-			results, found, err := e.CallModule("test", c.Str(1), 1)
+			var out bool
+			found, err := e.CallModule("test", c.Str(1), 1, nil, func(vals []script.Value) error {
+				out = vals[0].Bool()
+				return nil
+			})
 			if err != nil {
 				return err
 			}
 			if !found {
 				return c.Errorf("nested function not found")
 			}
-			c.Return(results[0].Bool)
+			c.Return(out)
 			return nil
 		},
 	}, nil)

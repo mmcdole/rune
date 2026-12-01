@@ -1,18 +1,16 @@
 -- Completion
 -- Tab completion from words seen in server output and in your own commands,
--- plus the "/" command picker and the Ctrl+T alias picker.
+-- plus the "/" command picker.
 --
 -- Pure Lua; the input widget is Go's (rune._input). The status bar
--- (statusbar.lua) shows the match list from rune.completion.state.
+-- (bars.lua) shows the match list from rune._completion.
 --
 -- API (internal):
---   rune.completion.state   -- matches, index, and cycling state
+--   rune._completion   -- matches, index, and cycling state
 --
 -- Notes:
 --   Remembers up to 5000 words of three or more letters, newest first.
 --   Lines typed while the server hides input (passwords) are never read.
-
-rune.completion = {}
 
 -- Configuration
 local MAX_WORDS = 5000
@@ -73,7 +71,7 @@ local function cache_find(prefix)
            and lower_word ~= lower_prefix then
             local entry = cache[lower_word]
             if entry then
-                matches[#matches + 1] = { word = entry.word, order = entry.order }
+                matches[#matches + 1] = entry
             end
         end
     end
@@ -100,7 +98,7 @@ local completion_state = {
 }
 
 -- Export state for status bar to read
-rune.completion.state = completion_state
+rune._completion = completion_state
 
 local function completion_reset()
     completion_state.matches = {}
@@ -219,30 +217,6 @@ end, { name = "_completion-matches", priority = 100 })
 
 rune.bind("tab", function() cycle(1) end)
 rune.bind("shift+tab", function() cycle(-1) end)
-
--- Alias Search (Ctrl+T)
-rune.bind("ctrl+t", function()
-    local aliases = rune.alias.list()
-
-    -- Format for picker
-    local items = {}
-    for _, a in ipairs(aliases) do
-        items[#items + 1] = {
-            text = a.match,
-            desc = a.value,
-            value = a.match,
-        }
-    end
-
-    rune.ui.picker.show({
-        title = "Aliases",
-        items = items,
-        on_select = function(val)
-            rune.input.set(val)
-        end
-    })
-end)
-
 
 -- Slash Command Picker (Inline Mode)
 -- Opens a picker that filters as you type after "/"

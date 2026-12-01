@@ -6,10 +6,28 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mmcdole/rune/input"
+	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/network"
 	"github.com/mmcdole/rune/ui"
+)
+
+// Telnet wire bytes used by Session tests (network keeps its constants unexported).
+const (
+	bIAC  byte = 255
+	bSE   byte = 240
+	bEOR  byte = 239
+	bGA   byte = 249
+	bSB   byte = 250
+	bWILL byte = 251
+	bWONT byte = 252
+	bDO   byte = 253
+	bDONT byte = 254
+
+	optEcho byte = 1
+	optGMCP byte = 201
 )
 
 // mockNetwork implements Network without sockets. Like TCPClient, it
@@ -23,6 +41,7 @@ type mockNetwork struct {
 	connectionID    uint64   // ID BeginConnect reserved; sends must carry it
 	connectedTo     []string // every Connect address, in order
 	inbound         chan network.Inbound
+	parser          *network.Parser
 	frames          [][]byte
 	disconnectCalls int
 }
@@ -32,6 +51,7 @@ var _ Network = (*mockNetwork)(nil)
 func newMockNetwork() *mockNetwork {
 	return &mockNetwork{
 		inbound: make(chan network.Inbound, 64),
+		parser:  network.NewParser(),
 	}
 }
 
@@ -40,6 +60,7 @@ func (m *mockNetwork) BeginConnect(connectionID uint64) {
 	defer m.mu.Unlock()
 	m.connectionID = connectionID
 	m.connected = false // the old socket is retired, like TCPClient
+	m.parser = network.NewParser()
 }
 
 func (m *mockNetwork) Connect(ctx context.Context, address string, connectionID uint64) error {
@@ -64,6 +85,7 @@ func (m *mockNetwork) Disconnect() {
 	defer m.mu.Unlock()
 	m.disconnectCalls++
 	m.connected = false
+	m.parser = network.NewParser()
 }
 
 func (m *mockNetwork) SendLine(connectionID uint64, data string) error {
@@ -83,7 +105,7 @@ func (m *mockNetwork) SendFrame(connectionID uint64, frame []byte) error {
 		return errors.New("not connected")
 	}
 	m.frames = append(m.frames, append([]byte(nil), frame...))
-	if len(frame) >= 5 && frame[0] == network.CmdIAC && frame[1] == network.CmdSB && frame[2] == network.OptGMCP && frame[len(frame)-2] == network.CmdIAC && frame[len(frame)-1] == network.CmdSE {
+	if len(frame) >= 5 && frame[0] == bIAC && frame[1] == bSB && frame[2] == optGMCP && frame[len(frame)-2] == bIAC && frame[len(frame)-1] == bSE {
 		payload := string(frame[3 : len(frame)-2])
 		pkg, data, _ := strings.Cut(payload, " ")
 		m.gmcpSent = append(m.gmcpSent, struct{ Package, Data string }{pkg, data})
@@ -124,7 +146,6 @@ func (m *mockNetwork) drainSent() []string {
 type mockUI struct {
 	mu            sync.Mutex
 	printed       []string
-	echoed        []string
 	displayEvents []string
 	prompts       []string // every SetPrompt call, including clears
 	submissions   []input.Submission
@@ -151,17 +172,6 @@ func newMockUI() *mockUI {
 	}
 }
 
-func cleanupTestSession(t testing.TB, s *Session) {
-	t.Cleanup(func() {
-		s.cancelBackgroundWork()
-		s.net.Disconnect()
-		s.backgroundWork.Wait()
-		s.engine.Close()
-		s.timer.Stop()
-		s.LogStop()
-	})
-}
-
 func (m *mockUI) Run() error { <-m.done; return nil }
 func (m *mockUI) Quit() {
 	select {
@@ -177,13 +187,6 @@ func (m *mockUI) Print(text string) {
 	defer m.mu.Unlock()
 	m.printed = append(m.printed, text)
 	m.displayEvents = append(m.displayEvents, "print:"+text)
-}
-
-func (m *mockUI) Echo(text string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.echoed = append(m.echoed, text)
-	m.displayEvents = append(m.displayEvents, "echo:"+text)
 }
 
 func (m *mockUI) SetPrompt(text string) {
@@ -203,13 +206,25 @@ func (m *mockUI) CommitPrompt(text string) {
 	m.displayEvents = append(m.displayEvents, "commit:"+text)
 }
 
-func (m *mockUI) SetInput(text string, rev uint64) {
-}
+func (m *mockUI) SetInput(text string, rev uint64) {}
 
 func (m *mockUI) SetInputSubmission(submission input.Submission, rev uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.submissions = append(m.submissions, submission)
+}
+
+func (m *mockUI) SetInputCursor(pos int, rev uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inputCursor = append(m.inputCursor, pos)
+}
+
+func (m *mockUI) OpenEditor(initial string) (string, bool) {
+	if m.openEditorFn != nil {
+		return m.openEditorFn(initial)
+	}
+	return "", false
 }
 
 func (m *mockUI) UpdateBars(content map[string]ui.BarContent) {
@@ -218,12 +233,14 @@ func (m *mockUI) UpdateBars(content map[string]ui.BarContent) {
 	m.bars = content
 	m.barPushes++
 }
+
 func (m *mockUI) UpdateBinds(keys input.Bindings) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.bindsPushed = keys
 	m.bindPushes++
 }
+
 func (m *mockUI) UpdateLayout(layout ui.LayoutTree) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -237,6 +254,14 @@ func (m *mockUI) UpdateConfig(cfg ui.Config) {
 	m.config = cfg
 	m.configPushes = append(m.configPushes, cfg)
 }
+
+func (m *mockUI) ShowPicker(opts ui.PickerOptions)                      {}
+func (m *mockUI) ShowSearch(opts ui.SearchOptions)                      {}
+func (m *mockUI) SetClipboard(text string)                              {}
+func (m *mockUI) WritePane(name, text string)                           {}
+func (m *mockUI) ReplacePane(name, text string)                         {}
+func (m *mockUI) ClearPane(name string)                                 {}
+func (m *mockUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *mockUI) pushedConfig() ui.Config {
 	m.mu.Lock()
@@ -288,41 +313,12 @@ func (m *mockUI) pushedBinds() input.Bindings {
 	return m.bindsPushed
 }
 
-func (m *mockUI) ShowPicker(opts ui.PickerOptions) {}
-func (m *mockUI) ShowSearch(opts ui.SearchOptions) {}
-func (m *mockUI) SetClipboard(text string)         {}
-func (m *mockUI) WritePane(name, text string)      {}
-func (m *mockUI) ReplacePane(name, text string)    {}
-func (m *mockUI) ClearPane(name string)            {}
-
-func (m *mockUI) InputSetCursor(pos int, rev uint64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.inputCursor = append(m.inputCursor, pos)
-}
-func (m *mockUI) OpenEditor(initial string) (string, bool) {
-	if m.openEditorFn != nil {
-		return m.openEditorFn(initial)
-	}
-	return "", false
-}
-
-func (m *mockUI) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
-
 func (m *mockUI) drainPrinted() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	printed := m.printed
 	m.printed = nil
 	return printed
-}
-
-func (m *mockUI) drainEchoed() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	echoed := m.echoed
-	m.echoed = nil
-	return echoed
 }
 
 func (m *mockUI) drainPrompts() []string {
@@ -339,4 +335,116 @@ func (m *mockUI) drainDisplayEvents() []string {
 	events := m.displayEvents
 	m.displayEvents = nil
 	return events
+}
+
+// --- Session test helpers ---
+
+func cleanupTestSession(t testing.TB, s *Session) {
+	t.Cleanup(func() {
+		s.cancelBackgroundWork()
+		s.net.Disconnect()
+		s.backgroundWork.Wait()
+		s.engine.Close()
+		s.timer.Stop()
+		s.logStop()
+	})
+}
+
+// bootTestSession boots a Session against mocks with the real embedded core
+// scripts, without starting Run's goroutines - tests call the same handlers
+// the event loop dispatches to, synchronously. Printed startup lines are left
+// buffered so boot tests can inspect them.
+func bootTestSession(t *testing.T, cfg Config) (*Session, *mockNetwork, *mockUI) {
+	t.Helper()
+
+	net := newMockNetwork()
+	uiMock := newMockUI()
+	s := New(net, uiMock, cfg)
+	if err := s.startup(); err != nil {
+		t.Fatalf("boot failed: %v", err)
+	}
+	cleanupTestSession(t, s)
+	return s, net, uiMock
+}
+
+// newTestSession boots a Session in a fresh temp config dir and discards the
+// startup banner.
+func newTestSession(t *testing.T) (*Session, *mockNetwork, *mockUI) {
+	t.Helper()
+
+	s, net, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir()})
+	uiMock.drainPrinted() // discard startup banner
+	return s, net, uiMock
+}
+
+func userInput(s *Session, text string) {
+	submitTestSubmission(s, input.Command(text))
+}
+
+func serverWire(s *Session, wire []byte) {
+	batch := s.net.(*mockNetwork).parser.Receive(wire)
+	s.handleInbound(network.Inbound{
+		Kind:         network.InboundBatch,
+		ConnectionID: s.connectionID,
+		Batch:        batch,
+	})
+}
+
+func serverData(s *Session, data string) {
+	serverWire(s, []byte(data))
+}
+
+func completeLine(s *Session, line string) {
+	serverData(s, line+"\r\n")
+}
+
+func serverGA(s *Session) {
+	serverWire(s, []byte{bIAC, bGA})
+}
+
+func serverEOR(s *Session) {
+	serverWire(s, []byte{bIAC, bEOR})
+}
+
+func serverNegotiatesGMCP(s *Session) {
+	serverWire(s, []byte{bIAC, bWILL, optGMCP})
+}
+
+func contains(list []string, substr string) bool {
+	for _, s := range list {
+		if strings.Contains(s, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// reloadNow requests a reload and applies it as the event loop would after
+// the current event.
+func reloadNow(s *Session) {
+	s.requestReload()
+	s.applyPendingReload()
+}
+
+func assertSessionLua(t *testing.T, engine *lua.Engine, code string) {
+	t.Helper()
+	if err := engine.DoString("assert", code); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func submitTestSubmission(s *Session, submission input.Submission) {
+	s.handleUIEvent(ui.InputSubmittedMsg{Submission: submission})
+}
+
+// awaitInternalEvent handles one asynchronous result exactly as the Session
+// event loop would.
+func awaitInternalEvent(t *testing.T, s *Session) {
+	t.Helper()
+	select {
+	case event := <-s.internalEvents:
+		s.handleInternalEvent(event)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for internal event")
+	}
 }

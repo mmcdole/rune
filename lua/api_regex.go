@@ -2,6 +2,7 @@ package lua
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/mmcdole/rune/script"
 )
@@ -11,33 +12,47 @@ import (
 // stable trigger set never reaches it.
 const maxCachedRegexps = 1024
 
-// compileRegexp compiles pattern once per Engine. Invalid patterns are not
-// cached; the Lua regex module reports each once.
-func (e *Engine) compileRegexp(pattern string) (*regexp.Regexp, error) {
-	if re, ok := e.regexps[pattern]; ok {
-		return re, nil
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil, err
-	}
-	if e.regexps == nil || len(e.regexps) >= maxCachedRegexps {
-		e.regexps = make(map[string]*regexp.Regexp)
-	}
-	e.regexps[pattern] = re
-	return re, nil
+type matchMode uint8
+
+const (
+	matchExact matchMode = iota
+	matchStarts
+	matchContains
+	matchRegex
+)
+
+// matchModes maps the trigger module's mode names to matcher modes.
+var matchModes = map[string]matchMode{
+	"exact":    matchExact,
+	"starts":   matchStarts,
+	"contains": matchContains,
+	"regex":    matchRegex,
 }
+
+type matchPattern struct {
+	mode    matchMode
+	literal string         // exact, starts, and contains
+	re      *regexp.Regexp // regex
+	raw     bool           // test the raw line (with ANSI codes), not the clean one
+	off     bool           // inactive: skipped by match (zero value = active)
+}
+
+// A matcher tests one line against an ordered list of trigger patterns in a
+// single call. It is mechanism only: the trigger module builds one from its
+// registry snapshot, marks the patterns whose triggers are inactive so they
+// cost nothing, and decides in Lua what each match means (groups, spans,
+// gags, rewrites, once).
+type matcher []matchPattern
 
 // registerRegexFuncs registers the Regex and Matcher object types and the
 // internal rune._regex.* primitives.
 func (e *Engine) registerRegexFuncs() {
 	// Regex objects carry a *regexp.Regexp payload; methods resolve
-	// through the shared type table (like line.go), so a lookup on the
+	// through the shared type table (like api_core.go), so a lookup on the
 	// per-line match path resolves a function instead of allocating a
 	// closure.
 	e.vm.RegisterType("Regex", map[string]script.GoFunc{
-		// regexMatch returns the full match plus captures, or nil.
-		// Usage: re:match(text)
+		// re:match(text) returns the full match plus captures, or nil.
 		"match": func(c *script.Call) error {
 			re, ok := c.Payload(1).(*regexp.Regexp)
 			if !ok {
@@ -57,8 +72,7 @@ func (e *Engine) registerRegexFuncs() {
 			return nil
 		},
 
-		// regexPattern returns the source pattern string.
-		// Usage: re:pattern()
+		// re:pattern() returns the source pattern string.
 		"pattern": func(c *script.Call) error {
 			re, ok := c.Payload(1).(*regexp.Regexp)
 			if !ok {
@@ -181,4 +195,60 @@ func (e *Engine) registerRegexFuncs() {
 			return nil
 		},
 	}, nil)
+}
+
+// compileRegexp compiles pattern once per Engine. Invalid patterns are not
+// cached; the Lua regex module reports each once.
+func (e *Engine) compileRegexp(pattern string) (*regexp.Regexp, error) {
+	if re, ok := e.regexps[pattern]; ok {
+		return re, nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	if e.regexps == nil || len(e.regexps) >= maxCachedRegexps {
+		e.regexps = make(map[string]*regexp.Regexp)
+	}
+	e.regexps[pattern] = re
+	return re, nil
+}
+
+// match returns the 1-based positions at or after from whose active pattern
+// matches, with each match's captures (empty for literal modes), or nil when
+// none does.
+func (m matcher) match(clean, raw string, from int) (positions []int, captures [][]string) {
+	for i := max(from, 1) - 1; i < len(m); i++ {
+		p := &m[i]
+		if p.off {
+			continue
+		}
+		line := clean
+		if p.raw {
+			line = raw
+		}
+		if caps, ok := p.match(line); ok {
+			positions = append(positions, i+1)
+			captures = append(captures, caps)
+		}
+	}
+	return positions, captures
+}
+
+func (p *matchPattern) match(line string) ([]string, bool) {
+	switch p.mode {
+	case matchExact:
+		return nil, line == p.literal
+	case matchStarts:
+		return nil, strings.HasPrefix(line, p.literal)
+	case matchContains:
+		return nil, strings.Contains(line, p.literal)
+	default:
+		// MatchString skips capture bookkeeping, so the common miss stays
+		// cheap; captures are extracted only for a match.
+		if !p.re.MatchString(line) {
+			return nil, false
+		}
+		return p.re.FindStringSubmatch(line)[1:], true
+	}
 }

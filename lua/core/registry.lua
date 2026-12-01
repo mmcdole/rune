@@ -8,8 +8,8 @@
 -- API:
 --   rune.group.enable/disable/toggle(name)  rune.group.is_enabled(name)
 --   rune.group.list()
---   rune.registry.new(spec)                  -- internal, for core modules:
---     local registry = rune.registry.new{
+--   rune._registry.new(spec)                 -- internal, for core modules:
+--     local registry = rune._registry.new{
 --         kind = "trigger",            -- names the kind in labels and messages
 --         options = { priority = "number", once = "boolean", gag = "boolean" },
 --         index_by = "event",          -- optional: registry.indexed[value] lists
@@ -17,7 +17,7 @@
 --         on_add = function(data) end, on_remove = function(data) end,
 --         on_change = function() end,
 --     }
---     rune.trigger = registry:expose({})  -- get enable disable toggle remove
+--     rune.trigger = registry:expose()    -- get enable disable toggle remove
 --                                         -- count clear remove_group
 --     local handle = registry:add(data, opts, "rune.trigger.contains")
 --
@@ -43,7 +43,7 @@
 --   entries; removals are honored through active().
 --
 --   Everything registered while the core loads is sealed as a default
---   (rune.registry._seal, called by the loader); clear() removes user
+--   (rune._registry.seal, called by the loader); clear() removes user
 --   entries and restores the defaults.
 --
 --   on_change runs after anything that can change which entries are
@@ -51,7 +51,7 @@
 --
 --   Handle: :enable() :disable() :toggle() :remove() :name() :group() :action()
 
-rune.registry = {}
+rune._registry = {}
 
 -- Every registry, for group switches and sealing.
 local registries = {}
@@ -128,7 +128,7 @@ end
 
 local COMMON_OPTIONS = { name = "string", group = "string" }
 
-function rune.registry.new(spec)
+function rune._registry.new(spec)
     spec = spec or {}
     local kind = spec.kind or "item"
     local allowed = {}
@@ -150,7 +150,7 @@ function rune.registry.new(spec)
         entries = {},  -- all entries, sorted by (priority, id); replaced, never mutated
         by_name = {},  -- name -> handle
         by_group = {}, -- group -> {handle -> true}
-        defaults = {}, -- core entries, recorded by rune.registry._seal
+        defaults = {}, -- core entries, recorded by rune._registry.seal
         next_id = 1,
     }, Registry)
     registries[#registries + 1] = registry
@@ -191,28 +191,34 @@ end
 
 local EMPTY = {}
 
--- Check opts before anything changes: a bad option must not cost the
--- entry it would have replaced. Unknown options are ignored with a notice.
-local function check_options(registry, opts, api, source)
+-- Validate opts against this registry's allowed keys before anything mutates.
+-- Returns a table containing only allowed keys and the resolved caller source,
+-- warning once per unknown key.
+function Registry:validate_options(opts, api, source)
     if opts == nil then
-        return {}
+        return {}, source or rune._caller_source()
     end
     if type(opts) ~= "table" then
         rune._raise(api .. ": opts must be a table")
     end
+    source = source or rune._caller_source()
+    local valid = {}
     for key, value in pairs(opts) do
-        local want = registry.allowed[key]
+        local want = self.allowed[key]
         if type(want) == "string" and type(value) ~= want then
             rune._raise(api .. ": opts." .. key .. " must be a " .. want)
         end
+        if want then
+            valid[key] = value
+        end
     end
     for key in pairs(opts) do
-        if not registry.allowed[key] then
+        if not self.allowed[key] then
             rune.echo(rune.style.yellow("[Warning]") .. " " .. api .. ": unknown option '" ..
                 tostring(key) .. "' ignored" .. (source and (" @" .. source) or ""))
         end
     end
-    return opts
+    return valid, source
 end
 
 -- Put an entry (new, or a core default being restored) into the indexes.
@@ -248,11 +254,15 @@ end
 
 -- Register an entry. opts: name, group, plus spec.options.
 -- `api` names the public function for messages (default "rune.<kind>").
+-- When `source` is supplied (from validate_options), opts is already validated.
 -- The caller sets module fields, including `action`.
-function Registry:add(data, opts, api)
-    local source = rune.caller_source()
+function Registry:add(data, opts, api, source)
     api = api or ("rune." .. self.kind)
-    opts = check_options(self, opts, api, source)
+    if source == nil then
+        opts, source = self:validate_options(opts, api)
+    else
+        opts = opts or EMPTY
+    end
     data.id = self.next_id
     self.next_id = self.next_id + 1
     data.enabled = true
@@ -295,6 +305,9 @@ function Registry:_remove_data(data)
     end
     if data.group and self.by_group[data.group] then
         self.by_group[data.group][data._handle] = nil
+        if next(self.by_group[data.group]) == nil then
+            self.by_group[data.group] = nil
+        end
     end
     if self.on_remove then
         self.on_remove(data)
@@ -304,9 +317,15 @@ function Registry:_remove_data(data)
     end
 end
 
+-- An item fires only if it has not been removed, is individually
+-- enabled, and its group's master switch is on.
+function Registry:active(data)
+    return not data.removed and data.enabled and rune.group.is_enabled(data.group)
+end
+
 -- Run an entry's action protected, under the registry's label.
 function Registry:call(data, ...)
-    return rune.guarded_call(self.label, data, data.action, ...)
+    return rune._guarded_call(self.label, data, data.action, ...)
 end
 
 function Registry:get(name)
@@ -350,14 +369,10 @@ end
 -- matching core default: re-inserted if it was removed or replaced,
 -- re-enabled, and its failure count reset.
 function Registry:clear(match)
-    local doomed = {}
     for _, data in ipairs(self.entries) do
         if not data.core and (not match or match(data)) then
-            doomed[#doomed + 1] = data
+            self:_remove_data(data)
         end
-    end
-    for _, data in ipairs(doomed) do
-        self:_remove_data(data)
     end
     for _, data in ipairs(self.defaults) do
         if not match or match(data) then
@@ -410,6 +425,7 @@ local VERBS = { "get", "enable", "disable", "toggle", "remove", "count", "remove
 -- clear() takes no arguments here; a module that filters (hooks by
 -- event) defines its own.
 function Registry:expose(ns)
+    ns = ns or {}
     for _, verb in ipairs(VERBS) do
         ns[verb] = function(...)
             return self[verb](self, ...)
@@ -423,7 +439,7 @@ end
 
 -- Where a listed entry came from, for the /aliases-style listings: "core"
 -- for Rune's own defaults, otherwise the registering file:line.
-function rune.registry._origin(row)
+local function origin(row)
     if row.core then
         return "  " .. rune.style.gray("core")
     end
@@ -433,7 +449,7 @@ end
 -- INTERNAL: echo a /<kind> listing: a header with the count, then one row per
 -- entry. columns(row) returns the entry's own columns, which sit between its
 -- on/off status and its group and origin.
-function rune.registry._print_list(title, rows, columns)
+function rune._registry.print_list(title, rows, columns)
     local style = rune.style
     rune.echo(style.green("[" .. title .. "]") .. style.gray(" (" .. #rows .. " total)"))
     if #rows == 0 then
@@ -443,13 +459,13 @@ function rune.registry._print_list(title, rows, columns)
     for _, row in ipairs(rows) do
         local status = row.enabled and style.green("[on] ") or style.red("[off]")
         local group = row.group and ("  " .. style.cyan("<" .. row.group .. ">")) or ""
-        rune.echo("  " .. status .. " " .. columns(row) .. group .. rune.registry._origin(row))
+        rune.echo("  " .. status .. " " .. columns(row) .. group .. origin(row))
     end
 end
 
 -- INTERNAL: a listing row's "  (gag, once)" suffix from its truthy labels,
 -- or "" when there are none.
-function rune.registry._flags(...)
+function rune._registry.flags(...)
     local flags = {}
     for i = 1, select("#", ...) do
         local flag = select(i, ...)
@@ -462,7 +478,7 @@ end
 
 -- INTERNAL: called once by the loader after the core has loaded. What
 -- every registry holds now is Rune's defaults.
-function rune.registry._seal()
+function rune._registry.seal()
     for _, registry in ipairs(registries) do
         registry.defaults = {}
         for i, data in ipairs(registry.entries) do
@@ -495,7 +511,8 @@ local function set_group_enabled(group_name, enabled)
     end
     group_states[group_name] = enabled
     for _, registry in ipairs(registries) do
-        if registry.on_change and next(registry.by_group[group_name] or {}) then
+        local members = registry.by_group[group_name]
+        if registry.on_change and members and next(members) then
             registry.on_change()
         end
     end
@@ -543,10 +560,4 @@ function rune.group.list()
     end
     table.sort(result, function(a, b) return a.name < b.name end)
     return result
-end
-
--- An item fires only if it has not been removed, is individually
--- enabled, and its group's master switch is on.
-function Registry:active(data)
-    return not data.removed and data.enabled and rune.group.is_enabled(data.group)
 end

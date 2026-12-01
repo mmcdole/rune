@@ -177,8 +177,8 @@ replace it.
 
 Bracketed paste never runs a bind. Normal input, an inline picker, and the
 draft editor insert it all at once, so a bind can't fire partway through it;
-structured paste opens the
-[draft editor](/interface/input/#multiline-draft-editor).
+a paste with newlines or control characters opens the
+[draft editor](/interface/input/#draft-editor).
 Verbatim is the initial interpretation unless you explicitly chose a mode for
 this draft. Modal pickers and scrollback search append paste to their query.
 

@@ -1,11 +1,17 @@
 package ui
 
 import (
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+func validateLayoutTree(tree LayoutTree) error {
+	_, err := NormalizeLayoutTree(tree)
+	return err
+}
 
 func testBar(name string) LayoutNode {
 	return LayoutNode{Type: LayoutTypeBar, Name: name}
@@ -52,54 +58,12 @@ func TestNormalizeLayoutUsesParentAxisAndCopiesDeclaration(t *testing.T) {
 	}
 }
 
-func TestParseLayoutSize(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		raw  string
-		want LayoutSize
-	}{
-		{raw: "auto", want: AutoSize()},
-		{raw: "1fr", want: Fraction(1)},
-		{raw: "12fr", want: Fraction(12)},
-		{raw: "1%", want: Percent(1)},
-		{raw: "30%", want: Percent(30)},
-		{raw: "100%", want: Percent(100)},
-	}
-	for _, test := range tests {
-		t.Run(test.raw, func(t *testing.T) {
-			got, err := ParseLayoutSize(test.raw)
-			if err != nil {
-				t.Fatalf("ParseLayoutSize(%q): %v", test.raw, err)
-			}
-			if got != test.want {
-				t.Fatalf("ParseLayoutSize(%q) = %+v, want %+v", test.raw, got, test.want)
-			}
-		})
-	}
-}
-
-func TestParseLayoutSizeRejectsNonCanonicalForms(t *testing.T) {
-	t.Parallel()
-
-	for _, raw := range []string{
-		"", "40", " auto", "auto ", "Auto", "fr", "0fr", "1.5fr",
-		"%", "0%", "101%", "30.5%", "-1fr", "+1fr", "1FR",
-	} {
-		t.Run(raw, func(t *testing.T) {
-			if _, err := ParseLayoutSize(raw); err == nil {
-				t.Fatalf("ParseLayoutSize(%q) unexpectedly succeeded", raw)
-			}
-		})
-	}
-}
-
 func TestDefaultLayoutTreeIsCanonical(t *testing.T) {
 	t.Parallel()
 
 	tree := DefaultLayoutTree()
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree(DefaultLayoutTree()): %v", err)
+		t.Fatalf("NormalizeLayoutTree(DefaultLayoutTree()): %v", err)
 	}
 	want := LayoutTree{Root: LayoutNode{
 		Type: LayoutTypeColumn,
@@ -113,7 +77,7 @@ func TestDefaultLayoutTreeIsCanonical(t *testing.T) {
 	}
 }
 
-func TestValidateLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
+func TestNormalizeLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
 	t.Parallel()
 
 	tree := LayoutTree{Root: LayoutNode{
@@ -130,11 +94,11 @@ func TestValidateLayoutTreeAcceptsTypedResourcesAndOutputRegion(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 }
 
-func TestValidateLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
+func TestNormalizeLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
 	t.Parallel()
 
 	tree := LayoutTree{Root: LayoutNode{
@@ -151,11 +115,11 @@ func TestValidateLayoutTreeAcceptsMeasurableAutoContainer(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 }
 
-func TestValidateLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
+func TestNormalizeLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
 	t.Parallel()
 
 	tree := LayoutTree{Root: LayoutNode{
@@ -166,11 +130,11 @@ func TestValidateLayoutTreeNamespacesPaneAndBarNamesSeparately(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(tree); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 }
 
-func TestValidateLayoutTreeRejectsInvalidStructure(t *testing.T) {
+func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 	t.Parallel()
 
 	zero, one, two := 0, 1, 2
@@ -376,7 +340,7 @@ func TestValidateLayoutTreeRejectsInvalidStructure(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			err := validateLayoutTree(test.tree)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("ValidateLayoutTree() error = %v, want substring %q", err, test.want)
+				t.Fatalf("NormalizeLayoutTree() error = %v, want substring %q", err, test.want)
 			}
 		})
 	}
@@ -405,15 +369,15 @@ func TestRegionVisibilityIsCopyOnWrite(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(original); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 	if hidden, found := original.RegionHidden("sidebar"); !found || !hidden {
 		t.Fatalf("initial RegionHidden(sidebar) = %v, %v; want true, true", hidden, found)
 	}
 
-	updated, found, changed := original.WithRegionVisibility("sidebar", true)
-	if !found || !changed {
-		t.Fatalf("WithRegionVisibility(sidebar, true) found=%v changed=%v", found, changed)
+	updated, found, changed, err := original.WithRegionVisibility("sidebar", true)
+	if err != nil || !found || !changed {
+		t.Fatalf("WithRegionVisibility(sidebar, true) found=%v changed=%v err=%v", found, changed, err)
 	}
 	if !original.Root.Children[0].Children[0].Hidden {
 		t.Fatal("copy-on-write update mutated the previously published tree")
@@ -422,16 +386,61 @@ func TestRegionVisibilityIsCopyOnWrite(t *testing.T) {
 		t.Fatal("updated tree retained the hidden gate")
 	}
 
-	idempotent, found, changed := updated.WithRegionVisibility("sidebar", true)
-	if !found || changed || !reflect.DeepEqual(idempotent, updated) {
-		t.Fatalf("idempotent update found=%v changed=%v tree changed=%v", found, changed, !reflect.DeepEqual(idempotent, updated))
+	idempotent, found, changed, err := updated.WithRegionVisibility("sidebar", true)
+	if err != nil || !found || changed || !reflect.DeepEqual(idempotent, updated) {
+		t.Fatalf("idempotent update found=%v changed=%v err=%v tree changed=%v", found, changed, err, !reflect.DeepEqual(idempotent, updated))
 	}
-	missing, found, changed := updated.WithRegionVisibility("missing", false)
-	if found || changed || !reflect.DeepEqual(missing, updated) {
-		t.Fatalf("unknown update found=%v changed=%v tree changed=%v", found, changed, !reflect.DeepEqual(missing, updated))
+	missing, found, changed, err := updated.WithRegionVisibility("missing", false)
+	if err != nil || found || changed || !reflect.DeepEqual(missing, updated) {
+		t.Fatalf("unknown update found=%v changed=%v err=%v tree changed=%v", found, changed, err, !reflect.DeepEqual(missing, updated))
 	}
 	if _, found := updated.RegionHidden(""); found {
 		t.Fatal("empty region id unexpectedly resolved")
+	}
+}
+
+func TestRegionVisibilityRejectsHidingInputRegion(t *testing.T) {
+	t.Parallel()
+
+	tree := LayoutTree{Root: LayoutNode{
+		Type: LayoutTypeColumn,
+		Children: []LayoutNode{
+			{
+				Type: LayoutTypeRow, ID: "workspace",
+				Children: []LayoutNode{
+					{Type: LayoutTypePane, Name: "chat"},
+					{
+						Type: LayoutTypeColumn, ID: "io",
+						Children: []LayoutNode{
+							{Type: LayoutTypePane, Name: OutputPaneName},
+							{Type: LayoutTypeInput},
+						},
+					},
+				},
+			},
+			testBar("status"),
+		},
+	}}
+	if err := validateLayoutTree(tree); err != nil {
+		t.Fatalf("NormalizeLayoutTree: %v", err)
+	}
+
+	for _, id := range []string{"io", "workspace"} {
+		updated, found, changed, err := tree.WithRegionVisibility(id, false)
+		if !found || changed || !errors.Is(err, ErrRegionContainsInput) {
+			t.Fatalf("WithRegionVisibility(%q, false) = found %v changed %v err %v; want true, false, ErrRegionContainsInput", id, found, changed, err)
+		}
+		if !reflect.DeepEqual(updated, tree) {
+			t.Fatalf("rejected hide of %q modified the tree", id)
+		}
+		if &updated.Root.Children[0] != &tree.Root.Children[0] {
+			t.Fatalf("rejected hide of %q copied the root children slice", id)
+		}
+
+		shown, found, changed, err := tree.WithRegionVisibility(id, true)
+		if err != nil || !found || changed || !reflect.DeepEqual(shown, tree) {
+			t.Fatalf("WithRegionVisibility(%q, true) = found %v changed %v err %v", id, found, changed, err)
+		}
 	}
 }
 
@@ -447,7 +456,7 @@ func TestPaneVisibilityIsCopyOnWrite(t *testing.T) {
 		},
 	}}
 	if err := validateLayoutTree(original); err != nil {
-		t.Fatalf("ValidateLayoutTree: %v", err)
+		t.Fatalf("NormalizeLayoutTree: %v", err)
 	}
 	if hidden, found := original.PaneHidden("chat"); !found || !hidden {
 		t.Fatalf("initial PaneHidden(chat) = %v, %v; want true, true", hidden, found)
@@ -480,7 +489,7 @@ func TestPaneVisibilityIsCopyOnWrite(t *testing.T) {
 	}
 }
 
-func TestValidateLayoutTreeBoundsDepth(t *testing.T) {
+func TestNormalizeLayoutTreeBoundsDepth(t *testing.T) {
 	t.Parallel()
 
 	node := testBar("leaf")
@@ -492,7 +501,7 @@ func TestValidateLayoutTreeBoundsDepth(t *testing.T) {
 	}
 	err := validateLayoutTree(LayoutTree{Root: node})
 	if err == nil || !strings.Contains(err.Error(), "maximum depth") {
-		t.Fatalf("ValidateLayoutTree() error = %v, want depth error", err)
+		t.Fatalf("NormalizeLayoutTree() error = %v, want depth error", err)
 	}
 }
 

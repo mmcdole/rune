@@ -36,94 +36,18 @@ const (
 	mttsTLS       = 2048
 )
 
-// subnegFrame builds IAC SB <option> <escaped payload> IAC SE.
-func subnegFrame(option byte, payload []byte) []byte {
-	escaped := escapeIAC(payload)
-	buf := make([]byte, 0, len(escaped)+5)
-	buf = append(buf, CmdIAC, CmdSB, option)
-	buf = append(buf, escaped...)
-	buf = append(buf, CmdIAC, CmdSE)
-	return buf
-}
+// mnesVars is the set (and reply order) of variables offered when the
+// server sends an empty SEND, meaning "everything you have".
+var mnesVars = []string{"CLIENT_NAME", "CLIENT_VERSION", "CHARSET", "MTTS", "TERMINAL_TYPE"}
 
-// handshake answers the Telnet identity options TTYPE/MTTS, NAWS, CHARSET,
-// and NEW-ENVIRON/MNES. It is owned by Protocol and called only from Session's
-// event loop.
-type handshake struct {
-	secure     bool
-	width      int
-	height     int
-	ttypeIndex int
-	nawsActive bool
-}
-
-// newHandshake starts insecure; setSecure supplies the real transport
-// security before identity replies are built.
-func newHandshake(width, height int) *handshake {
-	return &handshake{width: width, height: height}
-}
-
-// setSecure records whether the transport is TLS, which sets the MTTS TLS
-// bit in TTYPE/MNES replies.
-func (h *handshake) setSecure(secure bool) {
-	h.secure = secure
-}
-
-// mtts computes the MTTS bitvector. Honesty rule: every bit here must
-// reflect a real client capability.
-func (h *handshake) mtts() int {
-	bits := mttsANSI | mttsVT100 | mttsUTF8 | mtts256Colors | mttsTruecolor | mttsMNES
-	if h.secure {
-		bits |= mttsTLS
-	}
-	return bits
-}
-
-// clientName is the uppercase client name MTTS/MNES expect.
-var clientName = strings.ToUpper(version.Name)
-
-// onNegotiation reacts to option state changes that require an
-// immediate client subnegotiation. Returns the frame to write, or nil.
-func (h *handshake) onNegotiation(cmd, opt byte) []byte {
-	if opt == OptNAWS {
-		switch cmd {
-		case CmdDO:
-			h.nawsActive = true
-			return h.nawsFrame()
-		case CmdDONT:
-			h.nawsActive = false
-		}
-	}
-	return nil
-}
-
-// onSubnegotiation answers a server subnegotiation request.
-// Returns the frame to write, or nil when there is nothing to answer.
-func (h *handshake) onSubnegotiation(opt byte, data []byte) []byte {
-	switch opt {
-	case OptTTYPE:
-		return h.ttypeReply(data)
-	case OptCharset:
-		return charsetReply(data)
-	case OptNewEnviron:
-		return h.environReply(data)
-	}
-	return nil
-}
-
-// setWindowSize records the new size and returns a NAWS frame to send
-// if the option is currently active, nil otherwise.
-func (h *handshake) setWindowSize(width, height int) []byte {
-	h.width, h.height = width, height
-	if !h.nawsActive {
-		return nil
-	}
-	return h.nawsFrame()
+type environName struct {
+	kind byte // environVAR or environUSERVAR, echoed back in the reply
+	name string
 }
 
 // nawsFrame builds the RFC 1073 window-size report.
-func (h *handshake) nawsFrame() []byte {
-	w, ht := h.width, h.height
+func (p *Protocol) nawsFrame() []byte {
+	w, ht := p.width, p.height
 	if w <= 0 {
 		w = 80
 	}
@@ -131,31 +55,31 @@ func (h *handshake) nawsFrame() []byte {
 		ht = 24
 	}
 	payload := []byte{byte(w >> 8), byte(w), byte(ht >> 8), byte(ht)}
-	return subnegFrame(OptNAWS, payload)
+	return subnegFrame(optNAWS, payload)
 }
 
 // ttypeReply answers TTYPE SEND per the MTTS cycle:
 // client name, then terminal type, then "MTTS <bits>" (repeated).
-func (h *handshake) ttypeReply(data []byte) []byte {
-	if len(data) < 1 || data[0] != CmdSEND {
+func (p *Protocol) ttypeReply(data []byte) []byte {
+	if len(data) < 1 || data[0] != cmdSEND {
 		return nil
 	}
 
 	var answer string
-	switch h.ttypeIndex {
+	switch p.ttypeIndex {
 	case 0:
 		answer = clientName
 	case 1:
 		answer = "XTERM"
 	default:
-		answer = "MTTS " + strconv.Itoa(h.mtts())
+		answer = "MTTS " + strconv.Itoa(p.mtts())
 	}
-	if h.ttypeIndex < 2 {
-		h.ttypeIndex++
+	if p.ttypeIndex < 2 {
+		p.ttypeIndex++
 	}
 
-	payload := append([]byte{CmdIS}, []byte(answer)...)
-	return subnegFrame(OptTTYPE, payload)
+	payload := append([]byte{cmdIS}, []byte(answer)...)
+	return subnegFrame(optTTYPE, payload)
 }
 
 // charsetReply answers a CHARSET REQUEST: ACCEPTED UTF-8 when offered,
@@ -172,51 +96,29 @@ func charsetReply(data []byte) []byte {
 	if after, ok := bytes.CutPrefix(rest, []byte("[TTABLE]")); ok {
 		rest = after
 		if len(rest) < 1 {
-			return subnegFrame(OptCharset, []byte{charsetRejected})
+			return subnegFrame(optCharset, []byte{charsetRejected})
 		}
 		rest = rest[1:] // version byte
 	}
 	if len(rest) < 2 {
-		return subnegFrame(OptCharset, []byte{charsetRejected})
+		return subnegFrame(optCharset, []byte{charsetRejected})
 	}
 
 	sep := rest[0]
 	for _, cs := range bytes.Split(rest[1:], []byte{sep}) {
 		if strings.EqualFold(string(cs), "UTF-8") {
 			payload := append([]byte{charsetAccepted}, []byte("UTF-8")...)
-			return subnegFrame(OptCharset, payload)
+			return subnegFrame(optCharset, payload)
 		}
 	}
-	return subnegFrame(OptCharset, []byte{charsetRejected})
+	return subnegFrame(optCharset, []byte{charsetRejected})
 }
-
-// environValue returns the MNES value for a variable, or ok=false for
-// variables we do not define.
-func (h *handshake) environValue(name string) (string, bool) {
-	switch strings.ToUpper(name) {
-	case "CLIENT_NAME":
-		return clientName, true
-	case "CLIENT_VERSION":
-		return version.Number, true
-	case "CHARSET":
-		return "UTF-8", true
-	case "MTTS":
-		return strconv.Itoa(h.mtts()), true
-	case "TERMINAL_TYPE":
-		return "XTERM", true
-	}
-	return "", false
-}
-
-// mnesVars is the set (and reply order) of variables offered when the
-// server sends an empty SEND, meaning "everything you have".
-var mnesVars = []string{"CLIENT_NAME", "CLIENT_VERSION", "CHARSET", "MTTS", "TERMINAL_TYPE"}
 
 // environReply answers NEW-ENVIRON SEND per RFC 1572 / MNES:
 // requested variables get VALUE entries (echoing the VAR/USERVAR type
 // they were requested with); unknown ones are echoed without a VALUE;
 // an empty SEND gets every variable we define.
-func (h *handshake) environReply(data []byte) []byte {
+func (p *Protocol) environReply(data []byte) []byte {
 	if len(data) < 1 || data[0] != environSEND {
 		return nil
 	}
@@ -226,7 +128,7 @@ func (h *handshake) environReply(data []byte) []byte {
 	appendVar := func(kind byte, name string) {
 		payload = append(payload, kind)
 		payload = append(payload, environEscape(name)...)
-		if value, ok := h.environValue(name); ok {
+		if value, ok := p.environValue(name); ok {
 			payload = append(payload, environVALUE)
 			payload = append(payload, environEscape(value)...)
 		}
@@ -243,12 +145,91 @@ func (h *handshake) environReply(data []byte) []byte {
 		}
 	}
 
-	return subnegFrame(OptNewEnviron, payload)
+	return subnegFrame(optNewEnviron, payload)
 }
 
-type environName struct {
-	kind byte // environVAR or environUSERVAR, echoed back in the reply
-	name string
+// subnegFrame builds IAC SB <option> <escaped payload> IAC SE.
+func subnegFrame(option byte, payload []byte) []byte {
+	escaped := escapeIAC(payload)
+	buf := make([]byte, 0, len(escaped)+5)
+	buf = append(buf, cmdIAC, cmdSB, option)
+	buf = append(buf, escaped...)
+	buf = append(buf, cmdIAC, cmdSE)
+	return buf
+}
+
+// clientName is the uppercase client name MTTS/MNES expect.
+var clientName = strings.ToUpper(version.Name)
+
+// mtts computes the MTTS bitvector. Honesty rule: every bit here must
+// reflect a real client capability.
+func (p *Protocol) mtts() int {
+	bits := mttsANSI | mttsVT100 | mttsUTF8 | mtts256Colors | mttsTruecolor | mttsMNES
+	if p.secure {
+		bits |= mttsTLS
+	}
+	return bits
+}
+
+// parseEnvironNames decodes the VAR/USERVAR name list of a SEND
+// request, honoring ESC-quoted bytes.
+func parseEnvironNames(data []byte) []environName {
+	var names []environName
+	var kind byte
+	var buf []byte
+	active := false
+
+	flush := func() {
+		if active && len(buf) > 0 {
+			names = append(names, environName{kind: kind, name: string(buf)})
+		}
+		active = false
+		buf = buf[:0]
+	}
+
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case environVAR, environUSERVAR:
+			flush()
+			kind = data[i]
+			active = true
+		case environESC:
+			// ESC quotes the next byte unconditionally - a lexical
+			// rule, like telnet's IAC IAC. A quoted byte outside any
+			// name has nowhere to attach and is discarded (RFC 1572
+			// leaves that case undefined).
+			if i+1 < len(data) {
+				i++
+				if active {
+					buf = append(buf, data[i])
+				}
+			}
+		default:
+			if active {
+				buf = append(buf, data[i])
+			}
+		}
+	}
+	flush()
+	return names
+}
+
+// environValue returns the MNES value for a variable, or ok=false for
+// variables we do not define.
+func (p *Protocol) environValue(name string) (string, bool) {
+	switch strings.ToUpper(name) {
+	case "CLIENT_NAME":
+		return clientName, true
+	case "CLIENT_VERSION":
+		return version.Number, true
+	case "CHARSET":
+		return "UTF-8", true
+	case "MTTS":
+		return strconv.Itoa(p.mtts()), true
+	case "TERMINAL_TYPE":
+		return "XTERM", true
+	}
+	return "", false
 }
 
 // environEscape ESC-quotes the VAR/VALUE/ESC/USERVAR bytes so they
@@ -264,45 +245,4 @@ func environEscape(s string) []byte {
 		out = append(out, s[i])
 	}
 	return out
-}
-
-// parseEnvironNames decodes the VAR/USERVAR name list of a SEND
-// request, honoring ESC-quoted bytes.
-func parseEnvironNames(data []byte) []environName {
-	var names []environName
-	var kind byte
-	var name []byte // raw octets: names are not text
-	inName := false
-
-	flush := func() {
-		if inName && len(name) > 0 {
-			names = append(names, environName{kind: kind, name: string(name)})
-		}
-		inName, name = false, name[:0]
-	}
-
-	for i := 0; i < len(data); i++ {
-		switch data[i] {
-		case environVAR, environUSERVAR:
-			flush()
-			inName, kind = true, data[i]
-		case environESC:
-			// ESC quotes the next byte unconditionally - a lexical
-			// rule, like telnet's IAC IAC. A quoted byte outside any
-			// name has nowhere to attach and is discarded (RFC 1572
-			// leaves that case undefined).
-			if i+1 < len(data) {
-				i++
-				if inName {
-					name = append(name, data[i])
-				}
-			}
-		default:
-			if inName {
-				name = append(name, data[i])
-			}
-		}
-	}
-	flush()
-	return names
 }

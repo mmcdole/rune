@@ -6,27 +6,22 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/mmcdole/rune/script"
 )
 
 // The docs site (website/src/content/docs/reference/api/) is the canonical
-// API reference. This test extracts every public rune.* function defined in
-// the embedded Lua core and asserts it is mentioned somewhere in those
-// reference pages, so a new public function cannot ship undocumented.
+// API reference. This test boots the embedded Lua core, walks the live rune
+// table for every public rune.* function, and asserts it is mentioned somewhere
+// in those reference pages, so a new public function cannot ship undocumented.
 
-// Internal surfaces, deliberately undocumented. Documenting one of these
-// would turn an implementation detail into a compatibility promise.
-var undocumentedInternal = map[string]bool{
-	"rune.guarded_call":        true,
-	"rune.caller_source":       true,
-	"rune.substitute_captures": true,
-	"rune.registry.new":        true,
-	"rune.command.dispatch":    true,
-	"rune.alias.process":       true,
-	"rune.hooks.call":          true,
-}
-
-var undocumentedPrefixes = []string{
-	"rune.completion.",
+func TestPublicAPIDocumented(t *testing.T) {
+	documented := documentedNames(t)
+	for _, name := range publicCoreFunctions(t) {
+		if !documented[name] {
+			t.Errorf("public function %s (defined in lua/core) is not mentioned in website/src/content/docs/reference/api/", name)
+		}
+	}
 }
 
 // The per-registry management suite is documented once, as the shared
@@ -45,48 +40,58 @@ var sharedContractSuffixes = map[string]bool{
 	"remove_group": true,
 }
 
-func isInternalName(name string) bool {
-	if undocumentedInternal[name] {
-		return true
-	}
-	for _, p := range undocumentedPrefixes {
-		if strings.HasPrefix(name, p) {
-			return true
-		}
-	}
-	for _, seg := range strings.Split(name, ".") {
-		if strings.HasPrefix(seg, "_") {
-			return true
-		}
-	}
-	return false
-}
-
 func publicCoreFunctions(t *testing.T) []string {
 	t.Helper()
-	fnRe := regexp.MustCompile(`(?m)^function (rune\.[A-Za-z0-9_.]+)\s*\(`)
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	// Walk the live rune table recursively, skipping _-prefixed internal
+	// segments and rune.style (whose helpers are documented collectively as
+	// rune.style.<color>/<attribute> on reference/api/style.md).
+	if err := engine.DoString("collect_public_api", `
+		function rune._collect_public_api()
+			local out, seen = {}, {}
+			local function walk(tbl, prefix)
+				if seen[tbl] then return end
+				seen[tbl] = true
+				for k, v in pairs(tbl) do
+					if type(k) == "string" and k:sub(1, 1) ~= "_" then
+						local path = prefix .. "." .. k
+						local kind = type(v)
+						if kind == "function" then
+							out[#out + 1] = path
+						elseif kind == "table" and path ~= "rune.style" then
+							walk(v, path)
+						end
+					end
+				end
+			end
+			walk(rune, "rune")
+			table.sort(out)
+			return out
+		end
+	`); err != nil {
+		t.Fatalf("installing API walker: %v", err)
+	}
+
 	var names []string
-	seen := map[string]bool{}
-	for _, file := range coreOrder {
-		src, err := coreFS.ReadFile("core/" + file + ".lua")
-		if err != nil {
-			t.Fatalf("reading core/%s.lua: %v", file, err)
-		}
-		for _, m := range fnRe.FindAllStringSubmatch(string(src), -1) {
-			name := m[1]
-			if isInternalName(name) || seen[name] {
-				continue
-			}
+	found, err := engine.callModule("rune", "_collect_public_api", 1, nil, func(vals []script.Value) error {
+		tbl := vals[0].Table()
+		for i := 1; i <= tbl.Len(); i++ {
+			name := tbl.Index(i).Str()
 			last := name[strings.LastIndex(name, ".")+1:]
 			if sharedContractSuffixes[last] {
 				continue
 			}
-			seen[name] = true
 			names = append(names, name)
 		}
+		return nil
+	})
+	if err != nil || !found {
+		t.Fatalf("collecting public API: found=%v err=%v", found, err)
 	}
 	if len(names) < 30 {
-		t.Fatalf("only %d public functions extracted from core/*.lua; extraction is likely broken", len(names))
+		t.Fatalf("only %d public functions extracted from live rune table; extraction is likely broken", len(names))
 	}
 	return names
 }
@@ -129,13 +134,4 @@ func documentedNames(t *testing.T) map[string]bool {
 		t.Fatalf("no rune.* tokens found under %s; are the reference pages present?", docDir)
 	}
 	return documented
-}
-
-func TestPublicAPIDocumented(t *testing.T) {
-	documented := documentedNames(t)
-	for _, name := range publicCoreFunctions(t) {
-		if !documented[name] {
-			t.Errorf("public function %s (defined in lua/core) is not mentioned in website/src/content/docs/reference/api/", name)
-		}
-	}
 }

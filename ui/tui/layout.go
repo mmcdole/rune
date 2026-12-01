@@ -7,13 +7,13 @@ import (
 )
 
 // layoutWidget supplies content measurements and renders at the allocated size.
-// All widgets exclude outside borders from measurement, sizing, and View.
+// All widgets exclude outside borders from measurement, sizing, and view.
 // The input owns only the separator inside its picker/search content.
 type layoutWidget interface {
-	MinimumSize() image.Point
-	SetSize(width, height int)
-	MeasureHeight(width, limit int) int
-	View() string
+	minimumSize() image.Point
+	measureHeight(width, limit int) int
+	setSize(width, height int)
+	view() string
 }
 
 type splitAxis uint8
@@ -47,6 +47,28 @@ type resolvedNode struct {
 	hasInput   bool
 }
 
+// applyLayout resolves current state and applies all leaf rectangles once at
+// the end of Update, before geometry-dependent navigation and rendering.
+func (m *model) applyLayout() {
+	if !m.initialized {
+		return
+	}
+	m.layouts++
+	plan := m.resolveLayout()
+	if width, height := plan.output.Dx(), plan.output.Dy(); width > 0 && height > 0 {
+		m.output.setSize(width, height)
+	} else {
+		m.output.setFallbackSize(m.width, m.height)
+	}
+	for _, leaf := range plan.leaves {
+		if !leaf.content.Empty() && leaf.widget != m.output {
+			leaf.widget.setSize(leaf.content.Dx(), leaf.content.Dy())
+		}
+	}
+	m.layoutPlan = plan
+	m.needsClear = true
+}
+
 func (m *model) resolveLayout() layoutPlan {
 	plan := layoutPlan{}
 	if m.width <= 0 || m.height <= 0 {
@@ -58,50 +80,8 @@ func (m *model) resolveLayout() layoutPlan {
 	}
 	assignSharedEdges(root, 0)
 	plan.borders = newBorderGrid(m.width, m.height)
-	m.placeNode(root, image.Rect(0, 0, m.width, m.height), axisVertical, 0, &plan)
-	plan.collectAutoPanes(root, false)
-	m.planBorders(&plan)
-	for _, leaf := range plan.leaves {
-		if leaf.widget == m.output {
-			plan.output = leaf.content
-			break
-		}
-	}
+	m.placeNode(root, image.Rect(0, 0, m.width, m.height), axisVertical, 0, false, &plan)
 	return plan
-}
-
-func (p *layoutPlan) collectAutoPanes(node *resolvedNode, auto bool) {
-	auto = auto || node.node.Size.Kind == ui.LayoutSizeAuto
-	if auto && node.node.Type == ui.LayoutTypePane {
-		if p.autoPanes == nil {
-			p.autoPanes = make(map[string]bool)
-		}
-		p.autoPanes[node.node.Name] = true
-	}
-	for _, child := range node.children {
-		p.collectAutoPanes(child, auto)
-	}
-}
-
-// applyLayout resolves current state and applies all leaf rectangles once at
-// the end of Update, before geometry-dependent navigation and rendering.
-func (m *model) applyLayout() {
-	if !m.initialized {
-		return
-	}
-	plan := m.resolveLayout()
-	if width, height := plan.output.Dx(), plan.output.Dy(); width > 0 && height > 0 {
-		m.output.SetSize(width, height)
-	} else {
-		m.output.SetFallbackSize(m.width, m.height)
-	}
-	for _, leaf := range plan.leaves {
-		if !leaf.content.Empty() && leaf.widget != m.output {
-			leaf.widget.SetSize(leaf.content.Dx(), leaf.content.Dy())
-		}
-	}
-	m.layoutPlan = plan
-	m.needsClear = true
 }
 
 // resolveNode prunes hidden placements and leaves that cannot currently
@@ -135,7 +115,7 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		resolved.edges = containerBorders(node, resolved.children)
 		// A hard cap can force descendants to drop borders. Do not promise that
 		// capped container's boundary to a neighbor before the fallback runs.
-		if maximum := nodeMaximum(node); resolved.hasInput && maximum > 0 && maximum < m.intrinsicMinimum(resolved, parentAxis) {
+		if maximum := nodeMaximum(node); resolved.hasInput && maximum > 0 && maximum < intrinsicMinimum(resolved, parentAxis) {
 			resolved.edges = 0
 		}
 		return resolved
@@ -147,7 +127,7 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		if parentAxis == axisVertical && node.Size.Kind == ui.LayoutSizeCells {
 			height = node.Size.Value
 		} else {
-			height = 2 + m.input.MeasureHeight(max(1, availableWidth), ui.MaxLayoutCells-2)
+			height = 2 + m.input.measureHeight(max(1, availableWidth), ui.MaxLayoutCells-2)
 		}
 		if parentAxis == axisVertical {
 			if maximum := nodeMaximum(node); maximum > 0 {
@@ -157,30 +137,37 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 		resolved.widget, resolved.hasInput = m.input, true
 		resolved.edges = m.input.outerBorders(availableWidth, height)
 	case ui.LayoutTypeSeparator:
-		resolved.widget = newSeparator(node.SeparatorChar, m.styles.PaneBorder)
+		resolved.widget = newSeparator(node.SeparatorChar, m.styles.paneBorder)
 	case ui.LayoutTypePane:
 		// First placement creates an empty named buffer, so it remains a
 		// visible pane even before any text is written to it.
 		resolved.widget = m.pane(node.Name)
 		resolved.edges = paneBorders(node.Border)
 	case ui.LayoutTypeBar:
-		bar := m.bars[node.Name]
+		b := m.bars[node.Name]
 		// Missing and empty bars collapse even when assigned a fixed track.
-		if bar == nil || bar.MeasureHeight(availableWidth, 1) == 0 {
+		if b == nil || b.measureHeight(availableWidth, 1) == 0 {
 			return nil
 		}
-		resolved.widget = bar
+		resolved.widget = b
 	default:
 		return nil
 	}
 	return resolved
 }
 
-func (m *model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges, plan *layoutPlan) {
-	if rect.Empty() {
-		return
-	}
+func (m *model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges, inAuto bool, plan *layoutPlan) {
+	inAuto = inAuto || node.node.Size.Kind == ui.LayoutSizeAuto
 	if node.widget != nil {
+		if inAuto && node.node.Type == ui.LayoutTypePane {
+			if plan.autoPanes == nil {
+				plan.autoPanes = make(map[string]bool)
+			}
+			plan.autoPanes[node.node.Name] = true
+		}
+		if rect.Empty() {
+			return
+		}
 		edges := node.edges
 		if node.widget == m.input {
 			// Constrained input may drop borders at the allocated size.
@@ -194,7 +181,17 @@ func (m *model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis s
 			plan.borders.markHorizontal(rect.Min.Y, rect.Min.X, rect.Max.X)
 			node.content = image.Rectangle{}
 		}
+		m.markLeafBorders(&plan.borders, node)
+		if node.widget == m.output {
+			plan.output = node.content
+		}
 		plan.leaves = append(plan.leaves, node)
+		return
+	}
+	if rect.Empty() {
+		for _, child := range node.children {
+			m.placeNode(child, image.Rectangle{}, nodeAxis(node.node), 0, inAuto, plan)
+		}
 		return
 	}
 
@@ -221,7 +218,7 @@ func (m *model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis s
 		if childArea.Max.Y != rect.Max.Y {
 			inherited &^= shared & borderBottom
 		}
-		m.placeNode(child, childArea, axis, inherited, plan)
+		m.placeNode(child, childArea, axis, inherited, inAuto, plan)
 		position += size
 		if i < len(node.children)-1 {
 			gap := allocation.boundaries[i].gap

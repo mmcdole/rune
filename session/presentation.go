@@ -1,0 +1,58 @@
+package session
+
+import "github.com/mmcdole/rune/input"
+
+// publishClientState mirrors clientState into rune.state and marks bars
+// stale, since renderers commonly display it.
+func (s *Session) publishClientState() {
+	s.engine.UpdateState(s.clientState)
+	s.barsDirty = true
+}
+
+// flushPresentation publishes each changed snapshot once. Config is compared
+// directly against the last pushed value; Lua-only settings, such as
+// command_separator, are not part of ui.Config and never reach the UI. Each
+// dirty flag is cleared before its push: a bar renderer that marks a snapshot
+// stale again leaves that change for the next event instead of looping here.
+func (s *Session) flushPresentation() {
+	if next := s.engine.Config(); next != s.uiConfig {
+		s.uiConfig = next
+		s.ui.UpdateConfig(next)
+	}
+	if s.bindsDirty {
+		s.bindsDirty = false
+		s.pushBinds()
+	}
+	if s.layoutDirty {
+		s.layoutDirty = false
+		s.ui.UpdateLayout(s.engine.Layout())
+	}
+	if s.barsDirty {
+		s.barsDirty = false
+		s.pushBars()
+	}
+}
+
+// pushBinds publishes the bind snapshot, falling back to Go's recovery
+// defaults when the Lua bind module is unavailable.
+func (s *Session) pushBinds() {
+	bindings := s.engine.Bindings()
+	if bindings == nil {
+		bindings = input.DefaultBindings()
+	}
+	s.ui.UpdateBinds(bindings)
+}
+
+// pushBars renders all Lua bars at the current width and publishes them.
+func (s *Session) pushBars() {
+	width := s.clientState.Width
+	if width <= 0 {
+		width = 80
+	}
+	// An empty successful snapshot is still state: it removes bars that
+	// rendered content before and lets layout reclaim them. A failed pass
+	// is nil and preserves the last good UI snapshot.
+	if content := s.engine.RenderBars(width); content != nil {
+		s.ui.UpdateBars(content)
+	}
+}

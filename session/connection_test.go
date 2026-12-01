@@ -1,6 +1,9 @@
 package session
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -72,12 +75,11 @@ func TestConnectionChangeLaterInBatchCancelsDeferredSendFinish(t *testing.T) {
 			uiMock.drainPrinted()
 			uiMock.drainDisplayEvents()
 
-			serverBatch(s,
-				network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("Old prompt>")},
-				network.TelnetEvent{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-				network.TelnetEvent{Kind: network.TelnetEventSubnegotiation, Option: network.OptGMCP, Data: []byte("Core.Switch {}")},
-				network.TelnetEvent{Kind: network.TelnetEventData, Data: []byte("stale data\r\n")},
-			)
+			wire := append([]byte("Old prompt>"), bIAC, bGA, bIAC, bSB, optGMCP)
+			wire = append(wire, []byte("Core.Switch {}")...)
+			wire = append(wire, bIAC, bSE)
+			wire = append(wire, []byte("stale data\r\n")...)
+			serverWire(s, wire)
 			if tt.finishConnect {
 				awaitInternalEvent(t, s)
 			}
@@ -151,16 +153,14 @@ func TestPromptHookDisconnectDoesNotRestorePreviousPrompt(t *testing.T) {
 func TestStaleInboundBatchCannotChangeCurrentConnection(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	oldConnection := s.connectionID
-	s.Disconnect()
+	s.disconnect()
 	uiMock.drainPrinted()
 	uiMock.drainPrompts()
 	serverData(s, "new Username:")
 	uiMock.drainPrompts()
 
-	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: network.EventBatch{Events: []network.TelnetEvent{
-		{Kind: network.TelnetEventData, Data: []byte("old")},
-		{Kind: network.TelnetEventIAC, Command: network.CmdGA},
-	}}})
+	staleBatch := network.NewParser().Receive(append([]byte("old"), bIAC, bGA))
+	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: staleBatch})
 	if got := s.partialLine.peek(); got != "new Username:" {
 		t.Fatalf("stale facts changed partial line to %q", got)
 	}
@@ -175,13 +175,11 @@ func TestRequiredProtocolReplyFailureDisconnectsAndStopsBatch(t *testing.T) {
 	connectionID := s.connectionID
 	// The mock is deliberately not connected, so queuing the required reply
 	// fails before the later server-data effect can run.
+	wire := append([]byte{bIAC, bWILL, optEcho}, []byte("must not print\r\n")...)
 	s.handleInbound(network.Inbound{
 		Kind:         network.InboundBatch,
 		ConnectionID: connectionID,
-		Batch: network.EventBatch{Events: []network.TelnetEvent{
-			{Kind: network.TelnetEventSendFrame, Data: []byte{network.CmdIAC, network.CmdDO, network.OptEcho}},
-			{Kind: network.TelnetEventData, Data: []byte("must not print\r\n")},
-		}},
+		Batch:        network.NewParser().Receive(wire),
 	})
 
 	if s.connectionID == connectionID || s.clientState.Connected {
@@ -220,7 +218,7 @@ func TestInboundDisconnectUpdatesStateAndRunsHook(t *testing.T) {
 	if s.clientState.Connected || s.clientState.Address != "" || s.connectionID == connectionID {
 		t.Errorf("connection state not cleared: id=%d state=%+v", s.connectionID, s.clientState)
 	}
-	if s.prompt.active || s.partialLine.peek() != "" || s.GMCPActive() {
+	if s.prompt.active || s.partialLine.peek() != "" || s.gmcpActive() {
 		t.Error("connection-scoped prompt or protocol state survived closure")
 	}
 	if net.disconnectCalls != 0 {
@@ -275,7 +273,7 @@ func TestConnectingHookSendsOnTheExistingConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.Connect("mud.example.com:4000")
+	s.connect("mud.example.com:4000")
 
 	if sent := net.drainSent(); !slices.Equal(sent, []string{"goodbye"}) {
 		t.Fatalf("connecting hook sent %q, want goodbye on the old connection", sent)
@@ -301,7 +299,7 @@ func TestDisconnectingHookSendsOnTheLiveConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.Disconnect()
+	s.disconnect()
 
 	if sent := net.drainSent(); !slices.Equal(sent, []string{"farewell"}) {
 		t.Fatalf("disconnecting hook sent %q, want farewell on the live connection", sent)
@@ -323,8 +321,8 @@ func TestConnectionEndCommitsVisiblePartialLine(t *testing.T) {
 		{"server close", func(s *Session) {
 			s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
 		}},
-		{"disconnect", func(s *Session) { s.Disconnect() }},
-		{"reconnect", func(s *Session) { s.Connect("next.example:4000") }},
+		{"disconnect", func(s *Session) { s.disconnect() }},
+		{"reconnect", func(s *Session) { s.connect("next.example:4000") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, net, uiMock := newTestSession(t)
@@ -341,5 +339,147 @@ func TestConnectionEndCommitsVisiblePartialLine(t *testing.T) {
 				t.Fatalf("old partial line survived: prompt=%+v tail=%q", s.prompt, s.partialLine.peek())
 			}
 		})
+	}
+}
+
+func TestStaleConnectCompletionCannotReplaceCurrentConnection(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	s.connectionID = 2
+	s.clientState.Connected = true
+	s.clientState.Address = "current.example:4000"
+
+	s.handleInternalEvent(connectFinished{
+		connectionID: 1,
+		address:      "stale.example:4000",
+	})
+
+	if !s.clientState.Connected || s.clientState.Address != "current.example:4000" {
+		t.Fatalf("stale dial replaced current state: %+v", s.clientState)
+	}
+}
+
+// --- GMCP ---
+
+// GMCP handler routing and window-size NAWS reporting are covered end-to-end
+// by scenarios. These tests pin Session's handshake and batch-order contract.
+
+// TestGMCPEnabledTriggersHandshake verifies the enabled notification
+// reaches Lua and the Core.Hello handshake goes back out through the
+// network layer.
+func TestGMCPEnabledTriggersHandshake(t *testing.T) {
+	s, net, _ := newTestSession(t)
+	net.connected = true
+
+	if err := s.engine.DoString("subscribe", `rune.gmcp.subscribe("Char")`); err != nil {
+		t.Fatal(err)
+	}
+
+	serverNegotiatesGMCP(s)
+
+	sent := net.drainGMCPSent()
+	if len(sent) != 2 {
+		t.Fatalf("expected Core.Hello + Core.Supports.Set, got %v", sent)
+	}
+	if sent[0].Package != "Core.Hello" || !strings.Contains(sent[0].Data, `"client":"Rune"`) {
+		t.Errorf("Core.Hello = %+v", sent[0])
+	}
+	if sent[1].Package != "Core.Supports.Set" || sent[1].Data != `["Char 1"]` {
+		t.Errorf("Core.Supports.Set = %+v", sent[1])
+	}
+
+	if err := s.engine.DoString("check", `assert(rune.gmcp.is_enabled())`); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestGMCPBatchEffectsStayInWireOrderAcrossLuaCallbacks(t *testing.T) {
+	s, net, _ := newTestSession(t)
+	net.connected = true
+	if err := s.engine.DoString("ordered GMCP callbacks", `
+		rune.gmcp.subscribe("Char")
+		rune.gmcp.on("Char.Vitals", function()
+			rune.gmcp.send("Core.Ping", { sequence = 1 })
+		end)
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	doGMCP := []byte{bIAC, bDO, optGMCP}
+	dontGMCP := []byte{bIAC, bDONT, optGMCP}
+	wire := append([]byte{bIAC, bWILL, optGMCP, bIAC, bSB, optGMCP}, []byte(`Char.Vitals {"hp":10}`)...)
+	wire = append(wire, bIAC, bSE, bIAC, bWONT, optGMCP)
+	serverWire(s, wire)
+
+	if s.gmcpActive() {
+		t.Fatal("GMCP remained active after trailing WONT")
+	}
+	frames := net.drainFrames()
+	if len(frames) != 5 {
+		t.Fatalf("frames = %d, want DO, Hello, Supports, handler send, DONT: % x", len(frames), frames)
+	}
+	if !bytes.Equal(frames[0], doGMCP) || !bytes.Equal(frames[4], dontGMCP) {
+		t.Fatalf("negotiation frames out of order: % x", frames)
+	}
+	gmcp := net.drainGMCPSent()
+	if len(gmcp) != 3 || gmcp[0].Package != "Core.Hello" || gmcp[1].Package != "Core.Supports.Set" || gmcp[2].Package != "Core.Ping" {
+		t.Fatalf("GMCP callback sends out of order: %+v", gmcp)
+	}
+}
+
+// TestGMCPStateSurvivesReloadMidConnection verifies that connection-scoped
+// protocol state remains authoritative while /reload replaces the Lua VM.
+func TestGMCPStateSurvivesReloadMidConnection(t *testing.T) {
+	dir := t.TempDir()
+	writeInit := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeInit(`rune.gmcp.subscribe("Char")`)
+	s, net, uiMock := bootTestSession(t, Config{ConfigDir: dir})
+	uiMock.drainPrinted()
+
+	// Server negotiates GMCP on the live connection.
+	net.connected = true
+	serverNegotiatesGMCP(s)
+
+	sent := net.drainGMCPSent()
+	if len(sent) < 2 || sent[0].Package != "Core.Hello" {
+		t.Fatalf("handshake must send Core.Hello then supports, got %v", sent)
+	}
+	if last := sent[len(sent)-1]; last.Package != "Core.Supports.Set" || last.Data != `["Char 1"]` {
+		t.Fatalf("initial supports = %v", sent)
+	}
+
+	// User edits init.lua (adds a package) and reloads mid-connection.
+	writeInit(strings.Join([]string{
+		`rune.gmcp.subscribe("Char")`,
+		`rune.gmcp.subscribe("Room")`,
+		`rune.echo("RELOAD-GMCP-UP=" .. tostring(rune.gmcp.is_enabled()))`,
+	}, "\n"))
+	reloadNow(s)
+
+	// is_enabled() must stay truthful in the reloaded VM.
+	if printed := uiMock.drainPrinted(); !contains(printed, "RELOAD-GMCP-UP=true") {
+		t.Errorf("is_enabled() false after reload on a GMCP-active connection; printed: %v", printed)
+	}
+
+	// The subscription change must reach the server immediately - and
+	// Core.Hello must NOT be re-sent (once per connection, per spec).
+	sent = net.drainGMCPSent()
+	var lastSupports string
+	for _, msg := range sent {
+		if msg.Package == "Core.Hello" {
+			t.Errorf("Core.Hello re-sent on reload: %v", sent)
+		}
+		if msg.Package == "Core.Supports.Set" {
+			lastSupports = msg.Data
+		}
+	}
+	if lastSupports != `["Char 1","Room 1"]` {
+		t.Errorf("subscription change did not reach the server after reload; last supports = %q, sends = %v",
+			lastSupports, sent)
 	}
 }
