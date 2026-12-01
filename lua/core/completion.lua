@@ -116,18 +116,11 @@ local function find_word_at_cursor()
         return 0, 0, ""
     end
 
-    -- Find word start (scan backwards from cursor)
-    local word_start = cursor
-    while word_start > 0 and text:sub(word_start, word_start):match("[%w_'%-]") do
-        word_start = word_start - 1
-    end
-    word_start = word_start + 1
-
-    if word_start > cursor then
+    local word = text:sub(1, cursor):match("[%w_'%-]*$")
+    if word == "" then
         return 0, 0, ""
     end
-
-    return word_start, cursor, text:sub(word_start, cursor)
+    return cursor - #word + 1, cursor, word
 end
 
 local function insert_completion(suggestion)
@@ -181,11 +174,15 @@ end
 
 -- Defaults
 
--- Add words from server output
-rune.hooks.on("output", function(line)
-    for word in line:clean():gmatch("[%w_'%-]+") do
+local function remember_words(text)
+    for word in text:gmatch("[%w_'%-]+") do
         cache_add(word)
     end
+end
+
+-- Add words from server output
+rune.hooks.on("output", function(line)
+    remember_words(line:clean())
 end, { name = "_completion-output", priority = 200 })
 
 -- Add words from the effective input after core history expansion.
@@ -193,9 +190,7 @@ rune.hooks.on("input", function(text, context)
     if context.hidden then
         return -- never remember a password
     end
-    for word in text:gmatch("[%w_'%-]+") do
-        cache_add(word)
-    end
+    remember_words(text)
 end, { name = "_completion-input", priority = 200 })
 
 -- Smart input_changed hook: data-driven, no flags
