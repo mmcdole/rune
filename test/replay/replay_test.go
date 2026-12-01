@@ -79,7 +79,6 @@ func (u *countingUI) Print(text string) {
 		}
 	}
 }
-func (u *countingUI) Echo(string)                                 { u.prints.Add(1) }
 func (u *countingUI) SetPrompt(string)                            { u.prompts.Add(1) }
 func (u *countingUI) CommitPrompt(string)                         { u.prompts.Add(1) }
 func (u *countingUI) SetInput(string, uint64)                     {}

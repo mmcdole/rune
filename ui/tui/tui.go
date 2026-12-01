@@ -185,11 +185,6 @@ func (b *BubbleTeaUI) Print(text string) {
 	b.send(printLineMsg(text))
 }
 
-// Echo appends an already-styled local echo to scrollback.
-func (b *BubbleTeaUI) Echo(line string) {
-	b.send(printLineMsg(line))
-}
-
 // SetPrompt replaces the prompt overlay.
 func (b *BubbleTeaUI) SetPrompt(text string) {
 	b.send(setPromptMsg(text))

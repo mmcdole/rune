@@ -11,7 +11,6 @@ type UI interface {
 	// Input/Output
 	Events() <-chan UIEvent
 	Print(text string)
-	Echo(text string) // removed once Session sanitizes echoes itself
 	SetPrompt(text string)
 	CommitPrompt(text string)
 	// Draft edits carry Session's revision for that edit. The UI echoes the

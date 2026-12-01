@@ -69,7 +69,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 		if !hidden {
 			history = append(history, line.Text)
 			if styled, show := s.engine.OnEcho(line.Text); show {
-				s.ui.Echo(styled)
+				s.ui.Print(text.SanitizeDisplay(styled))
 			}
 		}
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {

@@ -189,9 +189,6 @@ func (m *mockUI) Print(text string) {
 	m.displayEvents = append(m.displayEvents, "print:"+text)
 }
 
-// Echo records like Print until Session prints echoes itself.
-func (m *mockUI) Echo(text string) { m.Print(text) }
-
 func (m *mockUI) SetPrompt(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

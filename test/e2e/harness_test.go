@@ -145,7 +145,6 @@ func (m *fakeMUD) readAnything() bool {
 type mockUI struct {
 	mu       sync.Mutex
 	printed  []string
-	echoed   []string
 	prompts  []string // every SetPrompt call, including clears
 	inputSet []string
 	inputRev uint64 // latest Session draft edit, applied instantly
@@ -176,12 +175,6 @@ func (m *mockUI) Print(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.printed = append(m.printed, text)
-}
-
-func (m *mockUI) Echo(text string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.echoed = append(m.echoed, text)
 }
 
 func (m *mockUI) SetPrompt(text string) {
@@ -251,9 +244,7 @@ func (m *mockUI) printedSnapshot() []string {
 }
 
 func (m *mockUI) echoedContains(substr string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return containsSubstr(m.echoed, substr)
+	return m.printedContains(substr)
 }
 
 func (m *mockUI) promptContains(substr string) bool {
