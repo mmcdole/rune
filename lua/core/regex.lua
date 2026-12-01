@@ -8,7 +8,7 @@
 --   rune.regex.compile(pattern)      -- Regex userdata, or nil + error
 --   rune.regex.validate(pattern)     -- true, or nil + error
 --   rune.regex.match(pattern, text)  -- captures array, or nil
---   rune.substitute_captures(template, matches)  -- internal: %1..%N
+--   rune._substitute_captures(template, matches) -- internal: %1..%N
 
 rune.regex = {}
 
@@ -17,9 +17,7 @@ rune.regex = {}
 local reported = {}
 
 -- Returns Regex userdata with :match(text) method, or nil + error
-function rune.regex.compile(pattern)
-    return rune._regex.compile(pattern)
-end
+rune.regex.compile = rune._regex.compile
 
 -- Returns true, or nil + error message.
 function rune.regex.validate(pattern)
@@ -46,7 +44,7 @@ end
 -- with greedy digits, so %10 means capture 10, not capture 1 then "0".
 -- Unknown indices stay literal, and captured text is inserted literally,
 -- so a "%" in matched text cannot corrupt the template.
-function rune.substitute_captures(template, matches)
+function rune._substitute_captures(template, matches)
     return (template:gsub("%%(%d+)", function(d)
         return matches[tonumber(d)]
     end))

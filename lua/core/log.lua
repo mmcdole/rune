@@ -21,19 +21,16 @@ local green, red, gray = rune.style.green, rune.style.red, rune.style.gray
 
 rune.log = {}
 
--- Raw mode keeps ANSI codes in the log. The file handle outlives
--- /reload in Go, so the mode has to as well: it is mirrored into
--- rune.session and restored when this module reloads over an open
--- log - otherwise a raw log would silently turn stripped mid-file.
-local raw_mode = false
-if rune._log.status() and rune.session.get("log_raw") then
-    raw_mode = true
-end
-
 -- Whether a log is open, so the output hook skips its Go calls on every
 -- line while none is. Go may still close the log after a write error;
 -- writes are then no-ops until the next start.
 local log_open = rune._log.status() ~= nil
+
+-- Raw mode keeps ANSI codes in the log. The file handle outlives
+-- /reload in Go, so the mode has to as well: it is mirrored into
+-- rune.session and restored when this module reloads over an open
+-- log - otherwise a raw log would silently turn stripped mid-file.
+local raw_mode = log_open and rune.session.get("log_raw") ~= nil
 
 local function default_path()
     return rune.config_dir .. "/logs/" .. os.date("%Y-%m-%d_%H-%M-%S") .. ".log"
@@ -48,7 +45,7 @@ end
 -- Returns the resolved path, or nil + error message.
 function rune.log.start(path, opts)
     if opts ~= nil and type(opts) ~= "table" then
-        error("rune.log.start: opts must be a table", 2)
+        rune._raise("rune.log.start: opts must be a table")
     end
     if path == nil or path == "" then
         path = default_path()
@@ -71,6 +68,9 @@ end
 -- Stop logging. Returns true if a log was open.
 function rune.log.stop()
     if not rune._log.status() then
+        log_open = false
+        raw_mode = false
+        rune.session.delete("log_raw")
         return false
     end
     stamp("stopped")
@@ -81,14 +81,10 @@ function rune.log.stop()
 end
 
 -- Returns the active log path, or nil.
-function rune.log.status()
-    return rune._log.status()
-end
+rune.log.status = rune._log.status
 
 -- Append one line to the log directly. No-op while no log is open.
-function rune.log.write(text)
-    rune._log.write(text)
-end
+rune.log.write = rune._log.write
 
 -- Defaults
 

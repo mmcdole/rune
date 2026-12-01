@@ -10,14 +10,6 @@ import (
 // Span triggers collect complete lines until span.to, span.max, or an explicit
 // boundary closes them.
 
-// assertLua runs a Lua assert() block and fails the test on error.
-func assertLua(t *testing.T, engine *Engine, code string) {
-	t.Helper()
-	if err := engine.DoString("assert", code); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestSpanCollectsAcrossLines(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
@@ -517,4 +509,55 @@ func TestPartialLineDoesNotChangeSpan(t *testing.T) {
 		assert(got_text == "Story: begins complete continuation END",
 			"partial line changed span text: " .. tostring(got_text))
 	`)
+}
+
+func TestSpanPreservedWhenToggledOffAndOnBetweenLines(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	if err := engine.DoString("setup", `
+		fired = 0
+		got_text = nil
+		rune.trigger.starts("Story:", function(matches, ctx)
+			fired = fired + 1
+			got_text = ctx.text
+		end, { name = "story", group = "lore", span = { to = "END$", max = 8 } })
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	engine.OnOutput(text.NewLine("Story: part one"))
+	if err := engine.DoString("toggle trigger", `
+		rune.trigger.disable("story")
+		rune.trigger.enable("story")
+	`); err != nil {
+		t.Fatal(err)
+	}
+	engine.OnOutput(text.NewLine("part two"))
+	if err := engine.DoString("toggle group", `
+		rune.group.disable("lore")
+		rune.group.enable("lore")
+	`); err != nil {
+		t.Fatal(err)
+	}
+	engine.OnOutput(text.NewLine("part three END"))
+
+	assertLua(t, engine, `
+		assert(fired == 1, "expected 1 span fire, got " .. fired)
+		assert(got_text == "Story: part one part two part three END",
+			"unexpected span text: " .. tostring(got_text))
+	`)
+
+	// Staying disabled across an output line still drops the in-progress span.
+	engine.OnOutput(text.NewLine("Story: dropped"))
+	if err := engine.DoString("disable", `rune.trigger.disable("story")`); err != nil {
+		t.Fatal(err)
+	}
+	engine.OnOutput(text.NewLine("middle while disabled"))
+	if err := engine.DoString("reenable", `rune.trigger.enable("story")`); err != nil {
+		t.Fatal(err)
+	}
+	engine.OnOutput(text.NewLine("late END"))
+
+	assertLua(t, engine, `assert(fired == 1, "disabled span should have been dropped, fired=" .. fired)`)
 }

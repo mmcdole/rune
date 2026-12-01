@@ -1,10 +1,15 @@
 package lua
 
 import (
-	"time"
-
 	"github.com/mmcdole/rune/script"
 )
+
+// OnTimer handles wake-up calls from Session by dispatching to the
+// Lua timer module, which owns the id -> callback mapping. Ids from a
+// previous VM generation (or cancelled mid-flight) are ignored there.
+func (e *Engine) OnTimer(id int) {
+	e.dispatch("timer callback", "rune.timer", "_fire", id)
+}
 
 // registerTimerFuncs registers rune._timer.* primitives.
 //
@@ -40,9 +45,4 @@ func (e *Engine) registerTimerFuncs() {
 			return nil
 		},
 	}, nil)
-}
-
-// toDuration converts script number seconds to Go duration
-func toDuration(seconds float64) time.Duration {
-	return time.Duration(seconds * float64(time.Second))
 }

@@ -6,14 +6,14 @@ import (
 	"github.com/mmcdole/rune/input"
 )
 
-// GetHistoryEntries implements lua.Host and preserves submission mode.
-func (s *Session) GetHistoryEntries() []input.Submission {
+// HistoryEntries implements lua.Host and preserves submission mode.
+func (s *Session) HistoryEntries() []input.Submission {
 	return slices.Clone(s.historyEntries)
 }
 
-// AddToHistory implements lua.Host.
+// HistoryAdd implements lua.Host.
 // The text-only rune.history.add API adds ordinary command entries.
-func (s *Session) AddToHistory(cmd string) {
+func (s *Session) HistoryAdd(cmd string) {
 	s.addHistorySubmission(input.Command(cmd))
 }
 

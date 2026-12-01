@@ -44,13 +44,13 @@ func (s *Session) ShowSearch(opts ui.SearchOptions) {
 	s.ui.ShowSearch(opts)
 }
 
-// GetInput implements lua.Host.
-func (s *Session) GetInput() string {
+// InputGet implements lua.Host.
+func (s *Session) InputGet() string {
 	return s.currentInput
 }
 
-// SetInput implements lua.Host.
-func (s *Session) SetInput(text string) {
+// InputSet implements lua.Host.
+func (s *Session) InputSet(text string) {
 	text = input.NormalizeDraftText(text)
 	s.inputRev++
 	s.ui.SetInput(text, s.inputRev)
@@ -58,10 +58,10 @@ func (s *Session) SetInput(text string) {
 	s.currentCursor = len(text)
 }
 
-// SetInputSubmission implements lua.Host. History recall uses it to restore
+// InputSetSubmission implements lua.Host. History recall uses it to restore
 // interpretation as well as text, including one-line verbatim drafts that
 // would otherwise look like ordinary command input.
-func (s *Session) SetInputSubmission(submission input.Submission) {
+func (s *Session) InputSetSubmission(submission input.Submission) {
 	submission.Text = input.NormalizeDraftText(submission.Text)
 	s.inputRev++
 	s.ui.SetInputSubmission(submission, s.inputRev)
@@ -88,7 +88,7 @@ func (s *Session) OpenEditor(initial string) (string, bool) {
 	return s.ui.OpenEditor(initial)
 }
 
-// ScrollPane implements lua.Host.
-func (s *Session) ScrollPane(name string, op ui.PaneScrollOp, lines int) {
+// PaneScroll implements lua.Host.
+func (s *Session) PaneScroll(name string, op ui.PaneScrollOp, lines int) {
 	s.ui.ScrollPane(name, op, lines)
 }

@@ -15,15 +15,15 @@ import (
 	"github.com/mmcdole/rune/version"
 )
 
-// DefaultCallTimeout bounds each entry into the Lua VM. A script that
+// defaultCallTimeout bounds each entry into the Lua VM. A script that
 // exceeds it (e.g. an accidental infinite loop) is interrupted with an
 // error instead of hanging the event loop forever.
-const DefaultCallTimeout = 5 * time.Second
+const defaultCallTimeout = 5 * time.Second
 
 // Engine drives Rune's scripting environment through the engine-neutral
-// script seam. It is a pure mechanism: it knows how to run Lua code and
-// expose APIs. It does NOT know about core scripts, config dirs, or
-// boot sequences.
+// script seam. It runs Lua code, embeds and loads the core scripts
+// (LoadCore), and exposes rune._* primitives; Session owns the event
+// loop, boot/reload orchestration, and user init.lua.
 type Engine struct {
 	vm   script.Engine
 	host Host
@@ -43,14 +43,14 @@ type Engine struct {
 	layout ui.LayoutTree
 
 	// Application configuration, owned and validated by Go. Init resets it
-	// to the defaults; each change notifies the host.
-	config Config
+	// to the defaults.
+	config engineConfig
 
 	// Re-applied after every Init so reloads keep it visible.
 	configDir string
 
 	// Watchdog
-	CallTimeout time.Duration // Time budget per Lua entry; see DefaultCallTimeout
+	CallTimeout time.Duration // Time budget per Lua entry; see defaultCallTimeout
 	inLua       bool          // True while inside a guarded Lua call (re-entrancy)
 	deadline    time.Time     // Active watchdog deadline; zero outside Lua
 
@@ -67,6 +67,10 @@ type Engine struct {
 	regexps map[string]*regexp.Regexp
 }
 
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
 // NewEngine creates an Engine with a Host interface. All module and
 // type declarations happen here, once; Init (re)creates the VM and the
 // backend re-installs them.
@@ -77,10 +81,64 @@ func NewEngine(host Host) *Engine {
 		layout:       ui.DefaultLayoutTree(),
 		config:       defaultConfig(),
 		sessionStore: make(map[string]string),
-		CallTimeout:  DefaultCallTimeout,
+		CallTimeout:  defaultCallTimeout,
 	}
 	e.registerAPIs()
 	return e
+}
+
+// Init initializes (or re-initializes) the VM with fresh state. The
+// backend re-installs every registered module and type; loading
+// scripts is the caller's job.
+func (e *Engine) Init() error {
+	if err := e.vm.Init(); err != nil {
+		return err
+	}
+
+	e.host.TimerCancelAll()
+
+	e.layout = ui.DefaultLayoutTree()
+	e.config = defaultConfig()
+	e.coreBrokenReported = false
+
+	if e.configDir != "" {
+		e.vm.SetModuleField("rune", "config_dir", e.configDir)
+	}
+	return nil
+}
+
+// Close cleans up the VM.
+func (e *Engine) Close() {
+	e.host.TimerCancelAll()
+	e.vm.Close()
+}
+
+// SetConfigDir exposes the config directory to scripts as
+// rune.config_dir. Set as data, not generated source, so arbitrary
+// path characters cannot break or inject code.
+func (e *Engine) SetConfigDir(dir string) {
+	e.configDir = dir
+	e.vm.SetModuleField("rune", "config_dir", dir)
+}
+
+// ---------------------------------------------------------------------------
+// Execution
+// ---------------------------------------------------------------------------
+
+// DoString executes a raw string of Lua code.
+// The name parameter is used for stack traces.
+func (e *Engine) DoString(name, code string) error {
+	return e.guard(func() error { return e.vm.DoString(name, code) })
+}
+
+// DoFile executes a Lua file from the filesystem. The backend extends
+// the script search path so the file's local requires resolve.
+func (e *Engine) DoFile(path string) error {
+	resolved, err := paths.Resolve(path)
+	if err != nil {
+		return err
+	}
+	return e.guard(func() error { return e.vm.DoFile(resolved) })
 }
 
 // BeginExecution shares one watchdog deadline across a caller-owned sequence of
@@ -118,172 +176,9 @@ func (e *Engine) BeginExecution() func(error) error {
 	}
 }
 
-// quarantineRunaway disables the guarded callback the watchdog interrupted.
-// The interrupted entry could not run its own failure bookkeeping, so this
-// runs it under a fresh deadline of its own.
-func (e *Engine) quarantineRunaway() {
-	e.inLua = true
-	defer func() { e.inLua = false }()
-	if err := e.armWatchdog(); err != nil {
-		e.host.Print(text.Red("[Error] " + err.Error()))
-		return
-	}
-	_, found, err := e.callModule("rune", "_quarantine_runaway", 0)
-	if disarmErr := e.setDeadline(time.Time{}); err == nil {
-		err = disarmErr
-	}
-	if err != nil {
-		e.host.Print(text.Red("[Error] quarantine runaway script: " + err.Error()))
-	} else if !found {
-		e.reportCoreBroken()
-	}
-}
-
-// guard bounds a single Lua entry, reusing an enclosing execution scope.
-func (e *Engine) guard(fn func() error) (err error) {
-	finish := e.BeginExecution()
-	defer func() { err = finish(err) }()
-	if e.deadlineExceeded() {
-		return context.DeadlineExceeded
-	}
-	return fn()
-}
-
-// pauseWatchdog runs fn with the watchdog deadline detached, then arms
-// a fresh full deadline for the remainder of the Lua entry. Use it for
-// host calls that legitimately block on the user (e.g. an external
-// $EDITOR): time spent there is not runaway script time, and without
-// this the expired deadline would kill the calling handler the moment
-// it resumed.
-func (e *Engine) pauseWatchdog(fn func()) error {
-	if !e.inLua {
-		fn()
-		return nil
-	}
-	if err := e.setDeadline(time.Time{}); err != nil {
-		return err
-	}
-	fn()
-	return e.armWatchdog()
-}
-
-// armWatchdog gives the current Lua entry a full CallTimeout from now.
-func (e *Engine) armWatchdog() error {
-	return e.setDeadline(time.Now().Add(e.CallTimeout))
-}
-
-// setDeadline records and installs the watchdog deadline; zero disarms it.
-func (e *Engine) setDeadline(t time.Time) error {
-	e.deadline = t
-	if err := e.vm.SetDeadline(t); err != nil {
-		return fmt.Errorf("script watchdog: %w", err)
-	}
-	return nil
-}
-
-func (e *Engine) deadlineExceeded() bool {
-	return !e.deadline.IsZero() && !time.Now().Before(e.deadline)
-}
-
-// Init initializes (or re-initializes) the VM with fresh state. The
-// backend re-installs every registered module and type; loading
-// scripts is the caller's job.
-func (e *Engine) Init() error {
-	if err := e.vm.Init(); err != nil {
-		return err
-	}
-
-	e.host.TimerCancelAll()
-
-	e.layout = ui.DefaultLayoutTree()
-	e.config = defaultConfig()
-	e.coreBrokenReported = false
-
-	if e.configDir != "" {
-		e.vm.SetModuleField("rune", "config_dir", e.configDir)
-	}
-	return nil
-}
-
-// Close cleans up the VM.
-func (e *Engine) Close() {
-	e.host.TimerCancelAll()
-	e.vm.Close()
-}
-
-// OnTimer handles wake-up calls from Session by dispatching to the
-// Lua timer module, which owns the id -> callback mapping. Ids from a
-// previous VM generation (or cancelled mid-flight) are ignored there.
-func (e *Engine) OnTimer(id int) {
-	e.dispatch("timer callback", "rune.timer", "_fire", id)
-}
-
-// SetConfigDir exposes the config directory to scripts as
-// rune.config_dir. Set as data, not generated source, so arbitrary
-// path characters cannot break or inject code.
-func (e *Engine) SetConfigDir(dir string) {
-	e.configDir = dir
-	e.vm.SetModuleField("rune", "config_dir", dir)
-}
-
-// DoString executes a raw string of Lua code.
-// The name parameter is used for stack traces.
-func (e *Engine) DoString(name, code string) error {
-	return e.guard(func() error { return e.vm.DoString(name, code) })
-}
-
-// DoFile executes a Lua file from the filesystem. The backend extends
-// the script search path so the file's local requires resolve.
-func (e *Engine) DoFile(path string) error {
-	resolved, err := paths.Resolve(path)
-	if err != nil {
-		return err
-	}
-	return e.guard(func() error { return e.vm.DoFile(resolved) })
-}
-
-// dispatch calls a core module function under the watchdog and reports a
-// failure under label. A missing function (core unavailable) is ignored.
-func (e *Engine) dispatch(label, module, fn string, args ...any) {
-	if err := e.guard(func() error {
-		_, _, err := e.callModule(module, fn, 0, args...)
-		return err
-	}); err != nil {
-		e.reportError(label, err)
-	}
-}
-
-// callHooks dispatches through rune.hooks.call; found=false means the
-// hook system is unavailable (core failed to load or was clobbered).
-func (e *Engine) callHooks(nret int, args ...any) ([]callResult, bool, error) {
-	var results []callResult
-	var found bool
-	err := e.guard(func() error {
-		var callErr error
-		results, found, callErr = e.callModule("rune.hooks", "call", nret, args...)
-		return callErr
-	})
-	return results, found, err
-}
-
-// rewriteHook runs a rewriting hook chain and returns its final text, or
-// "", false when a handler hid it. A missing or failing core falls back to
-// fallback, shown.
-func (e *Engine) rewriteHook(hook, fallback string, args ...any) (string, bool) {
-	results, found, err := e.callHooks(2, append([]any{hook}, args...)...)
-	if !found {
-		e.reportCoreBroken()
-		return fallback, true
-	}
-	if err != nil {
-		e.reportError(hook+" dispatch", err)
-		return fallback, true
-	}
-	if results[1].False() {
-		return "", false
-	}
-	return results[0].String(), true
-}
+// ---------------------------------------------------------------------------
+// Hooks & dispatch
+// ---------------------------------------------------------------------------
 
 // OnEcho runs the echo hook. The core adds styling; user hooks may rewrite or
 // hide the result.
@@ -319,82 +214,202 @@ func (e *Engine) DiscardSpans() {
 	e.dispatch("span discard", "rune.trigger", "_discard_spans")
 }
 
-// OnGMCP dispatches a GMCP message to Lua: the raw JSON is decoded
-// into a Go tree so handlers receive a real Lua value, plus the
-// original raw text for anyone who wants it. Malformed JSON is
-// reported once and the message dropped - a broken server message
-// must not take anything else down.
-func (e *Engine) OnGMCP(pkg, raw string) {
-	var value any
-	if raw != "" {
-		decoded, err := decodeJSON(escapeRawJSONControlsInStrings(raw), gmcpJSON)
-		if err != nil {
-			e.reportError("gmcp "+pkg, fmt.Errorf("malformed JSON: %w", err))
-			return
-		}
-		value = decoded
-	}
-
-	e.dispatch("gmcp dispatch", "rune.gmcp", "_dispatch", pkg, script.Tree{V: value}, raw)
+// NotifyReady notifies Lua after scripts load and before staged settings and
+// UI state are applied.
+func (e *Engine) NotifyReady() {
+	e.notify("ready")
 }
 
-// escapeRawJSONControlsInStrings tolerates servers which put terminal control
-// bytes directly in JSON strings instead of encoding them. Aardwolf does this
-// with ANSI ESC bytes in colored Comm.Channel messages. Escaping them for the
-// decoder preserves the bytes in the decoded value; OnGMCP still passes the
-// original text to handlers as raw.
-//
-// Controls outside strings and controls following a JSON escape introducer are
-// left alone so otherwise malformed JSON remains malformed.
-func escapeRawJSONControlsInStrings(raw string) string {
-	const hex = "0123456789abcdef"
+// NotifyConnecting notifies Lua that a connection attempt has started.
+func (e *Engine) NotifyConnecting(address string) {
+	e.notify("connecting", address)
+}
 
-	inString := false
-	escaped := false
-	last := 0
-	var repaired strings.Builder
+// NotifyConnected notifies Lua that a connection has been established.
+func (e *Engine) NotifyConnected(address string) {
+	e.notify("connected", address)
+}
 
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if !inString {
-			if c == '"' {
-				inString = true
-			}
-			continue
-		}
+// NotifyDisconnecting notifies Lua before the current connection is closed.
+func (e *Engine) NotifyDisconnecting() {
+	e.notify("disconnecting")
+}
 
-		if escaped {
-			escaped = false
-			continue
-		}
-		switch {
-		case c == '\\':
-			escaped = true
-		case c == '"':
-			inString = false
-		case c < 0x20:
-			repaired.WriteString(raw[last:i])
-			repaired.WriteString(`\u00`)
-			repaired.WriteByte(hex[c>>4])
-			repaired.WriteByte(hex[c&0x0f])
-			last = i + 1
-		}
+// NotifyDisconnected notifies Lua after the current connection has closed.
+func (e *Engine) NotifyDisconnected() {
+	e.notify("disconnected")
+}
+
+// NotifyReloading notifies Lua before the scripting environment is rebuilt.
+func (e *Engine) NotifyReloading() {
+	e.notify("reloading")
+}
+
+// NotifyReloaded notifies Lua after the scripting environment has been rebuilt.
+func (e *Engine) NotifyReloaded() {
+	e.notify("reloaded")
+}
+
+// NotifyWindowSizeChanged notifies Lua that the terminal size changed.
+// The caller updates rune.state first so handlers see matching values.
+func (e *Engine) NotifyWindowSizeChanged(width, height int) {
+	e.notify("window_size_changed", width, height)
+}
+
+// NotifyDraftChanged notifies Lua that the input's current text changed.
+func (e *Engine) NotifyDraftChanged(text string) {
+	e.notify("input_changed", text)
+}
+
+// NotifyError reports an application error through Lua's error event.
+func (e *Engine) NotifyError(message string) {
+	e.notify("error", message)
+}
+
+// NotifyGMCPEnabled notifies Lua that GMCP became active on the current
+// connection.
+func (e *Engine) NotifyGMCPEnabled() {
+	e.notify("gmcp_enabled")
+}
+
+// ---------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------
+
+func (e *Engine) registerAPIs() {
+	// Data fields (not API): the client version, single-sourced from
+	// the version package so TTYPE/MNES and /version cannot drift, and
+	// the scripting engine this binary was built with.
+	e.vm.RegisterModule("rune", nil, map[string]any{
+		"version": version.Number,
+		"engine":  Backend(),
+	})
+
+	e.registerCoreFuncs()
+	e.registerTimerFuncs()
+	e.registerRegexFuncs()
+	e.registerJSONFuncs()
+	e.registerUIFuncs()
+	e.registerStateFuncs()
+	e.registerConfigFuncs()
+	e.registerHistoryFuncs()
+	e.registerInputFuncs()
+	e.registerStoreFuncs()
+	e.registerLogFuncs()
+	e.registerGMCPFuncs()
+	e.registerHTTPFuncs()
+}
+
+// ---------------------------------------------------------------------------
+// Watchdog
+// ---------------------------------------------------------------------------
+
+// guard bounds a single Lua entry, reusing an enclosing execution scope.
+func (e *Engine) guard(fn func() error) (err error) {
+	finish := e.BeginExecution()
+	defer func() { err = finish(err) }()
+	if e.deadlineExceeded() {
+		return context.DeadlineExceeded
 	}
+	return fn()
+}
 
-	if last == 0 {
-		return raw
+// armWatchdog gives the current Lua entry a full CallTimeout from now.
+func (e *Engine) armWatchdog() error {
+	return e.setDeadline(time.Now().Add(e.CallTimeout))
+}
+
+// setDeadline records and installs the watchdog deadline; zero disarms it.
+func (e *Engine) setDeadline(t time.Time) error {
+	e.deadline = t
+	if err := e.vm.SetDeadline(t); err != nil {
+		return fmt.Errorf("script watchdog: %w", err)
 	}
-	repaired.WriteString(raw[last:])
-	return repaired.String()
+	return nil
+}
+
+func (e *Engine) deadlineExceeded() bool {
+	return !e.deadline.IsZero() && !time.Now().Before(e.deadline)
+}
+
+// quarantineRunaway disables the guarded callback the watchdog interrupted.
+// The interrupted entry could not run its own failure bookkeeping, so this
+// runs it under a fresh deadline of its own.
+func (e *Engine) quarantineRunaway() {
+	e.inLua = true
+	defer func() { e.inLua = false }()
+	if err := e.armWatchdog(); err != nil {
+		e.host.Print(text.Red("[Error] " + err.Error()))
+		return
+	}
+	found, err := e.vm.CallModule("rune", "_quarantine_runaway", 0, nil, nil)
+	if disarmErr := e.setDeadline(time.Time{}); err == nil {
+		err = disarmErr
+	}
+	if err != nil {
+		e.host.Print(text.Red("[Error] quarantine runaway script: " + err.Error()))
+	} else if !found {
+		e.reportCoreBroken()
+	}
+}
+
+// pauseWatchdog runs fn with the watchdog deadline detached, then arms
+// a fresh full deadline for the remainder of the Lua entry. Use it for
+// host calls that legitimately block on the user (e.g. an external
+// $EDITOR): time spent there is not runaway script time, and without
+// this the expired deadline would kill the calling handler the moment
+// it resumed.
+func (e *Engine) pauseWatchdog(fn func()) error {
+	if !e.inLua {
+		fn()
+		return nil
+	}
+	if err := e.setDeadline(time.Time{}); err != nil {
+		return err
+	}
+	fn()
+	return e.armWatchdog()
+}
+
+// ---------------------------------------------------------------------------
+// Call helpers
+// ---------------------------------------------------------------------------
+
+// rewriteHook runs a rewriting hook chain and returns its final text, or
+// "", false when a handler hid it. A missing or failing core falls back to
+// fallback, shown.
+func (e *Engine) rewriteHook(hook, fallback string, args ...any) (string, bool) {
+	var out string
+	var show bool
+	found, err := e.callModule("rune.hooks", "_call", 2, append([]any{hook}, args...), func(vals []script.Value) error {
+		if vals[1].False() {
+			return nil
+		}
+		out, show = vals[0].String(), true
+		return nil
+	})
+	if !found {
+		e.reportCoreBroken()
+		return fallback, true
+	}
+	if err != nil {
+		e.reportError(hook+" dispatch", err)
+		return fallback, true
+	}
+	return out, show
+}
+
+// dispatch calls a core module function under the watchdog and reports a
+// failure under label. A missing function (core unavailable) is ignored.
+func (e *Engine) dispatch(label, module, fn string, args ...any) {
+	if _, err := e.callModule(module, fn, 0, args, nil); err != nil {
+		e.reportError(label, err)
+	}
 }
 
 // notify dispatches a fire-and-forget event through the Lua hook registry.
 func (e *Engine) notify(event string, args ...any) {
-	callArgs := make([]any, len(args)+1)
-	callArgs[0] = event
-	copy(callArgs[1:], args)
-
-	_, found, err := e.callHooks(0, callArgs...)
+	found, err := e.callModule("rune.hooks", "_call", 0, append([]any{event}, args...), nil)
 	if !found {
 		e.reportCoreBroken()
 		// Errors must never disappear, even with hooks broken.
@@ -412,35 +427,26 @@ func (e *Engine) notify(event string, args ...any) {
 	}
 }
 
-func (e *Engine) registerAPIs() {
-	// Data fields (not API): the client version, single-sourced from
-	// the version package so TTYPE/MNES and /version cannot drift, and
-	// the scripting engine this binary was built with.
-	e.vm.RegisterModule("rune", nil, map[string]any{
-		"version": version.Number,
-		"engine":  Backend(),
+// callModule invokes <module>.<fn> under the watchdog; found=false means the
+// module or function is unavailable (core failed to load or was clobbered).
+func (e *Engine) callModule(
+	module, fn string,
+	nret int,
+	args []any,
+	consume func([]script.Value) error,
+) (bool, error) {
+	var found bool
+	err := e.guard(func() error {
+		var callErr error
+		found, callErr = e.vm.CallModule(module, fn, nret, args, consume)
+		return callErr
 	})
-
-	registerLineType(e.vm)
-	e.registerCoreFuncs()
-	e.registerTimerFuncs()
-	e.registerRegexFuncs()
-	e.registerJSONFuncs()
-	e.registerUIFuncs()
-	e.registerStateFuncs()
-	e.registerConfigFuncs()
-	e.registerLayoutFuncs()
-	e.registerBindFuncs()
-	e.registerBarFuncs()
-	e.registerPickerFuncs()
-	e.registerHistoryFuncs()
-	e.registerInputFuncs()
-	e.registerSessionFuncs()
-	e.registerStoreFuncs()
-	e.registerLogFuncs()
-	e.registerGMCPFuncs()
-	e.registerHTTPFuncs()
+	return found, err
 }
+
+// ---------------------------------------------------------------------------
+// Error reporting
+// ---------------------------------------------------------------------------
 
 // reportError surfaces an engine-level error to the user through the
 // Lua "error" hook. Failures inside the error hook itself fall back to

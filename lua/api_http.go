@@ -2,6 +2,29 @@ package lua
 
 import "github.com/mmcdole/rune/script"
 
+// OnHTTPResult delivers a completed HTTP request into Lua
+// (rune.http._deliver). Exactly one of resp/errMsg is set. Called on
+// the session goroutine, like every other Go -> Lua entry.
+func (e *Engine) OnHTTPResult(id int, resp *HTTPResponse, errMsg string) {
+	var respArg any
+	var errArg any
+	if errMsg != "" {
+		errArg = errMsg
+	} else if resp != nil {
+		headers := make(map[string]any, len(resp.Headers))
+		for k, v := range resp.Headers {
+			headers[k] = v
+		}
+		respArg = script.Tree{V: map[string]any{
+			"status":  float64(resp.Status),
+			"body":    resp.Body,
+			"headers": headers,
+		}}
+	}
+
+	e.dispatch("http callback", "rune.http", "_deliver", id, respArg, errArg)
+}
+
 // registerHTTPFuncs registers rune._http.* primitives.
 //
 // Go assigns each request's id and performs it (off the session goroutine),
@@ -41,27 +64,4 @@ func (e *Engine) registerHTTPFuncs() {
 			return nil
 		},
 	}, nil)
-}
-
-// OnHTTPResult delivers a completed HTTP request into Lua
-// (rune.http._deliver). Exactly one of resp/errMsg is set. Called on
-// the session goroutine, like every other Go -> Lua entry.
-func (e *Engine) OnHTTPResult(id int, resp *HTTPResponse, errMsg string) {
-	var respArg any
-	var errArg any
-	if errMsg != "" {
-		errArg = errMsg
-	} else if resp != nil {
-		headers := make(map[string]any, len(resp.Headers))
-		for k, v := range resp.Headers {
-			headers[k] = v
-		}
-		respArg = script.Tree{V: map[string]any{
-			"status":  float64(resp.Status),
-			"body":    resp.Body,
-			"headers": headers,
-		}}
-	}
-
-	e.dispatch("http callback", "rune.http", "_deliver", id, respArg, errArg)
 }

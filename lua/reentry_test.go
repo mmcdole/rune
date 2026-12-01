@@ -52,18 +52,6 @@ func TestLoadCanReenterLuaAndReuseOuterExecution(t *testing.T) {
 	}
 }
 
-// connectReentryHost mirrors Session.Connect: rune.connect() synchronously
-// runs the connecting hook through the same engine before returning to the
-// script that requested the connection.
-type connectReentryHost struct {
-	*MockHost
-	engine *Engine
-}
-
-func (h *connectReentryHost) Connect(address string) {
-	h.engine.NotifyConnecting(address)
-}
-
 // TestConnectCanReenterLuaAndResume verifies the real Session call path:
 // Lua -> Go Connect -> Lua connecting hook -> outer Lua invocation. The nested
 // hook must run, and the outer script must resume after the host returns.
@@ -137,8 +125,8 @@ func TestReentryFailureUsesActiveFrame(t *testing.T) {
 		rune.hooks.on("error", function(message)
 			rune.send_raw("reported:" .. message)
 		end, {priority = 1})
-		local call = rune.hooks.call
-		rune.hooks.call = function(event, ...)
+		local call = rune.hooks._call
+		rune.hooks._call = function(event, ...)
 			if event == "connecting" then
 				error("nested hook failure")
 			end
@@ -179,6 +167,18 @@ func TestReentryFailureUsesActiveFrame(t *testing.T) {
 	) {
 		t.Fatalf("post-reentry execution = %q", got)
 	}
+}
+
+// connectReentryHost mirrors Session.Connect: rune.connect() synchronously
+// runs the connecting hook through the same engine before returning to the
+// script that requested the connection.
+type connectReentryHost struct {
+	*MockHost
+	engine *Engine
+}
+
+func (h *connectReentryHost) Connect(address string) {
+	h.engine.NotifyConnecting(address)
 }
 
 func newConnectReentryEngine(

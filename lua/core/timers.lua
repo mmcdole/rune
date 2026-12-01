@@ -23,11 +23,11 @@
 
 local gray = rune.style.gray
 
--- Go timer id -> callback. Go only schedules wake-ups; this module
--- owns dispatch, so all callback state dies with the VM on reload.
+-- Go timer id -> registry entry. Go only schedules wake-ups; this module
+-- owns dispatch, so all timer state dies with the VM on reload.
 local pending = {}
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "timer",
     on_remove = function(data)
         -- Stop the underlying Go timer when the entry goes away
@@ -65,52 +65,16 @@ local function create_timer(seconds, action, opts, repeating)
     handle.cancel = handle.remove -- :cancel() is intuitive for timers
     handle.remaining = remaining
 
-    local function callback()
-        -- Individual state AND group master switch
-        if not registry:active(data) then
-            -- The Go wake-up for a one-shot is spent: it can never
-            -- fire again, so remove the entry rather than leaving a
-            -- zombie in the registry that re-enabling cannot revive.
-            if not data.repeating then
-                handle:remove()
-            end
-            return
-        end
-
-        local ctx = {
-            name = data.name,
-            group = data.group,
-            type = "timer",
-        }
-        function ctx:remove()
-            handle:remove()
-        end
-
-        if type(data.action) == "function" then
-            registry:call(data, ctx)
-        elseif type(data.action) == "string" and data.action ~= "" then
-            rune.send(data.action)
-        end
-
-        -- Auto-remove one-shot timers after firing
-        if not data.repeating then
-            handle:remove()
-        end
-    end
-
-    if repeating then
-        data.timer_id = rune._timer.every(seconds)
-    else
-        data.timer_id = rune._timer.after(seconds)
-    end
-    pending[data.timer_id] = callback
+    local schedule = repeating and rune._timer.every or rune._timer.after
+    data.timer_id = schedule(seconds)
+    pending[data.timer_id] = data
 
     return handle
 end
 
 -- Public API
 
-rune.timer = registry:expose({})
+rune.timer = registry:expose()
 rune.timer.cancel = rune.timer.remove -- cancel is the natural verb for timers
 
 -- One-shot timer (fires once after delay)
@@ -136,12 +100,46 @@ end
 
 -- Dispatch
 
+local function fire_timer(data)
+    local handle = data._handle
+    -- Individual state AND group master switch
+    if not registry:active(data) then
+        -- The Go wake-up for a one-shot is spent: it can never
+        -- fire again, so remove the entry rather than leaving a
+        -- zombie in the registry that re-enabling cannot revive.
+        if not data.repeating then
+            handle:remove()
+        end
+        return
+    end
+
+    local ctx = {
+        name = data.name,
+        group = data.group,
+        type = "timer",
+    }
+    function ctx:remove()
+        handle:remove()
+    end
+
+    if type(data.action) == "function" then
+        registry:call(data, ctx)
+    elseif type(data.action) == "string" and data.action ~= "" then
+        rune.send(data.action)
+    end
+
+    -- Auto-remove one-shot timers after firing
+    if not data.repeating then
+        handle:remove()
+    end
+end
+
 -- INTERNAL: called by Go when a timer fires. Unknown ids - cancelled
 -- mid-flight, or scheduled by a previous VM generation - are ignored.
 function rune.timer._fire(id)
-    local callback = pending[id]
-    if callback then
-        callback()
+    local data = pending[id]
+    if data then
+        fire_timer(data)
     end
 end
 
@@ -149,7 +147,7 @@ end
 
 -- /timers - List all timers
 rune.command.add("timers", function()
-    rune.registry._print_list("Timers", rune.timer.list(), function(t)
+    rune._registry.print_list("Timers", rune.timer.list(), function(t)
         local timing = string.format("%s %.1fs (%.1fs left)", t.mode, t.seconds, t.remaining)
         local name = t.name and (" " .. gray("name:") .. t.name) or ""
         return string.format("%-12s %s %s%s", timing, gray("->"), t.value, name)

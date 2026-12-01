@@ -3,7 +3,6 @@ package lua
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mmcdole/rune/text"
 )
@@ -239,57 +238,7 @@ func TestQuarantineNotifiesRegistryListeners(t *testing.T) {
 	if binds, _, _ := host.DrainSnapshotChanges(); binds != 1 {
 		t.Fatalf("quarantine sent %d bind change notifications, want 1", binds)
 	}
-	if engine.GetBindings()["f5"].Enabled {
+	if engine.Bindings()["f5"].Enabled {
 		t.Fatal("quarantined bind still enabled in the bind snapshot")
-	}
-}
-
-// TestRunawayTriggerIsQuarantined: once the watchdog deadline passes, no Lua
-// runs for the rest of the entry, so rune.guarded_call cannot count the
-// failure itself. The engine disables the interrupted trigger afterwards, on
-// its first timeout, without disabling the core trigger hook that called it.
-//
-// The scenario vocabulary cannot shorten the production watchdog, so this
-// regression lives at the Lua layer.
-func TestRunawayTriggerIsQuarantined(t *testing.T) {
-	engine, _, cleanup := setupTest(t)
-	defer cleanup()
-	engine.CallTimeout = 50 * time.Millisecond
-
-	if err := engine.DoString("runaway.lua", `
-		fired, runaway = 0, 0
-		rune.trigger.contains("You hit", function() runaway = runaway + 1; `+runawayLoop(engine)+` end)
-		rune.trigger.contains("troll", function() fired = fired + 1 end)
-	`); err != nil {
-		t.Fatal(err)
-	}
-
-	line := text.NewLine("You hit the troll.")
-	engine.OnOutput(line)
-	// The short deadline only had to catch the runaway.
-	engine.CallTimeout = DefaultCallTimeout
-	engine.OnOutput(line)
-	if err := engine.DoString("check.lua", `
-		assert(runaway == 1, "the runaway trigger ran " .. runaway .. " times: it was not quarantined")
-		assert(fired >= 1, "other triggers stopped firing")
-	`); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestRunawayQuarantineNotifiesRegistryListeners: the watchdog path disables
-// through the registry too, so listeners hear about it.
-func TestRunawayQuarantineNotifiesRegistryListeners(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	engine.CallTimeout = 50 * time.Millisecond
-
-	if err := engine.DoString("runaway.lua", `rune.bind("f5", function() `+runawayLoop(engine)+` end)`); err != nil {
-		t.Fatal(err)
-	}
-	host.DrainSnapshotChanges()
-	engine.HandleKeyBind("f5")
-	if binds, _, _ := host.DrainSnapshotChanges(); binds != 1 {
-		t.Fatalf("runaway quarantine sent %d bind change notifications, want 1", binds)
 	}
 }

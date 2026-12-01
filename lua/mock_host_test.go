@@ -32,7 +32,6 @@ type MockHost struct {
 	PickerCalls     []ui.PickerOptions
 	SearchCalls     []ui.SearchOptions
 	ClipboardCalls  []string
-	ConfigChanges   int
 	BindsChanges    int
 	LayoutChanges   int
 	BarsChanges     int
@@ -69,14 +68,14 @@ type MockHost struct {
 	// HTTP capture (see Host.HTTPRequest)
 	HTTPCalls []MockHTTPCall
 
-	// Input line state (see Host.GetInput/SetInput); mirrors the real
-	// UI, where SetInput moves the cursor to the end of the text
+	// Input line state (see Host.InputGet/InputSet); mirrors the real
+	// UI, where InputSet moves the cursor to the end of the text
 	InputText   string
 	InputCursor int
 	InputMode   input.SubmissionMode
 
 	// Command history, oldest first.
-	HistoryEntries []input.Submission
+	History []input.Submission
 }
 
 // MockHTTPCall records one Host.HTTPRequest invocation.
@@ -177,6 +176,8 @@ func (m *MockHost) PaneClear(name string) {
 	m.PaneCalls = append(m.PaneCalls, struct{ Op, Name, Data string }{"clear", name, ""})
 }
 
+func (m *MockHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {}
+
 func (m *MockHost) OnBindsChange() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -193,36 +194,6 @@ func (m *MockHost) OnBarsChange() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.BarsChanges++
-}
-
-func (m *MockHost) OnConfigChange() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ConfigChanges++
-}
-
-// DrainConfigChanges returns and resets the config-change notification count.
-func (m *MockHost) DrainConfigChanges() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	changes := m.ConfigChanges
-	m.ConfigChanges = 0
-	return changes
-}
-
-// DrainSnapshotChanges returns and resets the binds, layout, and bars
-// stale-snapshot notification counts.
-func (m *MockHost) DrainSnapshotChanges() (binds, layout, bars int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	binds, layout, bars = m.BindsChanges, m.LayoutChanges, m.BarsChanges
-	m.BindsChanges, m.LayoutChanges, m.BarsChanges = 0, 0, 0
-	return binds, layout, bars
-}
-
-func (m *MockHost) DrainLayoutChanges() int {
-	_, layout, _ := m.DrainSnapshotChanges()
-	return layout
 }
 
 func (m *MockHost) ShowPicker(opts ui.PickerOptions) {
@@ -243,10 +214,22 @@ func (m *MockHost) ClipboardSet(text string) {
 	m.ClipboardCalls = append(m.ClipboardCalls, text)
 }
 
-func (m *MockHost) GetHistoryEntries() []input.Submission {
+func (m *MockHost) HistoryEntries() []input.Submission {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]input.Submission(nil), m.HistoryEntries...)
+	return append([]input.Submission(nil), m.History...)
+}
+
+func (m *MockHost) HistoryAdd(cmd string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Mirror the session's contract: skip empty and adjacent-duplicate
+	// entries, so Lua-layer tests observe real history semantics.
+	entry := input.Command(cmd)
+	if cmd == "" || (len(m.History) > 0 && m.History[len(m.History)-1] == entry) {
+		return
+	}
+	m.History = append(m.History, entry)
 }
 
 func (m *MockHost) StoreSet(key, rawJSON string) error {
@@ -274,18 +257,6 @@ func (m *MockHost) StoreDelete(key string) error {
 	defer m.mu.Unlock()
 	delete(m.StoreData, key)
 	return nil
-}
-
-func (m *MockHost) AddToHistory(cmd string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// Mirror the session's contract: skip empty and adjacent-duplicate
-	// entries, so Lua-layer tests observe real history semantics.
-	entry := input.Command(cmd)
-	if cmd == "" || (len(m.HistoryEntries) > 0 && m.HistoryEntries[len(m.HistoryEntries)-1] == entry) {
-		return
-	}
-	m.HistoryEntries = append(m.HistoryEntries, entry)
 }
 
 func (m *MockHost) LogStart(path string) (string, error) {
@@ -326,13 +297,13 @@ func (m *MockHost) HTTPRequest(id int, req HTTPRequest) {
 	m.HTTPCalls = append(m.HTTPCalls, MockHTTPCall{ID: id, Req: req})
 }
 
-func (m *MockHost) GetInput() string {
+func (m *MockHost) InputGet() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.InputText
 }
 
-func (m *MockHost) SetInput(text string) {
+func (m *MockHost) InputSet(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.InputText = text
@@ -347,7 +318,7 @@ func (m *MockHost) SetInput(text string) {
 	}
 }
 
-func (m *MockHost) SetInputSubmission(submission input.Submission) {
+func (m *MockHost) InputSetSubmission(submission input.Submission) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.InputText = submission.Text
@@ -373,8 +344,6 @@ func (m *MockHost) OpenEditor(initial string) (string, bool) {
 	}
 	return "", false
 }
-
-func (m *MockHost) ScrollPane(name string, op ui.PaneScrollOp, lines int) {}
 
 func (m *MockHost) TimerAfter(d time.Duration) int {
 	m.mu.Lock()
@@ -446,27 +415,42 @@ func (m *MockHost) DrainScheduledTimers() []struct {
 	return timers
 }
 
+// DrainSnapshotChanges returns and resets the binds, layout, and bars
+// stale-snapshot notification counts.
+func (m *MockHost) DrainSnapshotChanges() (binds, layout, bars int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	binds, layout, bars = m.BindsChanges, m.LayoutChanges, m.BarsChanges
+	m.BindsChanges, m.LayoutChanges, m.BarsChanges = 0, 0, 0
+	return binds, layout, bars
+}
+
+func (m *MockHost) DrainLayoutChanges() int {
+	_, layout, _ := m.DrainSnapshotChanges()
+	return layout
+}
+
 func TestMockSetInputUsesVerbatimAdmissionAndStickyReset(t *testing.T) {
 	host := NewMockHost()
 
 	for _, value := range []string{"one\ntwo", "safe\x1b[31m", "left\u202eright"} {
-		host.SetInputSubmission(input.Command("seed"))
-		host.SetInput(value)
+		host.InputSetSubmission(input.Command("seed"))
+		host.InputSet(value)
 		if host.InputMode != input.ModeVerbatim {
-			t.Fatalf("SetInput(%q) mode = %s, want verbatim", value, host.InputMode)
+			t.Fatalf("InputSet(%q) mode = %s, want verbatim", value, host.InputMode)
 		}
 	}
 
-	host.SetInput("plain; /quit")
-	if got := host.GetInput(); got != "plain; /quit" {
+	host.InputSet("plain; /quit")
+	if got := host.InputGet(); got != "plain; /quit" {
 		t.Fatalf("sticky input = %q, want %q", got, "plain; /quit")
 	}
 	if host.InputMode != input.ModeVerbatim {
 		t.Fatalf("plain replacement mode = %s, want sticky verbatim", host.InputMode)
 	}
 
-	host.SetInput("")
-	if got := host.GetInput(); got != "" {
+	host.InputSet("")
+	if got := host.InputGet(); got != "" {
 		t.Fatalf("cleared input = %q, want empty", got)
 	}
 	if host.InputMode != input.ModeCommand {

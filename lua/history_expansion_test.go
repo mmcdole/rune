@@ -50,7 +50,7 @@ func TestHistoryExpansionKeepsAdjacentSeparatorsSeparate(t *testing.T) {
 			engine, host, cleanup := setupTest(t)
 			defer cleanup()
 
-			host.HistoryEntries = []input.Submission{input.Command(test.stored)}
+			host.History = []input.Submission{input.Command(test.stored)}
 			commitAndDispatchTestCommand(t, engine, host, test.text)
 			assertCommands(t, host, test.want)
 			// The rewritten history entry must also be safe to replay.
@@ -72,43 +72,11 @@ func TestHistoryReplaysSingleCommandRepeatsWithLiteralBraces(t *testing.T) {
 	assertHistory(t, host, "#2 say {one;;two}")
 }
 
-// commitAndDispatchTestCommand drives a single input line without local echo.
-// A literal false consumes the line before history and command processing.
-func commitAndDispatchTestCommand(t *testing.T, engine *Engine, host *MockHost, text string) bool {
-	t.Helper()
-	effective, proceed := processTestLine(engine, input.Line{Text: text, Mode: input.ModeCommand})
-	if !proceed {
-		return false
-	}
-	if err := engine.ExecuteInputLine(effective, false); err != nil {
-		t.Fatal(err)
-	}
-	host.AddToHistory(effective.Text)
-	return true
-}
-
-func assertHistory(t *testing.T, host *MockHost, want ...string) {
-	t.Helper()
-	entries := host.GetHistoryEntries()
-	got := make([]string, len(entries))
-	for i, entry := range entries {
-		got[i] = entry.Text
-	}
-	if len(got) != len(want) {
-		t.Fatalf("history: expected %q, got %q", want, got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("history: expected %q, got %q", want, got)
-		}
-	}
-}
-
 func TestHistoryExpansionPreservesStoredSurroundingWhitespace(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
-	host.HistoryEntries = []input.Submission{input.Command("  kill rat  ")}
+	host.History = []input.Submission{input.Command("  kill rat  ")}
 	effective, proceed := processTestLine(engine, input.Line{Text: "!ki", Mode: input.ModeCommand})
 	if !proceed || effective.Text != "  kill rat  " {
 		t.Fatalf("submit = (%q, %v), want exact stored command", effective.Text, proceed)
@@ -119,7 +87,7 @@ func TestHistoryExpansionSkipsWhitespaceOnlyHistory(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("north"),
 		input.Command("   "),
 	}
@@ -312,7 +280,7 @@ func TestHistoryExpansionUsesConfiguredCharacterLiterally(t *testing.T) {
 			if err := engine.DoString("history character", test.setup); err != nil {
 				t.Fatal(err)
 			}
-			host.HistoryEntries = []input.Submission{
+			host.History = []input.Submission{
 				input.Command("look"),
 				input.Command("north"),
 			}
@@ -359,7 +327,7 @@ func TestEmptyHistoryCharacterDisablesExpansion(t *testing.T) {
 		`rune.config.set("history_character", "")`); err != nil {
 		t.Fatal(err)
 	}
-	host.HistoryEntries = []input.Submission{input.Command("north")}
+	host.History = []input.Submission{input.Command("north")}
 
 	commitAndDispatchTestCommand(t, engine, host, "!")
 
@@ -376,7 +344,7 @@ func TestHistoryExpansionFiltersStoredEntriesByCurrentCharacter(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("look"),
 		input.Command("!old"),
 		input.Command("^staged"),
@@ -409,7 +377,7 @@ func TestCommandSeparatorTakesPrecedenceOverDoubledHistoryCharacter(t *testing.T
 		`rune.config.set("command_separator", "!!")`); err != nil {
 		t.Fatal(err)
 	}
-	host.HistoryEntries = []input.Submission{input.Command("look")}
+	host.History = []input.Submission{input.Command("look")}
 
 	effective, proceed := processTestLine(engine, input.Line{Text: "!!", Mode: input.ModeCommand})
 	if !proceed || effective.Text != "!!" {
@@ -423,7 +391,7 @@ func TestBangSkipsIneligibleStructuredHistory(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
-	host.HistoryEntries = []input.Submission{
+	host.History = []input.Submission{
 		input.Command("kill rat"),
 		input.Verbatim("kill verbatim"),
 		input.Command("/kill local"),
@@ -478,7 +446,7 @@ func TestBangDoesNotExpandInsideSlashSubmission(t *testing.T) {
 func TestHistoryExpansionPrecedesEveryInputHook(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{input.Command("kill goblin")}
+	host.History = []input.Submission{input.Command("kill goblin")}
 	assertLua(t, engine, `
         seen = {}
         rune.hooks.on("input", function(text)
@@ -500,7 +468,7 @@ func TestHistoryExpansionPrecedesEveryInputHook(t *testing.T) {
 func TestInputRewriteDoesNotReenterHistoryExpansion(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
-	host.HistoryEntries = []input.Submission{input.Command("north")}
+	host.History = []input.Submission{input.Command("north")}
 	assertLua(t, engine, `
         rune.hooks.on("input", function() return "!!" end, {priority = -100})
     `)
@@ -573,4 +541,36 @@ func TestVerbatimBangIsLiteral(t *testing.T) {
 	engine.ExecuteInputLine(effective, false)
 
 	assertCommands(t, host, []string{"!"})
+}
+
+// commitAndDispatchTestCommand drives a single input line without local echo.
+// A literal false consumes the line before history and command processing.
+func commitAndDispatchTestCommand(t *testing.T, engine *Engine, host *MockHost, text string) bool {
+	t.Helper()
+	effective, proceed := processTestLine(engine, input.Line{Text: text, Mode: input.ModeCommand})
+	if !proceed {
+		return false
+	}
+	if err := engine.ExecuteInputLine(effective, false); err != nil {
+		t.Fatal(err)
+	}
+	host.HistoryAdd(effective.Text)
+	return true
+}
+
+func assertHistory(t *testing.T, host *MockHost, want ...string) {
+	t.Helper()
+	entries := host.HistoryEntries()
+	got := make([]string, len(entries))
+	for i, entry := range entries {
+		got[i] = entry.Text
+	}
+	if len(got) != len(want) {
+		t.Fatalf("history: expected %q, got %q", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("history: expected %q, got %q", want, got)
+		}
+	}
 }

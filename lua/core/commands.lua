@@ -18,7 +18,7 @@
 
 local green, red, yellow, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.gray
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "command",
     label = function(data)
         return 'Command "/' .. data.name .. '"' ..
@@ -26,21 +26,21 @@ local registry = rune.registry.new{
     end,
 }
 
-rune.command = registry:expose({})
+rune.command = registry:expose()
 
 -- Add a slash command. Returns its handle.
 function rune.command.add(name, handler, description, opts)
     if type(name) ~= "string" then
-        error("rune.command.add: name must be a string", 2)
+        rune._raise("rune.command.add: name must be a string")
     end
     if name == "" or name:find("%s") then
-        error("rune.command.add: name must be a non-empty single word", 2)
+        rune._raise("rune.command.add: name must be a non-empty single word")
     end
     if type(handler) ~= "function" then
-        error("rune.command.add: handler must be a function", 2)
+        rune._raise("rune.command.add: handler must be a function")
     end
     if description ~= nil and type(description) ~= "string" then
-        error("rune.command.add: description must be a string", 2)
+        rune._raise("rune.command.add: description must be a string")
     end
     return registry:add({
         name = name,
@@ -62,7 +62,7 @@ end
 -- INTERNAL: run a command protected (called by the input dispatcher).
 -- Returns true if the name was a known command, even when it is
 -- disabled or its handler failed - the input is consumed either way.
-function rune.command.dispatch(name, args)
+function rune.command._dispatch(name, args)
     local data = registry:entry(name)
     if not data then
         return false
@@ -121,7 +121,7 @@ end, "Execute Lua code")
 
 -- /groups - List all groups and their enabled state
 rune.command.add("groups", function()
-    rune.registry._print_list("Groups", rune.group.list(), function(g)
+    rune._registry.print_list("Groups", rune.group.list(), function(g)
         return g.name
     end)
 end, "List all groups")

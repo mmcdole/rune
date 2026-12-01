@@ -41,7 +41,11 @@ local yellow, gray = rune.style.yellow, rune.style.gray
 -- active flags when it has moved.
 local changes = 0
 
-local registry = rune.registry.new{
+-- Open spans: data table ref -> {lines, pieces, matches}. Module
+-- state, so /reload drops any in-progress span with the VM.
+local open = {}
+
+local registry = rune._registry.new{
     kind = "trigger",
     options = {
         priority = "number",
@@ -55,14 +59,33 @@ local registry = rune.registry.new{
     on_change = function() changes = changes + 1 end,
 }
 
--- Match modes
-local MODE_EXACT = "exact"
-local MODE_STARTS = "starts"
-local MODE_CONTAINS = "contains"
-local MODE_REGEX = "regex"
-
-local ON_OUTPUT = "output"
-local ON_PROMPT = "prompt"
+local function parse_span(span_opt, on, api)
+    if span_opt == nil then
+        return nil
+    end
+    if on ~= "output" then
+        rune._raise(api .. ': span requires on = "output"')
+    end
+    local to = span_opt.to
+    if to ~= nil then
+        if type(to) ~= "string" then
+            rune._raise(api .. ": span.to must be a string pattern")
+        end
+        local ok, err = rune.regex.validate(to)
+        if not ok then
+            rune._raise(api .. ": invalid span.to pattern '" .. tostring(to) .. "': " .. tostring(err))
+        end
+    end
+    local max = span_opt.max
+    if max == nil then
+        max = 8
+    elseif type(max) ~= "number" or max < 1 or max % 1 ~= 0 then
+        rune._raise(api .. ": span.max must be an integer >= 1")
+    end
+    -- Copy, so callers mutating their opts table later can't skew
+    -- an already-registered trigger.
+    return { to = to, raw = not not span_opt.raw, max = max }
+end
 
 -- Create a trigger (internal)
 local function create_trigger(pattern, action, opts, mode)
@@ -70,7 +93,7 @@ local function create_trigger(pattern, action, opts, mode)
     if type(pattern) ~= "string" then
         rune._raise(api .. ": pattern must be a string")
     end
-    if mode == MODE_REGEX then
+    if mode == "regex" then
         local ok, err = rune.regex.validate(pattern)
         if not ok then
             rune._raise(api .. ": invalid pattern '" .. pattern .. "': " .. tostring(err))
@@ -80,49 +103,15 @@ local function create_trigger(pattern, action, opts, mode)
     if action_type ~= "function" and action_type ~= "string" and action ~= nil then
         rune._raise(api .. ": action must be a function, string, or nil")
     end
-    if opts ~= nil and type(opts) ~= "table" then
-        rune._raise(api .. ": opts must be a table")
-    end
-    opts = opts or {}
+    local source
+    opts, source = registry:validate_options(opts, api)
 
-    local on = opts.on
-    if on == nil then
-        on = ON_OUTPUT
-    end
-    if type(on) ~= "string" or
-            (on ~= ON_OUTPUT and on ~= ON_PROMPT) then
+    local on = opts.on or "output"
+    if on ~= "output" and on ~= "prompt" then
         rune._raise(api .. ': on must be "output" or "prompt"')
     end
 
-    if opts.span ~= nil and on ~= ON_OUTPUT then
-        rune._raise(api .. ': span requires on = "output"')
-    end
-
-    local span = nil
-    if opts.span ~= nil then
-        if type(opts.span) ~= "table" then
-            rune._raise(api .. ": span must be a table")
-        end
-        local to = opts.span.to
-        if to ~= nil then
-            if type(to) ~= "string" then
-                rune._raise(api .. ": span.to must be a string pattern")
-            end
-            local ok, err = rune.regex.validate(to)
-            if not ok then
-                rune._raise(api .. ": invalid span.to pattern '" .. tostring(to) .. "': " .. tostring(err))
-            end
-        end
-        local max = opts.span.max
-        if max == nil then
-            max = 8
-        elseif type(max) ~= "number" or max < 1 or max % 1 ~= 0 then
-            rune._raise(api .. ": span.max must be an integer >= 1")
-        end
-        -- Copy, so callers mutating their opts table later can't skew
-        -- an already-registered trigger.
-        span = { to = to, raw = not not opts.span.raw, max = max }
-    end
+    local span = parse_span(opts.span, on, api)
 
     return registry:add({
         pattern = pattern,
@@ -132,33 +121,33 @@ local function create_trigger(pattern, action, opts, mode)
         raw = opts.raw or false,
         on = on,
         span = span,
-    }, opts, api)
+    }, opts, api, source)
 end
 
 -- Public API
 
-rune.trigger = registry:expose({})
+rune.trigger = registry:expose()
 
 -- Exact line match (literal, whole line)
 function rune.trigger.exact(line, action, opts)
-    return create_trigger(line, action, opts, MODE_EXACT)
+    return create_trigger(line, action, opts, "exact")
 end
 
 -- Prefix match (literal, line starts with)
 function rune.trigger.starts(prefix, action, opts)
-    return create_trigger(prefix, action, opts, MODE_STARTS)
+    return create_trigger(prefix, action, opts, "starts")
 end
 
 -- Substring match (literal, line contains)
 function rune.trigger.contains(substring, action, opts)
-    return create_trigger(substring, action, opts, MODE_CONTAINS)
+    return create_trigger(substring, action, opts, "contains")
 end
 
 -- Go regexp match
 -- Raises on an invalid pattern so typos fail loudly at registration,
 -- with the caller's file:line, instead of never firing.
 function rune.trigger.regex(pattern, action, opts)
-    return create_trigger(pattern, action, opts, MODE_REGEX)
+    return create_trigger(pattern, action, opts, "regex")
 end
 
 -- List all triggers - returns array of {match, value, mode, name, enabled, ...}
@@ -228,18 +217,6 @@ local function trim(s)
     return (s:gsub("%s+$", ""))
 end
 
--- Open spans: data table ref -> {lines, pieces, matches}. Module
--- state, so /reload drops any in-progress span with the VM.
-local open = {}
-
-local function drop_inactive_spans()
-    for data in pairs(open) do
-        if not registry:active(data) then
-            open[data] = nil
-        end
-    end
-end
-
 local function trigger_context(data, matches, line)
     return {
         line = line, -- Line object with :raw() and :clean()
@@ -251,7 +228,8 @@ local function trigger_context(data, matches, line)
 end
 
 -- Run one trigger action with context prepared by its caller. Returns whether
--- the line is gagged and the action's rewrite, if any.
+-- the line is gagged and the action's rewrite, if any. A once-trigger is
+-- queued in to_remove and removed after the line.
 local function fire_trigger(data, matches, ctx, to_remove)
     local gagged = data.gag
     local replacement = nil
@@ -267,7 +245,7 @@ local function fire_trigger(data, matches, ctx, to_remove)
                 end
             end
         elseif type(data.action) == "string" and data.action ~= "" then
-            rune.send(rune.substitute_captures(data.action, matches))
+            rune.send(rune._substitute_captures(data.action, matches))
         end
     end
 
@@ -275,6 +253,17 @@ local function fire_trigger(data, matches, ctx, to_remove)
         to_remove[#to_remove + 1] = data._handle
     end
     return gagged, replacement
+end
+
+-- Inactive spans are dropped on the next output line or flush rather than
+-- eagerly in on_change, so toggling a trigger/group off and back on between
+-- lines preserves its in-progress capture.
+local function drop_inactive_spans()
+    for data in pairs(open) do
+        if not registry:active(data) then
+            open[data] = nil
+        end
+    end
 end
 
 -- Fire a complete or explicitly closed span. Its lines have already passed
@@ -318,7 +307,7 @@ function rune.trigger._discard_spans()
 end
 
 local function new_span(data, matches, line, clean_line)
-    local piece = (data.mode == MODE_REGEX and #matches > 0)
+    local piece = (data.mode == "regex" and #matches > 0)
         and matches[#matches] or clean_line
     local span_state = { lines = { line }, pieces = {}, matches = matches }
     piece = trim(piece)
@@ -344,33 +333,66 @@ local function span_ends(data, span_state, raw_line, clean_line)
     return #span_state.lines >= sp.max
 end
 
+-- Advance one span trigger for this line. Returns whether the line was gagged.
+local function advance_span(data, matches, line, raw_line, clean_line, to_remove)
+    local span_state = open[data]
+    if span_state and matches then
+        -- New header mid-span: flush the previous message, then start a new
+        -- one from this line if the action left this trigger active.
+        open[data] = nil
+        fire_span(data, span_state, to_remove)
+        span_state = nil
+        if not data.once and registry:active(data) then
+            span_state = new_span(data, matches, line, clean_line)
+        end
+    elseif span_state then
+        add_span_line(span_state, line, clean_line)
+    else
+        span_state = new_span(data, matches, line, clean_line)
+    end
+    if not span_state then
+        return false
+    end
+    if span_ends(data, span_state, raw_line, clean_line) then
+        open[data] = nil
+        fire_span(data, span_state, to_remove)
+    else
+        open[data] = span_state
+    end
+    return data.gag
+end
+
 -- Positions in `pass` to visit at or after `from`, ascending: every match,
--- plus every open span, which also collects the lines that do not match it.
--- Returns the positions and a map from matching position to captures.
-local function output_visits(pass, from, positions, captures)
+-- plus (on output passes) every open span, which also collects the lines
+-- that do not match it. Returns the positions and a map from position to captures.
+local function visits(pass, from, positions, captures, include_spans)
     local order, matches_at = {}, {}
-    for i, pos in ipairs(positions or {}) do
+    for i, pos in ipairs(positions or NONE) do
         order[i] = pos
         matches_at[pos] = captures[i]
     end
-    local merged = false
-    for data in pairs(open) do
-        local pos = pass.position[data]
-        if pos and pos >= from and not matches_at[pos] then
-            order[#order + 1] = pos
-            merged = true
+    if include_spans then
+        local merged = false
+        for data in pairs(open) do
+            local pos = pass.position[data]
+            if pos and pos >= from and not matches_at[pos] then
+                order[#order + 1] = pos
+                merged = true
+            end
         end
-    end
-    if merged then
-        table.sort(order)
+        if merged then
+            table.sort(order)
+        end
     end
     return order, matches_at
 end
 
 -- Run one pass over a line. Output lines also advance spans; a prompt update
--- leaves span state alone, and prompt triggers cannot span.
+-- leaves span state alone, and prompt triggers cannot span. Returns false
+-- when gagged, or the final raw line otherwise.
 local function process(on, line, confirmed)
-    if on == ON_OUTPUT then
+    local is_output = on == "output"
+    if is_output and next(open) ~= nil then
         drop_inactive_spans()
     end
 
@@ -379,17 +401,17 @@ local function process(on, line, confirmed)
     -- triggers must not perturb it (removals are still honored via active()).
     local pass = current_pass(on)
     if not pass.matcher then
-        return raw_line, true
+        return raw_line
     end
     local clean_line = line:clean()
     local positions, captures = pass.matcher:match(clean_line, raw_line, 1)
-    if not positions and next(open) == nil then
-        return raw_line, true
+    if not positions and (not is_output or next(open) == nil) then
+        return raw_line
     end
 
     local gagged = false
     local to_remove = {}
-    local order, matches_at = output_visits(pass, 1, positions, captures)
+    local order, matches_at = visits(pass, 1, positions, captures, is_output)
     local k = 1
     while k <= #order do
         local pos = order[k]
@@ -398,33 +420,9 @@ local function process(on, line, confirmed)
         if registry:active(data) then
             local matches = matches_at[pos]
             local replacement
-            if open[data] or (matches and data.span) then
-                local span_state = open[data]
-                if span_state and matches then
-                    -- New header mid-span: flush the previous message, then
-                    -- start a new one from this line if the action left this
-                    -- reusable trigger active.
-                    open[data] = nil
-                    fire_span(data, span_state, to_remove)
-                    span_state = nil
-                    if not data.once and registry:active(data) then
-                        span_state = new_span(data, matches, line, clean_line)
-                    end
-                elseif span_state then
-                    add_span_line(span_state, line, clean_line)
-                else
-                    span_state = new_span(data, matches, line, clean_line)
-                end
-                if span_state then
-                    if data.gag then
-                        gagged = true
-                    end
-                    if span_ends(data, span_state, raw_line, clean_line) then
-                        open[data] = nil
-                        fire_span(data, span_state, to_remove)
-                    else
-                        open[data] = span_state
-                    end
+            if is_output and (open[data] or (matches and data.span)) then
+                if advance_span(data, matches, line, raw_line, clean_line, to_remove) then
+                    gagged = true
                 end
             elseif matches then
                 local ctx = trigger_context(data, matches, line)
@@ -444,8 +442,8 @@ local function process(on, line, confirmed)
                 -- Later triggers see rewrites and enables/disables from
                 -- earlier actions, so the rest of the pass is matched again.
                 sync(pass)
-                order, matches_at = output_visits(pass, pos + 1,
-                    pass.matcher:match(clean_line, raw_line, pos + 1))
+                local next_pos, next_caps = pass.matcher:match(clean_line, raw_line, pos + 1)
+                order, matches_at = visits(pass, pos + 1, next_pos, next_caps, is_output)
                 k = 1
             end
         end
@@ -453,46 +451,28 @@ local function process(on, line, confirmed)
 
     remove_once_triggers(to_remove)
     if gagged then
-        return "", false
+        return false
     end
-    return raw_line, true
-end
-
--- Process one complete line, including output triggers and spans.
-function rune.trigger._process_output(line)
-    return process(ON_OUTPUT, line)
-end
-
--- Process one prompt overlay update. confirmed reaches each action's ctx.
-function rune.trigger._process_prompt(line, confirmed)
-    return process(ON_PROMPT, line, confirmed)
+    return raw_line
 end
 
 -- Defaults
 
 -- Every output line runs through the triggers at priority 100.
 rune.hooks.on("output", function(line)
-    local modified, show = rune.trigger._process_output(line)
-    if not show then
-        return false
-    end
-    return modified
+    return process("output", line)
 end, { name = "_trigger-output", priority = 100 })
 
 -- Prompt triggers opt into partial lines, which may repeat as they grow.
 rune.hooks.on("prompt", function(line, confirmed)
-    local modified, show = rune.trigger._process_prompt(line, confirmed)
-    if not show then
-        return false
-    end
-    return modified
+    return process("prompt", line, confirmed)
 end, { name = "_trigger-prompt", priority = 100 })
 
 -- /triggers - List all triggers
 rune.command.add("triggers", function()
-    rune.registry._print_list("Triggers", rune.trigger.list(), function(t)
+    rune._registry.print_list("Triggers", rune.trigger.list(), function(t)
         local name = t.name and (" " .. gray("name:") .. t.name) or ""
-        local flags = rune.registry._flags(t.gag and "gag", t.once and "once", t.raw and "raw",
+        local flags = rune._registry.flags(t.gag and "gag", t.once and "once", t.raw and "raw",
             t.span and "span", t.on == "prompt" and "on:prompt")
         return string.format("%-8s %s %s %s%s%s", t.mode, yellow('"' .. t.match .. '"'),
             gray("->"), t.value, name, flags)
@@ -508,9 +488,9 @@ rune.command.add("test", function(args)
 
     rune.echo("[Test Input] " .. args)
 
-    local modified, show = rune.trigger._process_output(rune.line.new(args))
-    if show and modified ~= "" then
-        rune.echo("[Test Output] " .. modified)
+    local result = process("output", rune.line.new(args))
+    if result and result ~= "" then
+        rune.echo("[Test Output] " .. result)
     else
         rune.echo("[Test Output] (gagged)")
     end

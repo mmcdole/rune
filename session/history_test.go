@@ -11,9 +11,9 @@ func TestHistoryDedupAndTrim(t *testing.T) {
 	s.historyLimit = 3
 
 	for _, cmd := range []string{"a", "a", "b", "", "c", "d"} {
-		s.AddToHistory(cmd)
+		s.HistoryAdd(cmd)
 	}
-	got := s.GetHistoryEntries()
+	got := s.HistoryEntries()
 	want := []input.Submission{input.Command("b"), input.Command("c"), input.Command("d")}
 	if len(got) != len(want) {
 		t.Fatalf("history = %v, want %v", got, want)
@@ -44,7 +44,7 @@ func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 		input.Verbatim("same"),
 		input.Command("next"),
 	}
-	got := s.GetHistoryEntries()
+	got := s.HistoryEntries()
 	if len(got) != len(want) {
 		t.Fatalf("structured history = %+v, want %+v", got, want)
 	}
@@ -56,7 +56,7 @@ func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 
 	// Callers receive a copy, not Session's canonical backing slice.
 	got[0] = input.Command("mutated")
-	if s.GetHistoryEntries()[0].Text != "same" {
+	if s.HistoryEntries()[0].Text != "same" {
 		t.Fatal("GetHistoryEntries exposed mutable Session storage")
 	}
 }

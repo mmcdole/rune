@@ -2,13 +2,7 @@ package session
 
 import (
 	"github.com/mmcdole/rune/input"
-	"github.com/mmcdole/rune/ui"
 )
-
-// OnConfigChange implements lua.Host.
-func (s *Session) OnConfigChange() {
-	s.configDirty = true
-}
 
 // OnBindsChange implements lua.Host.
 func (s *Session) OnBindsChange() {
@@ -38,17 +32,14 @@ func (s *Session) publishClientState() {
 // before its push: a bar renderer that marks a snapshot stale again leaves
 // that change for the next event instead of looping here.
 func (s *Session) flushPresentation() {
-	if s.configDirty {
-		s.configDirty = false
-		s.pushConfig()
-	}
+	s.pushConfig()
 	if s.bindsDirty {
 		s.bindsDirty = false
 		s.pushBinds()
 	}
 	if s.layoutDirty {
 		s.layoutDirty = false
-		s.ui.UpdateLayout(s.engine.GetLayout())
+		s.ui.UpdateLayout(s.engine.Layout())
 	}
 	if s.barsDirty {
 		s.barsDirty = false
@@ -60,8 +51,7 @@ func (s *Session) flushPresentation() {
 // UI has. Settings only Session reads, such as the command separator, never
 // reach the UI.
 func (s *Session) pushConfig() {
-	config := s.engine.Config()
-	next := ui.Config{KeepInput: config.KeepInput, Numpad: config.Numpad, Mouse: config.Mouse}
+	next := s.engine.Config()
 	if next == s.uiConfig {
 		return
 	}
@@ -72,7 +62,7 @@ func (s *Session) pushConfig() {
 // pushBinds publishes the bind snapshot, falling back to Go's recovery
 // defaults when the Lua bind module is unavailable.
 func (s *Session) pushBinds() {
-	bindings := s.engine.GetBindings()
+	bindings := s.engine.Bindings()
 	if bindings == nil {
 		bindings = input.DefaultBindings()
 	}

@@ -24,24 +24,27 @@
 
 local green, red, yellow, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.gray
 
-rune.gmcp = {}
-
 local subscriptions = {} -- package -> version (what Core.Supports.Set sends)
 
--- Core.Supports.Set replaces the server-side set wholesale, so send
--- the full list every time.
-local function send_supports()
+local function subscription_list()
     local list = {}
     for package, version in pairs(subscriptions) do
         list[#list + 1] = package .. " " .. version
     end
     table.sort(list)
+    return list
+end
+
+-- Core.Supports.Set replaces the server-side set wholesale, so send
+-- the full list every time.
+local function send_supports()
+    local list = subscription_list()
     if #list > 0 then
         rune._gmcp.send("Core.Supports.Set", list)
     end
 end
 
-local registry = rune.registry.new{
+local registry = rune._registry.new{
     kind = "gmcp",
     options = { priority = "number" },
     index_by = "package",
@@ -56,6 +59,8 @@ local registry = rune.registry.new{
 local by_package = registry.indexed
 local no_handlers = {}
 
+rune.gmcp = registry:expose()
+
 -- Attach a handler to a GMCP package (exact match, case-insensitive).
 -- handler receives (data, package): data is the decoded JSON value
 -- (table/string/number/boolean, or nil when the message had no body),
@@ -64,18 +69,16 @@ local no_handlers = {}
 -- Returns a handle with :enable/:disable/:remove.
 function rune.gmcp.on(package, handler, opts)
     if type(package) ~= "string" then
-        error("rune.gmcp.on: package must be a string", 2)
+        rune._raise("rune.gmcp.on: package must be a string")
     end
     if type(handler) ~= "function" then
-        error("rune.gmcp.on: handler must be a function", 2)
+        rune._raise("rune.gmcp.on: handler must be a function")
     end
     return registry:add({
         package = package:lower(),
         action = handler,
     }, opts, "rune.gmcp.on")
 end
-
-registry:expose(rune.gmcp)
 
 -- Send a GMCP message. data may be a string, number, boolean, or
 -- JSON-able table; nil sends the bare package name.
@@ -90,17 +93,13 @@ function rune.gmcp.send(package, data)
 end
 
 -- Send with a pre-encoded JSON string (no validation). Debug tool.
-function rune.gmcp.send_raw(package, raw)
-    return rune._gmcp.send_raw(package, raw)
-end
+rune.gmcp.send_raw = rune._gmcp.send_raw
 
 -- True while GMCP is negotiated on the current connection. Queried
 -- live from Go rather than cached here: negotiation is connection-
 -- lifetime state, and a VM-lifetime copy would go stale across
 -- /reload (the gmcp_enabled edge fires once per connection).
-function rune.gmcp.is_enabled()
-    return rune._gmcp.is_active()
-end
+rune.gmcp.is_enabled = rune._gmcp.is_active
 
 -- Subscribe to server packages ("Char", "Room", ...). Takes effect
 -- immediately when GMCP is up, otherwise at the next handshake.
@@ -133,7 +132,7 @@ end
 -- decoded value, and the raw JSON text. Runs the catch-all "gmcp"
 -- hook first, then the package-specific handlers.
 function rune.gmcp._dispatch(package, data, raw)
-    rune.hooks.call("gmcp", package, data, raw)
+    rune.hooks._call("gmcp", package, data, raw)
 
     -- The list is replaced, never mutated, when handlers change, so
     -- handlers added or removed mid-dispatch can't perturb this loop.
@@ -177,14 +176,10 @@ rune.command.add("gmcp", function(args)
 
     local status = rune._gmcp.is_active() and green("negotiated") or gray("not negotiated")
     rune.echo(green("[GMCP]") .. " " .. status)
-    local subs = {}
-    for package, version in pairs(subscriptions) do
-        subs[#subs + 1] = package .. " " .. version
-    end
-    table.sort(subs)
+    local subs = subscription_list()
     rune.echo("  subscriptions: " ..
         (#subs > 0 and table.concat(subs, ", ") or gray("(none)")))
-    rune.registry._print_list("GMCP handlers", rune.gmcp.list(), function(h)
+    rune._registry.print_list("GMCP handlers", rune.gmcp.list(), function(h)
         local name = h.name and ("  " .. gray("name:") .. h.name) or ""
         return string.format("%-24s%s", yellow(h.package), name)
     end)

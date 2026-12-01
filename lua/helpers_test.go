@@ -36,6 +36,14 @@ func loadTestCoreScripts(t *testing.T, engine *Engine) {
 	}
 }
 
+// assertLua runs a Lua assert() block and fails the test on error.
+func assertLua(t *testing.T, engine *Engine, code string) {
+	t.Helper()
+	if err := engine.DoString("assert", code); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // featureCase is one semantic variant: register something in Lua,
 // feed a single line through the engine, and assert the commands that
 // reach the host, in order. Variant matrices are tables of these in

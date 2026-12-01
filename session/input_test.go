@@ -11,12 +11,12 @@ func TestSetInputSubmissionForwardsExplicitMode(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	want := input.Verbatim("café;still data")
 
-	s.SetInputSubmission(want)
+	s.InputSetSubmission(want)
 
 	if len(uiMock.submissions) != 1 || uiMock.submissions[0] != want {
 		t.Fatalf("explicit input updates = %+v, want [%+v]", uiMock.submissions, want)
 	}
-	if got := s.GetInput(); got != want.Text {
+	if got := s.InputGet(); got != want.Text {
 		t.Fatalf("Session input mirror = %q, want %q", got, want.Text)
 	}
 	if got, wantCursor := s.InputGetCursor(), len(want.Text); got != wantCursor {
@@ -153,8 +153,8 @@ func TestAppliedDraftSupersedesQueuedTypingWithoutNotifyingAgain(t *testing.T) {
 	// The UI had already queued typing before it received the script's edit,
 	// which then replaced that typing on screen. Observers never see it.
 	s.handleUIEvent(ui.InputChangedMsg{Text: "older typing", Cursor: 12})
-	if s.GetInput() != "script edit" || s.InputGetCursor() != 3 {
-		t.Fatalf("mirror = %q at %d", s.GetInput(), s.InputGetCursor())
+	if s.InputGet() != "script edit" || s.InputGetCursor() != 3 {
+		t.Fatalf("mirror = %q at %d", s.InputGet(), s.InputGetCursor())
 	}
 	assertSessionLua(t, s.engine, `assert(table.concat(changes, "|") == "script edit")`)
 
@@ -173,12 +173,12 @@ func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 	assertSessionLua(t, s.engine, `rune.input.set("go ")`)
 	// The UI reports a cursor move made after applying only the first edit.
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 9, Rev: 1})
-	if s.GetInput() != "go " || s.InputGetCursor() != 3 {
-		t.Fatalf("mirror = %q at %d, want %q at 3", s.GetInput(), s.InputGetCursor(), "go ")
+	if s.InputGet() != "go " || s.InputGetCursor() != 3 {
+		t.Fatalf("mirror = %q at %d, want %q at 3", s.InputGet(), s.InputGetCursor(), "go ")
 	}
 	assertSessionLua(t, s.engine, `rune.input.set(rune.input.get() .. "east")`)
-	if s.GetInput() != "go east" {
-		t.Fatalf("third edit built on %q", s.GetInput())
+	if s.InputGet() != "go east" {
+		t.Fatalf("third edit built on %q", s.InputGet())
 	}
 }
 

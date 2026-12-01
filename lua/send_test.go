@@ -272,7 +272,7 @@ func TestInputHooksChainStringsAndReturnOneFinalValue(t *testing.T) {
 
 	assertLua(t, engine, `
 		rune.hooks.clear("input")
-		assert(rune.hooks.call("input", "unchanged", {mode = "command"}) == "unchanged")
+		assert(rune.hooks._call("input", "unchanged", {mode = "command"}) == "unchanged")
 
 		local seen = {}
 		rune.hooks.on("input", function(text)
@@ -288,7 +288,7 @@ func TestInputHooksChainStringsAndReturnOneFinalValue(t *testing.T) {
 			return text .. "-last"
 		end, {name = "rewrite-last", priority = 200})
 
-		local result = rune.hooks.call("input", "raw", {mode = "command"})
+		local result = rune.hooks._call("input", "raw", {mode = "command"})
 		assert(result == "raw-first-last", tostring(result))
 		assert(#seen == 3)
 		assert(seen[1] == "raw")
@@ -314,7 +314,7 @@ func TestInputHookFalseStopsTransformChain(t *testing.T) {
 			after = true
 		end, {name = "after-consume", priority = 30})
 
-		assert(rune.hooks.call("input", "raw", {mode = "command"}) == false)
+		assert(rune.hooks._call("input", "raw", {mode = "command"}) == false)
 		assert(after == false)
 	`)
 }
@@ -576,13 +576,6 @@ func TestSendExpansionStopsAtFirstFailedSend(t *testing.T) {
 	}
 }
 
-func head(s []string) []string {
-	if len(s) > 3 {
-		return s[:3]
-	}
-	return s
-}
-
 // A watchdog interruption inside an expansion must not leave the expansion
 // marked active, or every later rune.send would share the stale budget and
 // wedge permanently once a command fails or the budget runs out.
@@ -590,16 +583,13 @@ func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	engine.CallTimeout = 100 * time.Millisecond
-	if err := engine.DoString("setup", `rune.alias.exact("spin", function() `+runawayLoop(engine)+` end)`); err != nil {
+	if err := engine.DoString("setup", `rune.alias.exact("spin", function() `+runawayLoop()+` end)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.DoString("spin", `rune.send("spin")`); err == nil {
 		t.Fatal("expected the watchdog to interrupt the runaway alias")
 	}
 	host.DrainNetworkCalls()
-	// The short deadline only had to catch the runaway. Recovery sends 1000
-	// commands, which a loaded CI runner may not finish within it.
-	engine.CallTimeout = DefaultCallTimeout
 	// A full budget (#1000) would fail if the interrupted expansion leaked
 	// its remaining count (999), and a failed send would permanently set
 	// stopped=true on the leaked table.
@@ -614,4 +604,11 @@ func TestSendRecoversAfterRunawayInsideExpansion(t *testing.T) {
 	if got := host.DrainNetworkCalls(); len(got) != 1000 {
 		t.Fatalf("sent %d commands after recovery, want 1000", len(got))
 	}
+}
+
+func head(s []string) []string {
+	if len(s) > 3 {
+		return s[:3]
+	}
+	return s
 }
