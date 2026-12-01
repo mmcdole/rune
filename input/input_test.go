@@ -41,7 +41,7 @@ func TestSubmissionProcessingLines(t *testing.T) {
 	}
 }
 
-func TestRequiresStructuredEditor(t *testing.T) {
+func TestRequiresDraftEditor(t *testing.T) {
 	tests := []struct {
 		name  string
 		value string
@@ -64,8 +64,8 @@ func TestRequiresStructuredEditor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := RequiresStructuredEditor(tt.value); got != tt.want {
-				t.Fatalf("RequiresStructuredEditor(%q) = %v, want %v", tt.value, got, tt.want)
+			if got := RequiresDraftEditor(tt.value); got != tt.want {
+				t.Fatalf("RequiresDraftEditor(%q) = %v, want %v", tt.value, got, tt.want)
 			}
 		})
 	}

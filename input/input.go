@@ -84,11 +84,11 @@ func ValidCommandText(value string) bool {
 	return true
 }
 
-// RequiresStructuredEditor reports whether value contains text that the ordinary
+// RequiresDraftEditor reports whether value contains text that the ordinary
 // single-line command input cannot admit without losing data or rendering
 // terminal-active controls. The canonical value remains unchanged; callers
-// use this to choose the lossless editor, independently of submission mode.
-func RequiresStructuredEditor(value string) bool {
+// use this to choose the draft editor, independently of submission mode.
+func RequiresDraftEditor(value string) bool {
 	return strings.ContainsFunc(value, text.RequiresTerminalProjection)
 }
 

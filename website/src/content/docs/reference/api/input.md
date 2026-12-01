@@ -5,7 +5,7 @@ description: Full signatures for reading and editing the input buffer, plus subm
 
 Read and modify the input buffer from scripts — pickers, binds, and
 completion are all built on these. For the interactive side (default
-keys, the multiline draft editor, history navigation, and tab completion), see
+keys, the draft editor, history navigation, and tab completion), see
 [Input & History](/interface/input/).
 
 ## Quick reference
@@ -39,7 +39,7 @@ visible draft editor and initially selects Verbatim. An explicit mode choice mad
 with `Alt+V` or restored from history persists through text changes. Replacing
 the draft with one non-empty plain line preserves its mode; setting it to `""`
 clears the draft and resets to Command. See
-[Multiline draft editor](/interface/input/#multiline-draft-editor)
+[Draft editor](/interface/input/#draft-editor)
 for its submission semantics and limits.
 
 ## Input bindings
@@ -70,7 +70,7 @@ rune.bind({"ctrl+j", "shift+enter", "ctrl+enter"}, "input.newline")
 | Cancel context | Behavior |
 |---|---|
 | Normal input | Clear the draft |
-| Multiline draft editor | First press requests confirmation; a second cancel press discards the draft |
+| Draft editor | First press requests confirmation; a second cancel press discards the draft |
 | Inline or modal picker | Close without accepting; preserve the draft |
 | Scrollback search | Cancel search and restore the previous view |
 

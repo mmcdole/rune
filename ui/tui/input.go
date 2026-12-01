@@ -12,7 +12,7 @@ type inputMode int
 
 const (
 	modeNormal       inputMode = iota // Standard text input
-	modeDraftEditor                   // Lossless structured-text input
+	modeDraftEditor                   // Lossless multiline input
 	modePickerModal                   // Modal picker traps all keys
 	modePickerInline                  // Inline picker filters based on input
 	modeSearch                        // Scrollback-search overlay traps all keys
@@ -31,7 +31,7 @@ type inputHost interface {
 }
 
 // inputField owns editable content, picker/search overlays, input transitions,
-// and Session draft synchronization. Overlays and the multiline draft editor
+// and Session draft synchronization. Overlays and the draft editor
 // are mutually exclusive.
 type inputField struct {
 	keys   input.Bindings
@@ -82,7 +82,7 @@ func newInputField(styles styleSet, search *search) *inputField {
 // setText applies a Session-owned edit, which Session already mirrors. Lua editing
 // binds (ctrl+u, ctrl+w) change input while the inline picker is open;
 // keep its filter in sync, and close the picker (cancelling its
-// callback) when the input is cleared or enters draft mode.
+// callback) when the input is cleared or enters the draft editor.
 func (i *inputField) setText(text string, rev uint64) {
 	i.rev = rev
 	i.closeSearchIfOpen()
@@ -258,15 +258,15 @@ func (i *inputField) selectAll() {
 	i.selected = true
 }
 
-// setValue sets the input text with the cursor at its end. Structured text
-// opens the draft editor; an open draft editor stays open.
+// setValue sets the input text with the cursor at its end. Text that needs
+// the draft editor opens it; an open draft editor stays open.
 func (i *inputField) setValue(s string) {
 	if s == "" {
 		i.reset()
 		return
 	}
 	i.selected = false
-	if i.mode != modeDraftEditor && input.RequiresStructuredEditor(s) {
+	if i.mode != modeDraftEditor && input.RequiresDraftEditor(s) {
 		i.enterDraft()
 	}
 	i.editor.set(s, 0)
@@ -288,7 +288,8 @@ func (i *inputField) reset() {
 }
 
 // setSubmissionMode makes an explicit choice without changing text, cursor,
-// selection, or the draft editor. Structured pastes respect this choice.
+// selection, or the draft editor. Pastes that open the draft editor respect
+// this choice.
 func (i *inputField) setSubmissionMode(mode input.SubmissionMode) {
 	i.submissionMode = mode
 	i.modeExplicit = true
@@ -335,7 +336,7 @@ func (i *inputField) insertPaste(text string) {
 		// Pasting over a selection replaces it, like typing.
 		i.reset()
 	}
-	if i.mode != modeDraftEditor && input.RequiresStructuredEditor(text) {
+	if i.mode != modeDraftEditor && input.RequiresDraftEditor(text) {
 		i.enterDraft()
 	}
 	i.editor.insert(text)

@@ -23,7 +23,7 @@ const maxDraftBodyRows = 8
 const unwrapped = -1
 
 // editor is the lossless rune buffer behind inputField, presented either as the
-// command line or as the multiline draft editor, which also shows physical
+// command line or as the draft editor, which also shows physical
 // structure (LF or TAB). Cursor positions are rune offsets, as in the Rune
 // input API.
 type editor struct {
@@ -131,7 +131,7 @@ func (e *editor) update(msg tea.KeyPressMsg, widgetWidth int, multiline bool) bo
 		return true
 	}
 	if multiline {
-		// Keys with editing meaning only in the multiline draft editor; on the
+		// Keys with editing meaning only in the draft editor; on the
 		// command line, completion and history keep them.
 		switch {
 		case matchesKey(msg, tea.KeyTab, 0):

@@ -311,7 +311,7 @@ func (m *MockHost) InputSet(text string) {
 	switch {
 	case text == "":
 		m.InputMode = input.ModeCommand
-	case m.InputMode == input.ModeVerbatim || input.RequiresStructuredEditor(text):
+	case m.InputMode == input.ModeVerbatim || input.RequiresDraftEditor(text):
 		m.InputMode = input.ModeVerbatim
 	default:
 		m.InputMode = input.ModeCommand

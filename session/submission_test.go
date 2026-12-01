@@ -86,7 +86,7 @@ func TestControlCommandRewriteHasNoEchoHistoryOrDispatch(t *testing.T) {
 	s, net, uiMock := newTestSession(t)
 	net.connected = true
 
-	if err := s.engine.DoString("rewrite command as structured text", `
+	if err := s.engine.DoString("rewrite command as multiline text", `
 		rune.hooks.on("input", function()
 			return "east\027west"
 		end, { name = "test-structured-rewrite", priority = 90 })

@@ -211,7 +211,7 @@ func TestExplicitCommandModeSurvivesStructuredEdits(t *testing.T) {
 	}
 	h.in.handlePaste("one\ntwo")
 	if h.in.submissionMode != input.ModeVerbatim {
-		t.Fatal("fresh structured paste must default to Verbatim")
+		t.Fatal("a fresh paste that opens the draft editor must default to Verbatim")
 	}
 }
 

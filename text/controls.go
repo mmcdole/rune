@@ -18,7 +18,7 @@ func VisualizeTerminalControls(s string, preserveTabs bool) string {
 
 // RequiresTerminalProjection reports whether r must be replaced or escaped
 // before it is rendered directly in a terminal. It is also the shared
-// admission rule for Rune's lossless verbatim input path, keeping editing and
+// rule for which text needs the draft editor, keeping editing and
 // display policy from drifting apart.
 func RequiresTerminalProjection(r rune) bool {
 	return unicode.IsControl(r) ||

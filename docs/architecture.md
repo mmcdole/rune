@@ -482,7 +482,7 @@ synchronously under the enclosing watchdog. The `input_changed` event name and
 public `rune.input` APIs remain unchanged.
 
 The draft editor preserves draft structure independently of its submission mode.
-Structured text initially selects Verbatim; an explicit mode choice persists
+Text that opens the draft editor initially selects Verbatim; an explicit mode choice persists
 for the draft. `rune.bind` registers callbacks and named input actions in one
 registry. The input field resolves the input action once per key from the same
 binding snapshot used for callback membership and hints. Modal overlays capture
