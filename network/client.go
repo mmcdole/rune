@@ -292,6 +292,7 @@ func (c *TCPClient) readLoop(cx *connection) {
 			}
 			c.mu.Unlock()
 
+			cx.conn.Close()
 			if isCurrent {
 				c.publish(cx, InboundDisconnect, EventBatch{})
 				cx.shutdown()

@@ -558,6 +558,28 @@ func TestMCCP2CorruptStreamDisconnects(t *testing.T) {
 	}
 }
 
+// When the server closes, the client must close its own socket, not leave it
+// half-closed until garbage collection.
+func TestServerCloseClosesClientSocket(t *testing.T) {
+	clientClosed := make(chan error, 1)
+	addr := telnetServer(t, func(t *testing.T, conn net.Conn) {
+		conn.(*net.TCPConn).CloseWrite()
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err := io.Copy(io.Discard, conn) // returns nil at EOF
+		clientClosed <- err
+	})
+
+	c := connectLoopback(t, addr)
+	select {
+	case <-c.disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for disconnect after server close")
+	}
+	if err := <-clientClosed; err != nil {
+		t.Fatalf("client socket still open after server close: %v", err)
+	}
+}
+
 // --- GMCP ---
 
 func TestGMCPLoopback(t *testing.T) {
