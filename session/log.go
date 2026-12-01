@@ -9,14 +9,13 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-// Session logging (lua.Host implementation). The file handle is
-// Go-owned so an active log survives /reload; Run's defer closes it on
-// exit. All methods run on the session goroutine (called from Lua), so
-// no locking is needed.
+// Session logging. The file handle is Go-owned so an active log survives
+// /reload; Run's defer closes it on exit. All methods run on the session
+// goroutine (called from Lua), so no locking is needed.
 
-// LogStart implements lua.Host. Opens path in append mode, creating
-// parent directories. An already-open log is closed and replaced.
-func (s *Session) LogStart(path string) (string, error) {
+// logStart opens path in append mode, creating parent directories. An
+// already-open log is closed and replaced.
+func (s *Session) logStart(path string) (string, error) {
 	abs, err := paths.Resolve(path)
 	if err != nil {
 		return "", err
@@ -36,8 +35,7 @@ func (s *Session) LogStart(path string) (string, error) {
 	return abs, nil
 }
 
-// LogStop implements lua.Host.
-func (s *Session) LogStop() bool {
+func (s *Session) logStop() bool {
 	if s.logFile == nil {
 		return false
 	}
@@ -47,21 +45,20 @@ func (s *Session) LogStop() bool {
 	return true
 }
 
-// LogWrite implements lua.Host. A write failure (disk full, file
-// deleted) closes the log and reports once, rather than erroring on
-// every subsequent line.
-func (s *Session) LogWrite(line string) {
+// logWrite appends one line to the active log. A write failure (disk full,
+// file deleted) closes the log and reports once, rather than erroring on every
+// subsequent line.
+func (s *Session) logWrite(line string) {
 	if s.logFile == nil {
 		return
 	}
 	if _, err := s.logFile.WriteString(line + "\n"); err != nil {
 		path := s.logPath
-		s.LogStop()
+		s.logStop()
 		s.ui.Print(text.Red(fmt.Sprintf("[Log] write to %s failed (%v) - logging stopped", path, err)))
 	}
 }
 
-// LogStatus implements lua.Host.
-func (s *Session) LogStatus() (string, bool) {
+func (s *Session) logStatus() (string, bool) {
 	return s.logPath, s.logFile != nil
 }

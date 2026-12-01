@@ -1,25 +1,6 @@
 package session
 
-import (
-	"github.com/mmcdole/rune/input"
-)
-
-// OnBindsChange implements lua.Host.
-func (s *Session) OnBindsChange() {
-	s.bindsDirty = true
-}
-
-// OnLayoutChange implements lua.Host. A callback that installs a layout and
-// then hides a pane publishes one snapshot with the final visibility, never
-// an intermediate one.
-func (s *Session) OnLayoutChange() {
-	s.layoutDirty = true
-}
-
-// OnBarsChange implements lua.Host.
-func (s *Session) OnBarsChange() {
-	s.barsDirty = true
-}
+import "github.com/mmcdole/rune/input"
 
 // publishClientState mirrors clientState into rune.state and marks bars
 // stale, since renderers commonly display it.
@@ -28,11 +9,16 @@ func (s *Session) publishClientState() {
 	s.barsDirty = true
 }
 
-// flushPresentation publishes each stale snapshot once. Each flag is cleared
-// before its push: a bar renderer that marks a snapshot stale again leaves
-// that change for the next event instead of looping here.
+// flushPresentation publishes each changed snapshot once. Config is compared
+// directly against the last pushed value; Lua-only settings, such as
+// command_separator, are not part of ui.Config and never reach the UI. Each
+// dirty flag is cleared before its push: a bar renderer that marks a snapshot
+// stale again leaves that change for the next event instead of looping here.
 func (s *Session) flushPresentation() {
-	s.pushConfig()
+	if next := s.engine.Config(); next != s.uiConfig {
+		s.uiConfig = next
+		s.ui.UpdateConfig(next)
+	}
 	if s.bindsDirty {
 		s.bindsDirty = false
 		s.pushBinds()
@@ -45,18 +31,6 @@ func (s *Session) flushPresentation() {
 		s.barsDirty = false
 		s.pushBars()
 	}
-}
-
-// pushConfig publishes the UI-facing settings when they differ from what the
-// UI has. Settings only Session reads, such as the command separator, never
-// reach the UI.
-func (s *Session) pushConfig() {
-	next := s.engine.Config()
-	if next == s.uiConfig {
-		return
-	}
-	s.uiConfig = next
-	s.ui.UpdateConfig(next)
 }
 
 // pushBinds publishes the bind snapshot, falling back to Go's recovery

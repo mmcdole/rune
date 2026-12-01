@@ -7,11 +7,10 @@ import (
 	"path/filepath"
 )
 
-// The durable store (lua.Host implementation): key→JSON, backed by
-// <config>/store.json. Reads come from the in-memory map (loaded once
-// in New); every write rewrites the file atomically via temp+rename,
-// so a crash mid-write cannot corrupt it. Writes happen at user-
-// command frequency, so write-through needs no debouncing. All
+// The durable store: key→JSON, backed by <config>/store.json. Reads come from
+// the in-memory map (loaded once in New); every write rewrites the file
+// atomically via temp+rename, so a crash mid-write cannot corrupt it. Writes
+// happen at user-command frequency, so write-through needs no debouncing. All
 // methods run on the session goroutine - no locking.
 
 // loadStore reads store.json into memory. Called from New. A corrupt
@@ -36,6 +35,24 @@ func (s *Session) loadStore() {
 		s.storeLoadErr = fmt.Errorf("%s is corrupt (%v); preserved as %s, starting empty", s.storePath, err, backup)
 		s.store = make(map[string]json.RawMessage)
 	}
+}
+
+func (s *Session) storeGet(key string) (string, bool) {
+	raw, ok := s.store[key]
+	return string(raw), ok
+}
+
+func (s *Session) storeSet(key, rawJSON string) error {
+	s.store[key] = json.RawMessage(rawJSON)
+	return s.saveStore()
+}
+
+func (s *Session) storeDelete(key string) error {
+	if _, ok := s.store[key]; !ok {
+		return nil
+	}
+	delete(s.store, key)
+	return s.saveStore()
 }
 
 // saveStore writes the whole store atomically.
@@ -63,25 +80,4 @@ func (s *Session) saveStore() error {
 		return err
 	}
 	return os.Rename(tmp.Name(), s.storePath)
-}
-
-// StoreSet implements lua.Host.
-func (s *Session) StoreSet(key, rawJSON string) error {
-	s.store[key] = json.RawMessage(rawJSON)
-	return s.saveStore()
-}
-
-// StoreGet implements lua.Host.
-func (s *Session) StoreGet(key string) (string, bool) {
-	raw, ok := s.store[key]
-	return string(raw), ok
-}
-
-// StoreDelete implements lua.Host.
-func (s *Session) StoreDelete(key string) error {
-	if _, ok := s.store[key]; !ok {
-		return nil
-	}
-	delete(s.store, key)
-	return s.saveStore()
 }

@@ -19,11 +19,11 @@ const (
 	httpMaxBodyBytes = 5 << 20
 )
 
-// HTTPRequest implements lua.Host. The request runs in its own goroutine and
-// returns a typed event, so the Lua callback still executes on the Session
-// goroutine under the watchdog. Session shutdown cancels both the request and
-// any wait to publish its result, then waits for the worker to exit.
-func (s *Session) HTTPRequest(id int, req lua.HTTPRequest) {
+// httpRequest runs req in its own goroutine and returns a typed event, so the
+// Lua callback still executes on the Session goroutine under the watchdog.
+// Session shutdown cancels both the request and any wait to publish its result,
+// then waits for the worker to exit.
+func (s *Session) httpRequest(id int, req lua.HTTPRequest) {
 	backgroundCtx := s.backgroundCtx
 	s.backgroundWork.Go(func() {
 		resp, err := doHTTPRequest(backgroundCtx, req)
@@ -37,10 +37,6 @@ func (s *Session) HTTPRequest(id int, req lua.HTTPRequest) {
 			errorText:  errMsg,
 		})
 	})
-}
-
-func (s *Session) handleHTTPFinished(event httpFinished) {
-	s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
 }
 
 func doHTTPRequest(ctx context.Context, req lua.HTTPRequest) (*lua.HTTPResponse, error) {

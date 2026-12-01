@@ -124,19 +124,19 @@ silently losing typed input.
 A wrapper around the scripting seam in `script/`, which the Lunar backend
 implements by default and the LuaJIT backend implements under `-tags luajit`.
 
-- **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session implements it, with the methods grouped by service area across `session/lua_*.go` (network, ui, timers, system, history, store, log, state). Tests substitute a mock Host.
+- **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) delegating to domain files (`connection.go`, `presentation.go`, `store.go`, `log.go`, `http.go`, `session.go`). Tests substitute a mock Host.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
 - **Submitted lines:** Session owns `submit` in `session/submission.go`. Its loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
-- **Config publication:** Go owns the typed config schema and defaults. A change through `rune.config.set` marks config stale like any other UI snapshot; Session publishes the UI-facing settings once at the end of the event, and only when they differ from what the UI has. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
+- **Config publication:** Go owns the typed config schema and defaults. Session compares the UI-facing settings from `Engine.Config()` against what the UI last received at the end of each event, publishing an update only when they differ. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 
 ## 2.4 Script Robustness
 
 - **Watchdog**: every Go→Lua entry runs under `Engine.guard` with a deadline (`Engine.CallTimeout`, default 5s). Runaway scripts are interrupted with an error; the VM stays usable. Nested entries share the outermost deadline. Host calls that legitimately block on the user (e.g. `open_editor` running `$EDITOR`) run under `Engine.pauseWatchdog`, which detaches the deadline and re-arms a fresh one.
-- **Handler isolation**: `rune.hooks.call` runs each handler under `pcall`; a throwing handler is reported and skipped, not allowed to abort the chain.
-- **Failure quarantine**: `rune.guarded_call(label, data, fn, ...)` (`lua/core/guard.lua`) tracks consecutive failures on a registry entry and disables it after 3 in a row, or at once when the watchdog interrupts it, since each repeat would stall the client for the full timeout. Used by every registry (hooks, triggers, aliases, timers, binds, bar renderers, slash commands, GMCP handlers) through `registry:call`. Commands are quarantined individually (`rune.command.dispatch`), so a broken user command cannot abort the internal input dispatcher.
+- **Handler isolation**: `rune.hooks._call` runs each handler under `pcall`; a throwing handler is reported and skipped, not allowed to abort the chain.
+- **Failure quarantine**: `rune._guarded_call(label, data, fn, ...)` (`lua/core/guard.lua`) tracks consecutive failures on a registry entry and disables it after 3 in a row, or at once when the watchdog interrupts it, since each repeat would stall the client for the full timeout. Used by every registry (hooks, triggers, aliases, timers, binds, bar renderers, slash commands, GMCP handlers) through `registry:call`. Commands are quarantined individually (`rune.command._dispatch`), so a broken user command cannot abort the internal input dispatcher.
 - **Degraded mode**: missing hook dispatch passes authored input onward unchanged; missing input routing falls back to verbatim physical-line sends or plain command sends while preserving `/quit` and `/reload`. Output falls back to raw text. An internal dispatcher that starts and then errors is never retried through Go, because it may already have sent part of the submission.
-- **Source attribution**: registrations record the registering script's `file:line` (`rune.caller_source`); it appears in error messages and the `/hooks`, `/triggers`, `/aliases`, `/timers`, `/binds`, `/bars` listings.
+- **Source attribution**: registrations record the registering script's `file:line` (`rune._caller_source`); it appears in error messages and the `/hooks`, `/triggers`, `/aliases`, `/timers`, `/binds`, `/bars` listings.
 - **Engine-level failures** route through `Engine.reportError` → the Lua `"error"` event, with a re-entrancy guard that falls back to direct printing.
 
 ## 3. UI Architecture: The "Push" Model
@@ -219,8 +219,8 @@ Bar registrations survive layout replacement but are rebuilt on reload.
 ### 3.2 Key Bindings
 
 - **Registration:** Lua registers a bind: `rune.bind("ctrl+r", fn)`.
-- **Sync:** Session pushes an `input.Bindings` snapshot to the UI (`UpdateBindsMsg`).
-- **Naming:** `keyToString` (`ui/tui/keys.go`) gives each press one name that does not depend on the keyboard protocol or numpad mode: numpad keys by physical name, text-typing presses (Shift-only, or Ctrl+Alt as AltGr) by their text, everything else by Bubble Tea's keystroke. `key_encodings_test.go` checks this against raw bytes from each encoding.
+- **Sync:** Session pushes an `input.Bindings` snapshot to the UI.
+- **Naming:** `keyToString` (`ui/tui/keys.go`) gives each press one name that does not depend on the keyboard protocol or numpad mode: numpad keys by physical name, text-typing presses (Shift-only, or Ctrl+Alt as AltGr) by their text, everything else by Bubble Tea's keystroke. `keys_test.go` checks this against raw bytes from each encoding.
 - **Detection:** When a key is pressed, the UI checks this map.
   - **If Bound:** Within the current context, the UI executes named input actions locally or sends callbacks as an `ExecuteBindMsg` to Session. Disabled bindings are consumed.
   - **If Unbound:** The UI handles it normally (for example, typing text).
@@ -241,7 +241,7 @@ The renderer joins Input's separators to surrounding layout dividers.
 **Flow:**
 
 1. Lua calls `rune.ui.picker.show({ items=..., mode="inline" })`.
-2. Session passes `ui.PickerOptions`, including a callback ID, to `UI.ShowPicker`. The TUI wraps those options in a private message for its model.
+2. Session passes `ui.PickerOptions`, including a callback ID, to `UI.ShowPicker`, which sends the options directly to the TUI model.
 3. UI renders the picker.
 4. User selects an item.
 5. UI sends `PickerSelectMsg` (with the ID) back to Session.
@@ -253,13 +253,14 @@ Rune implements a bespoke Telnet parser (`network/telnet.go`) ported from
 `libmudtelnet`. Networking has two explicit ownership domains:
 
 - **Transport:** `TCPClient` owns TCP/TLS, the read and write goroutines, Telnet
-  framing, and MCCP read-source changes. It consumes transport-local MCCP
-  activation events, then publishes any remaining Session-facing events from
-  one `Parser.Receive` result as one `EventBatch` of owned copies; an
-  MCCP-only result publishes no batch. Events are never expanded into
-  independently scheduled channel messages. An `Inbound` value attaches a
-  batch, or a disconnect, to the connection that produced it. The batch also
-  carries the transport's TLS status for identity negotiation.
+  framing, and MCCP read-source changes. `Parser.receive` returns the
+  Session-facing events alongside any MCCP2 activation remainder; `TCPClient`
+  publishes any remaining events from one read as one `EventBatch` of owned
+  copies before switching the read source to zlib decompression. An MCCP-only
+  read publishes no batch. Events are never expanded into independently
+  scheduled channel messages. An `Inbound` value attaches a batch, or a
+  disconnect, to the connection that produced it. The batch also carries the
+  transport's TLS status for identity negotiation.
 - **Protocol:** Session creates one `network.Protocol` per connection and is
   the only goroutine that calls it. It owns application-visible Telnet state
   such as local echo, GMCP, identity negotiation, and NAWS. Its `Process`
@@ -410,9 +411,9 @@ from before a reload matches no callback in the rebuilt VM.
 - `cmd/rune/`: Entry point
 - `internal/paths/`: Config dir resolution (XDG/APPDATA) and `~` expansion for user-given paths
 - `input/`: Input submission types and cursor conversions
-- `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/assets.go`); a file loads after everything it uses at load time.
+- `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/core.go`); a file loads after everything it uses at load time.
 - `network/`: TCP and Telnet logic
-- `session/`: Main application controller (implements `lua.Host`)
+- `session/`: Main application controller (exposes `lua.Host` via `session/host.go`)
 - `text/`: Line type, ANSI stripper, degraded-path colors
 - `timer/`: Timer scheduling service
 - `version/`: Version number, single-sourced for `/version` and TTYPE/MNES
@@ -483,7 +484,7 @@ public `rune.input` APIs remain unchanged.
 The draft editor preserves draft structure independently of its submission mode.
 Structured text initially selects Verbatim; an explicit mode choice persists
 for the draft. `rune.bind` registers callbacks and named input actions in one
-registry. The controller resolves the input action once per key from the same
+registry. The input field resolves the input action once per key from the same
 binding snapshot used for callback membership and hints. Modal overlays capture
 keys; the draft editor retains its editing mechanics. Missing core bindings use Go
 recovery defaults; a successful empty snapshot means no bindings.
@@ -496,16 +497,17 @@ later handlers run; final Command replacements must be valid command text.
 
 ### JSON conversion
 
-`lua/json_codec.go` converts JSON text and Go value trees for `rune.json`,
+`lua/api_json.go` converts JSON text and Lua values for `rune.json`,
 GMCP, and durable storage. The public JSON API uses strict validation and
 bounded conversion; GMCP and storage select their existing compatibility
 policy. GMCP still owns raw-control-byte repair and its protocol-specific
 nesting check.
 
 `lua/core/json.lua` owns the public null value and private weak table-kind
-marks. Its Go boundary uses tagged container trees so the existing script
-backend interface can carry nulls and empty arrays without losing their
-identity. Lua scalars cross directly. `lua/api_json.go` adapts those trees to
-the shared codec. Both VM backends use the same implementation; generic
-`script.Tree` conversion and existing GMCP callback values stay unchanged.
+marks. Encoding streams JSON directly from Lua values across `script.TableView`
+in a single pass, consulting the weak marks table and null sentinel without
+building intermediate shadow trees. Decoding uses tagged container trees so the
+script backend interface carries nulls and empty arrays without losing their
+identity. Both VM backends use the same implementation; generic `script.Tree`
+conversion and existing GMCP callback values stay unchanged.
 HTTP carries strings and does not infer a JSON body or response.

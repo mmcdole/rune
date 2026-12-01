@@ -7,32 +7,13 @@ import (
 	"testing"
 )
 
-// newTestSessionInDir is newTestSession with a caller-owned config
-// dir, so tests can boot a second "client run" against the same disk
-// state.
-func newTestSessionInDir(t *testing.T, dir string) (*Session, *mockNetwork, *mockUI) {
-	t.Helper()
-
-	net := newMockNetwork()
-	uiMock := newMockUI()
-	s := New(net, uiMock, Config{
-		ConfigDir: dir,
-	})
-	if err := s.startup(); err != nil {
-		t.Fatalf("boot failed: %v", err)
-	}
-	uiMock.drainPrinted()
-	cleanupTestSession(t, s)
-	return s, net, uiMock
-}
-
 // TestStoreSurvivesRestart writes through rune.store in one session
 // and reads it back in a fresh session sharing the config dir - the
 // disk round trip that rune.session state deliberately lacks.
 func TestStoreSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 
-	s1, _, _ := newTestSessionInDir(t, dir)
+	s1, _, _ := bootTestSession(t, Config{ConfigDir: dir})
 	if err := s1.engine.DoString("write",
 		`assert(rune.store.set("worlds", { arctic = { address = "mud.arcticmud.org:2700" } }))`); err != nil {
 		t.Fatal(err)
@@ -42,7 +23,7 @@ func TestStoreSurvivesRestart(t *testing.T) {
 		t.Fatalf("store.json not written: %v", err)
 	}
 
-	s2, _, _ := newTestSessionInDir(t, dir)
+	s2, _, _ := bootTestSession(t, Config{ConfigDir: dir})
 	if err := s2.engine.DoString("read", `
 		local worlds = rune.store.get("worlds")
 		assert(worlds and worlds.arctic, "worlds table missing after restart")
@@ -61,13 +42,7 @@ func TestCorruptStoreBackedUpNotDiscarded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	net := newMockNetwork()
-	uiMock := newMockUI()
-	s := New(net, uiMock, Config{ConfigDir: dir})
-	if err := s.startup(); err != nil {
-		t.Fatalf("boot failed: %v", err)
-	}
-	cleanupTestSession(t, s)
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: dir})
 
 	if !contains(uiMock.drainPrinted(), "corrupt") {
 		t.Error("corrupt store not reported at boot")
@@ -94,7 +69,7 @@ func TestFailedStoreSaveRemovesTempFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(s.storePath, "occupied"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.StoreSet("k", `"v"`); err == nil {
+	if err := s.storeSet("k", `"v"`); err == nil {
 		t.Fatal("save onto a directory succeeded")
 	}
 	entries, err := os.ReadDir(filepath.Dir(s.storePath))
