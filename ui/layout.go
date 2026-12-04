@@ -44,6 +44,17 @@ const (
 	PaneBorderNone       PaneBorder = "none"
 )
 
+// PaneAlign is the closed set of vertical alignments for sparse pane content
+// (when wrapped rows are fewer than the pane height). The zero value selects
+// the pane's default: bottom for the reserved output pane and top for every
+// other pane.
+type PaneAlign string
+
+const (
+	PaneAlignTop    PaneAlign = "top"
+	PaneAlignBottom PaneAlign = "bottom"
+)
+
 // LayoutSizeKind identifies how a node is sized along its parent's axis.
 type LayoutSizeKind uint8
 
@@ -94,8 +105,8 @@ type LayoutTree struct {
 // reserves cells between active children, and Dividers draws a rule between
 // them when their borders do not already provide one. Hidden is the
 // local hidden state: valid on identified regions and pane
-// placements (name is the runtime handle for the latter). Title and Border
-// are pane-only; SeparatorChar is separator-only. A non-nil empty Title
+// placements (name is the runtime handle for the latter). Title, Border, and
+// Align are pane-only; SeparatorChar is separator-only. A non-nil empty Title
 // deliberately suppresses title text, while nil requests the pane resource's
 // generated title.
 type LayoutNode struct {
@@ -111,6 +122,7 @@ type LayoutNode struct {
 	Hidden        bool
 	Title         *string
 	Border        PaneBorder
+	Align         PaneAlign
 	SeparatorChar string
 }
 
@@ -279,8 +291,8 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 		if node.Gap < 0 || node.Gap > MaxLayoutCells {
 			return LayoutNode{}, fmt.Errorf("%s: gap must be between 0 and %d cells", path, MaxLayoutCells)
 		}
-		if node.Title != nil || node.Border != "" || node.SeparatorChar != "" {
-			return LayoutNode{}, fmt.Errorf("%s: title, border, and separator char are only valid on leaves", path)
+		if node.Title != nil || node.Border != "" || node.Align != "" || node.SeparatorChar != "" {
+			return LayoutNode{}, fmt.Errorf("%s: title, border, align, and separator char are only valid on leaves", path)
 		}
 		inputsBefore := v.inputs
 		if node.Children != nil {
@@ -381,18 +393,23 @@ func validateLeafFields(node LayoutNode, path string) error {
 		default:
 			return fmt.Errorf("%s.border must be %q, %q, or %q", path, PaneBorderFull, PaneBorderHorizontal, PaneBorderNone)
 		}
+		switch node.Align {
+		case "", PaneAlignTop, PaneAlignBottom:
+		default:
+			return fmt.Errorf("%s.align must be %q or %q", path, PaneAlignTop, PaneAlignBottom)
+		}
 		if node.SeparatorChar != "" {
 			return fmt.Errorf("%s: char is only valid on separator leaves", path)
 		}
 	case LayoutTypeSeparator:
-		if node.Title != nil || node.Border != "" {
-			return fmt.Errorf("%s: title and border are only valid on pane leaves", path)
+		if node.Title != nil || node.Border != "" || node.Align != "" {
+			return fmt.Errorf("%s: title, border, and align are only valid on pane leaves", path)
 		}
 		if node.SeparatorChar != "" && ansi.StringWidth(node.SeparatorChar) != 1 {
 			return fmt.Errorf("%s.char must occupy exactly one terminal cell", path)
 		}
 	case LayoutTypeInput, LayoutTypeBar:
-		if node.Title != nil || node.Border != "" || node.SeparatorChar != "" {
+		if node.Title != nil || node.Border != "" || node.Align != "" || node.SeparatorChar != "" {
 			return fmt.Errorf("%s: %s does not accept presentation fields", path, node.Type)
 		}
 	}

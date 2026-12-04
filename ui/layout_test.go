@@ -210,7 +210,12 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 		{
 			name: "container cannot have presentation fields",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeRow, Children: validChildren, Border: PaneBorderNone}},
-			want: "title, border, and separator char are only valid on leaves",
+			want: "title, border, align, and separator char are only valid on leaves",
+		},
+		{
+			name: "container cannot have align",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeRow, Children: validChildren, Align: PaneAlignBottom}},
+			want: "title, border, align, and separator char are only valid on leaves",
 		},
 		{
 			name: "pane border is a closed enum",
@@ -218,9 +223,19 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 			want: "border must be",
 		},
 		{
+			name: "pane align is a closed enum",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", Align: PaneAlign("middle")}},
+			want: "align must be",
+		},
+		{
 			name: "pane rejects separator field",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", SeparatorChar: "="}},
 			want: "char is only valid on separator",
+		},
+		{
+			name: "separator rejects pane align",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeSeparator, Align: PaneAlignTop}},
+			want: "title, border, and align are only valid on pane leaves",
 		},
 		{
 			name: "separator character occupies one cell",
@@ -230,6 +245,11 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 		{
 			name: "input has no presentation fields",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, Border: PaneBorderNone}},
+			want: "does not accept presentation fields",
+		},
+		{
+			name: "input rejects align",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, Align: PaneAlignBottom}},
 			want: "does not accept presentation fields",
 		},
 		{
