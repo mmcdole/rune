@@ -235,7 +235,7 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 		{
 			name: "separator rejects pane align",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeSeparator, Align: PaneAlignTop}},
-			want: "title, border, and align are only valid on pane leaves",
+			want: "title, border, and align are only valid on pane or input leaves",
 		},
 		{
 			name: "separator character occupies one cell",
@@ -243,14 +243,29 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 			want: "exactly one terminal cell",
 		},
 		{
-			name: "input has no presentation fields",
+			name: "pane rejects input border",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", InputBorder: InputBorderNone}},
+			want: "input border is only valid on input leaves",
+		},
+		{
+			name: "input border is a closed enum",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, InputBorder: InputBorder("full")}},
+			want: "border must be",
+		},
+		{
+			name: "input rejects pane presentation fields",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, Border: PaneBorderNone}},
+			want: "input only accepts border presentation fields",
+		},
+		{
+			name: "bar has no presentation fields",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeBar, Name: "status", InputBorder: InputBorderNone}},
 			want: "does not accept presentation fields",
 		},
 		{
 			name: "input rejects align",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, Align: PaneAlignBottom}},
-			want: "does not accept presentation fields",
+			want: "input only accepts border presentation fields",
 		},
 		{
 			name: "auto width is unsupported",
