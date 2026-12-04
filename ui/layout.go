@@ -55,6 +55,19 @@ const (
 	PaneAlignBottom PaneAlign = "bottom"
 )
 
+// InputBorder is the closed set of input border modes in normal command-line
+// mode. The zero value has InputBorderHorizontal semantics, matching an
+// omitted border field. Expanded input modes (draft editor, search, picker)
+// always restore horizontal borders while active.
+type InputBorder string
+
+const (
+	InputBorderHorizontal InputBorder = "horizontal"
+	InputBorderTop        InputBorder = "top"
+	InputBorderBottom     InputBorder = "bottom"
+	InputBorderNone       InputBorder = "none"
+)
+
 // LayoutSizeKind identifies how a node is sized along its parent's axis.
 type LayoutSizeKind uint8
 
@@ -106,9 +119,9 @@ type LayoutTree struct {
 // them when their borders do not already provide one. Hidden is the
 // local hidden state: valid on identified regions and pane
 // placements (name is the runtime handle for the latter). Title, Border, and
-// Align are pane-only; SeparatorChar is separator-only. A non-nil empty Title
-// deliberately suppresses title text, while nil requests the pane resource's
-// generated title.
+// Align are pane-only; InputBorder is input-only; SeparatorChar is
+// separator-only. A non-nil empty Title deliberately suppresses title text,
+// while nil requests the pane resource's generated title.
 type LayoutNode struct {
 	Type          string
 	Name          string
@@ -123,6 +136,7 @@ type LayoutNode struct {
 	Title         *string
 	Border        PaneBorder
 	Align         PaneAlign
+	InputBorder   InputBorder
 	SeparatorChar string
 }
 
@@ -291,7 +305,7 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 		if node.Gap < 0 || node.Gap > MaxLayoutCells {
 			return LayoutNode{}, fmt.Errorf("%s: gap must be between 0 and %d cells", path, MaxLayoutCells)
 		}
-		if node.Title != nil || node.Border != "" || node.Align != "" || node.SeparatorChar != "" {
+		if node.Title != nil || node.Border != "" || node.Align != "" || node.InputBorder != "" || node.SeparatorChar != "" {
 			return LayoutNode{}, fmt.Errorf("%s: title, border, align, and separator char are only valid on leaves", path)
 		}
 		inputsBefore := v.inputs
@@ -398,18 +412,30 @@ func validateLeafFields(node LayoutNode, path string) error {
 		default:
 			return fmt.Errorf("%s.align must be %q or %q", path, PaneAlignTop, PaneAlignBottom)
 		}
+		if node.InputBorder != "" {
+			return fmt.Errorf("%s: input border is only valid on input leaves", path)
+		}
 		if node.SeparatorChar != "" {
 			return fmt.Errorf("%s: char is only valid on separator leaves", path)
 		}
+	case LayoutTypeInput:
+		switch node.InputBorder {
+		case "", InputBorderHorizontal, InputBorderTop, InputBorderBottom, InputBorderNone:
+		default:
+			return fmt.Errorf("%s.border must be %q, %q, %q, or %q", path, InputBorderHorizontal, InputBorderTop, InputBorderBottom, InputBorderNone)
+		}
+		if node.Title != nil || node.Border != "" || node.Align != "" || node.SeparatorChar != "" {
+			return fmt.Errorf("%s: input only accepts border presentation fields", path)
+		}
 	case LayoutTypeSeparator:
-		if node.Title != nil || node.Border != "" || node.Align != "" {
-			return fmt.Errorf("%s: title, border, and align are only valid on pane leaves", path)
+		if node.Title != nil || node.Border != "" || node.InputBorder != "" || node.Align != "" {
+			return fmt.Errorf("%s: title, border, and align are only valid on pane or input leaves", path)
 		}
 		if node.SeparatorChar != "" && ansi.StringWidth(node.SeparatorChar) != 1 {
 			return fmt.Errorf("%s.char must occupy exactly one terminal cell", path)
 		}
-	case LayoutTypeInput, LayoutTypeBar:
-		if node.Title != nil || node.Border != "" || node.Align != "" || node.SeparatorChar != "" {
+	case LayoutTypeBar:
+		if node.Title != nil || node.Border != "" || node.InputBorder != "" || node.Align != "" || node.SeparatorChar != "" {
 			return fmt.Errorf("%s: %s does not accept presentation fields", path, node.Type)
 		}
 	}

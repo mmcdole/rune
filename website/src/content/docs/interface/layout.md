@@ -123,6 +123,11 @@ dividers, default separators, and input rules join at tees and crosses.
 A separator is `{ type = "separator" }`. Set `char = "═"` or another
 single-cell character for a standalone rule that does not join the border grid.
 
+The `input` leaf draws horizontal top and bottom borders by default
+(`border = "horizontal"`). Set `border = "top"`, `"bottom"`, or `"none"` for a
+more compact command line; expanded modes (draft editor, search, and pickers)
+temporarily restore horizontal borders while open.
+
 ## Visibility and regions
 
 Give a non-root container an `id` to address the whole subtree:

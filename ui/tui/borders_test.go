@@ -731,3 +731,96 @@ func TestFixedNestedBordersShareBoundary(t *testing.T) {
 		t.Fatalf("nested panes do not share boundary: a=%v c=%v", a.outer, c.outer)
 	}
 }
+
+func TestInputBorderModesAndExpandedRestore(t *testing.T) {
+	cases := []struct {
+		border     ui.InputBorder
+		wantHeight int
+		wantEdges  borderEdges
+	}{
+		{border: "", wantHeight: 3, wantEdges: borderTop | borderBottom},
+		{border: ui.InputBorderHorizontal, wantHeight: 3, wantEdges: borderTop | borderBottom},
+		{border: ui.InputBorderTop, wantHeight: 2, wantEdges: borderTop},
+		{border: ui.InputBorderBottom, wantHeight: 2, wantEdges: borderBottom},
+		{border: ui.InputBorderNone, wantHeight: 1, wantEdges: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(string(tc.border), func(t *testing.T) {
+			m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 50, 12)
+			setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+				{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
+				{Type: ui.LayoutTypeInput, Size: ui.AutoSize(), InputBorder: tc.border},
+			}})
+			leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+			if leaf.outer.Dy() != tc.wantHeight || leaf.content.Dy() != 1 || leaf.edges != tc.wantEdges {
+				t.Fatalf("normal mode border=%q: outer=%d content=%d edges=%v, want outer=%d content=1 edges=%v",
+					tc.border, leaf.outer.Dy(), leaf.content.Dy(), leaf.edges, tc.wantHeight, tc.wantEdges)
+			}
+		})
+	}
+
+	// border="none" restores horizontal borders while draft editor, search, or
+	// picker are active, then collapses back to 1 borderless row on exit.
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 60, 16)
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize(), InputBorder: ui.InputBorderNone},
+	}})
+
+	// Draft editor restores top + bottom borders with mode labels.
+	m.Update(setInputMsg{text: "one\ntwo"})
+	leaf := findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.edges != borderTop|borderBottom {
+		t.Fatalf("draft editor edges = %v, want top|bottom", leaf.edges)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "VERBATIM · 2 lines") {
+		t.Fatalf("draft editor missing border header label:\n%s", ansi.Strip(m.View().Content))
+	}
+
+	// Exiting draft editor returns to 1 borderless row.
+	m.Update(setInputMsg{text: ""})
+	m.input.reset()
+	m.applyLayout()
+	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.outer.Dy() != 1 || leaf.edges != 0 {
+		t.Fatalf("after draft exit: outer=%d edges=%v, want outer=1 edges=0", leaf.outer.Dy(), leaf.edges)
+	}
+
+	// Search overlay restores top + bottom borders.
+	m.output.write("find me")
+	m.Update(ui.SearchOptions{Query: "find"})
+	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.edges != borderTop|borderBottom {
+		t.Fatalf("search overlay edges = %v, want top|bottom", leaf.edges)
+	}
+	m.input.closeSearchIfOpen()
+	m.applyLayout()
+	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.outer.Dy() != 1 || leaf.edges != 0 {
+		t.Fatalf("after search close: outer=%d edges=%v, want outer=1 edges=0", leaf.outer.Dy(), leaf.edges)
+	}
+
+	// Picker overlay restores top + bottom borders.
+	m.Update(ui.PickerOptions{Title: "History", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
+	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.edges != borderTop|borderBottom {
+		t.Fatalf("picker overlay edges = %v, want top|bottom", leaf.edges)
+	}
+	m.input.closePickerIfOpen()
+	m.applyLayout()
+	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.outer.Dy() != 1 || leaf.edges != 0 {
+		t.Fatalf("after picker close: outer=%d edges=%v, want outer=1 edges=0", leaf.outer.Dy(), leaf.edges)
+	}
+
+	// Replacing layout without border resets back to default horizontal borders.
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}})
+	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
+	if leaf.outer.Dy() != 3 || leaf.edges != borderTop|borderBottom {
+		t.Fatalf("after reset layout: outer=%d edges=%v, want outer=3 edges=top|bottom", leaf.outer.Dy(), leaf.edges)
+	}
+}

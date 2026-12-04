@@ -174,6 +174,7 @@ var layoutAllowedFields = map[string]map[string]bool{
 	},
 	ui.LayoutTypeInput: {
 		"type": true, "size": true, "min_size": true, "max_size": true,
+		"border": true,
 	},
 }
 
@@ -264,7 +265,11 @@ func (p *layoutNodeParser) parseTable(
 		case "border":
 			var border string
 			if border, fieldErr = parseStringField(v, fieldPath); fieldErr == nil {
-				node.Border = ui.PaneBorder(border)
+				if node.Type == ui.LayoutTypeInput {
+					node.InputBorder = ui.InputBorder(border)
+				} else {
+					node.Border = ui.PaneBorder(border)
+				}
 			}
 		case "align":
 			var align string

@@ -71,7 +71,7 @@ replacement but are rebuilt with the Lua VM on reload.
 | `dividers` | `row`, `column` | Draw a rule between adjacent active children, reusing framed seams when possible; default `false` |
 | `hidden` | `pane`, identified non-root `row`, `column` | Initial local hidden state; default `false` |
 | `title` | `pane` | Optional string replacing the generated pane title; `""` suppresses title text |
-| `border` | `pane` | `"full"`, `"horizontal"`, or `"none"`; default `"full"` |
+| `border` | `pane`, `input` | For `pane`: `"full"` (default), `"horizontal"`, or `"none"`. For `input`: `"horizontal"` (default), `"top"`, `"bottom"`, or `"none"` |
 | `align` | `pane` | `"top"` or `"bottom"` alignment when content is shorter than the pane; default `"bottom"` for `output`, `"top"` for other panes |
 | `char` | `separator` | One-cell separator character |
 
@@ -137,7 +137,12 @@ first `write`, or explicitly with `create`. Placing a pane shows it; declare
 `hidden = true` on the leaf for a pane that starts hidden.
 
 Input can appear anywhere, including inside an identified region. Its automatic
-height follows the active input mode. Pane automatic height
+height follows the active input mode. Set `border` on the `input` leaf to
+`"horizontal"` (default, top and bottom rules), `"top"`, `"bottom"`, or
+`"none"` for a compact single-row command line. Expanded input modes (the
+multiline draft editor, scrollback search, and pickers) temporarily restore
+horizontal borders while active so mode labels and overlay framing stay
+visible. Pane automatic height
 measures content at the assigned inner width, plus border rows, bounded by the
 terminal height and `max_size`.
 

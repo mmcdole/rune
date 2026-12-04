@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/input"
+	"github.com/mmcdole/rune/ui"
 )
 
 // inputLayoutState is a comparable description of input's geometry dependencies.
@@ -79,6 +80,25 @@ func (i *inputField) setSize(width, height int) {
 	i.scrollToCursor()
 }
 
+// preferredBorders reports the outer borders the input wants in its current
+// mode when space allows. Expanded modes (draft editor, search, picker) always
+// restore horizontal borders so mode labels and overlay framing stay visible.
+func (i *inputField) preferredBorders() borderEdges {
+	if i.mode != modeNormal {
+		return borderTop | borderBottom
+	}
+	switch i.border {
+	case ui.InputBorderNone:
+		return 0
+	case ui.InputBorderTop:
+		return borderTop
+	case ui.InputBorderBottom:
+		return borderBottom
+	default:
+		return borderTop | borderBottom
+	}
+}
+
 // outerBorders reports which of its top and bottom borders the input keeps at
 // an outer size. Borders give way before content as the allocation shrinks,
 // so layout always leaves an editable row; the thresholds track layout's.
@@ -93,7 +113,14 @@ func (i *inputField) outerBorders(width, height int) borderEdges {
 	case modeDraftEditor:
 		top, bottom = height >= 2, height >= 3
 	default:
-		top, bottom = height >= 3, height >= 2
+		desired := i.preferredBorders()
+		if desired == 0 || height < 2 {
+			return 0
+		}
+		if desired == borderTop|borderBottom && height == 2 {
+			return borderBottom
+		}
+		return desired
 	}
 	var edges borderEdges
 	if top {

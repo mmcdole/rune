@@ -42,6 +42,7 @@ type inputField struct {
 
 	// State
 	mode           inputMode
+	border         ui.InputBorder
 	submissionMode input.SubmissionMode
 	modeExplicit   bool // user choice or history restoration, retained for this draft
 	discardPending bool
@@ -134,6 +135,14 @@ func (i *inputField) setKeepOnSubmit(on bool) {
 	if !on {
 		i.selected = false
 	}
+}
+
+// setBorder applies the layout leaf's normal-mode border setting.
+func (i *inputField) setBorder(border ui.InputBorder) {
+	if border == "" {
+		border = ui.InputBorderHorizontal
+	}
+	i.border = border
 }
 
 // setBindings installs a registry snapshot used for matching and hints.

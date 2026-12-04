@@ -123,11 +123,13 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 
 	switch node.Type {
 	case ui.LayoutTypeInput:
+		m.input.setBorder(node.InputBorder)
 		var height int
 		if parentAxis == axisVertical && node.Size.Kind == ui.LayoutSizeCells {
 			height = node.Size.Value
 		} else {
-			height = 2 + m.input.measureHeight(max(1, availableWidth), ui.MaxLayoutCells-2)
+			borderRows := countEdges(m.input.preferredBorders(), borderTop|borderBottom)
+			height = borderRows + m.input.measureHeight(max(1, availableWidth), ui.MaxLayoutCells-borderRows)
 		}
 		if parentAxis == axisVertical {
 			if maximum := nodeMaximum(node); maximum > 0 {

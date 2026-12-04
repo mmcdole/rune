@@ -91,7 +91,7 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 					},
 				},
 				{ type = "separator", char = "=", size = 1 },
-				{ type = "input", size = "auto", max_size = 5 },
+				{ type = "input", size = "auto", max_size = 5, border = "none" },
 			},
 		})
 	`); err != nil {
@@ -119,7 +119,7 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 				},
 			},
 			{Type: ui.LayoutTypeSeparator, Size: ui.Cells(1), SeparatorChar: "="},
-			{Type: ui.LayoutTypeInput, Size: ui.AutoSize(), MaxSize: intPtr(5)},
+			{Type: ui.LayoutTypeInput, Size: ui.AutoSize(), MaxSize: intPtr(5), InputBorder: ui.InputBorderNone},
 		},
 	}}
 	want, err := ui.NormalizeLayoutTree(want)
@@ -341,6 +341,9 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 		{name: "pane align type", body: `{ type="column",children={{type="pane",name="output",align=1},{type="input"}} }`, want: "align must be a string"},
 		{name: "pane align value", body: `{ type="column",children={{type="pane",name="output",align="middle"},{type="input"}} }`, want: "align must be"},
 		{name: "bar align", body: `{ type="column",children={{type="pane",name="output"},{type="bar",name="status",align="top"},{type="input"}} }`, want: `unknown field "align"`},
+		{name: "input border type", body: `{ type="column",children={{type="pane",name="output"},{type="input",border=false}} }`, want: "border must be a string"},
+		{name: "input border value", body: `{ type="column",children={{type="pane",name="output"},{type="input",border="full"}} }`, want: "border must be"},
+		{name: "bar border", body: `{ type="column",children={{type="pane",name="output"},{type="bar",name="status",border="none"},{type="input"}} }`, want: `unknown field "border"`},
 		{name: "bar title", body: `{ type="column",children={{type="bar",name="status",title="Status"},{type="input"}} }`, want: `unknown field "title"`},
 		{name: "separator char type", body: `{ type="column",children={{type="separator",char=1},{type="input"}} }`, want: "char must be a string"},
 		{name: "separator char width", body: `{ type="column",children={{type="separator",char="wide"},{type="input"}} }`, want: "exactly one terminal cell"},
