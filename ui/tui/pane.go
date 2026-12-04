@@ -26,6 +26,7 @@ type pane struct {
 	cachedView   string
 	prompt       string
 	styles       styleSet
+	align        ui.PaneAlign
 	hasPlacement bool
 
 	rowMemo   []rowMemo              // wrapped row counts, indexed by seq modulo capacity
@@ -84,9 +85,28 @@ func newPane(name string, capacity int, styles styleSet) *pane {
 		live:       true,
 		width:      80,
 		styles:     styles,
+		align:      defaultPaneAlign(name),
 		rowMemo:    make([]rowMemo, len(sb.lines)),
 		wrapCache:  map[uint64]wrappedLine{},
 	}
+}
+
+func defaultPaneAlign(name string) ui.PaneAlign {
+	if name == ui.OutputPaneName {
+		return ui.PaneAlignBottom
+	}
+	return ui.PaneAlignTop
+}
+
+func (p *pane) setAlign(align ui.PaneAlign) {
+	if align == "" {
+		align = defaultPaneAlign(p.name)
+	}
+	if p.align == align {
+		return
+	}
+	p.align = align
+	p.cacheValid = false
 }
 
 // title is the pane's default header: its name plus a scroll indicator while
@@ -158,7 +178,10 @@ func (p *pane) view() string {
 		contentHeight--
 	}
 
-	// Fill upward from the bottom row; rows left empty pad the top.
+	// Fill upward from the bottom row. Bottom-aligned panes (default for output)
+	// leave blank padding at the top when content is shorter than the window;
+	// top-aligned panes (default for user panes) shift rows up so content starts
+	// at row 0.
 	rows := make([]string, contentHeight)
 	if p.scrollback.len() > 0 {
 		y := contentHeight - 1
@@ -172,6 +195,10 @@ func (p *pane) view() string {
 			take := min(last+1, y+1)
 			copy(rows[y+1-take:y+1], lineRows[last+1-take:last+1])
 			y -= take
+		}
+		if start := y + 1; start > 0 && p.align != ui.PaneAlignBottom {
+			used := copy(rows, rows[start:])
+			clear(rows[used:])
 		}
 	}
 

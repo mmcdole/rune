@@ -141,7 +141,9 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 	case ui.LayoutTypePane:
 		// First placement creates an empty named buffer, so it remains a
 		// visible pane even before any text is written to it.
-		resolved.widget = m.pane(node.Name)
+		p := m.pane(node.Name)
+		p.setAlign(node.Align)
+		resolved.widget = p
 		resolved.edges = paneBorders(node.Border)
 	case ui.LayoutTypeBar:
 		b := m.bars[node.Name]

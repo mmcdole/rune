@@ -72,6 +72,7 @@ replacement but are rebuilt with the Lua VM on reload.
 | `hidden` | `pane`, identified non-root `row`, `column` | Initial local hidden state; default `false` |
 | `title` | `pane` | Optional string replacing the generated pane title; `""` suppresses title text |
 | `border` | `pane` | `"full"`, `"horizontal"`, or `"none"`; default `"full"` |
+| `align` | `pane` | `"top"` or `"bottom"` alignment when content is shorter than the pane; default `"bottom"` for `output`, `"top"` for other panes |
 | `char` | `separator` | One-cell separator character |
 
 Unknown fields are errors. The root cannot set `id`, `hidden`, `size`,
@@ -162,6 +163,10 @@ across a reflow. Pane presentation fields are set directly on the leaf:
 - `border` (string): `"full"`, the default, draws all four
   sides; `"none"` draws none; `"horizontal"` draws titled top and closing
   bottom rules without side walls.
+- `align` (string): `"top"` or `"bottom"`, controlling where content sits when
+  there are fewer wrapped rows than the pane's height. Omitting it defaults to
+  `"bottom"` for `output` and `"top"` for every other pane. Once content fills
+  the pane, scrolling and live tailing work the same either way.
 
 The assigned pane rectangle includes its border. Adjacent bordered panes with
 `gap = 0` share a boundary. Setting `border = "none"` gives all assigned cells

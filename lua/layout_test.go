@@ -79,12 +79,12 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 					size = "2fr",
 					dividers = true,
 					children = {
-						{ type = "pane", name = "output", size = "2fr", border = "none" },
+						{ type = "pane", name = "output", size = "2fr", border = "none", align = "top" },
 						{
 							type = "column", id = "sidebar", hidden = true,
 							size = "30%", min_size = 20, max_size = 40,
 							children = {
-								{ type = "pane", name = "chat", title = "Chat", border = "horizontal" },
+								{ type = "pane", name = "chat", title = "Chat", border = "horizontal", align = "bottom" },
 								{ type = "bar", name = "vitals", size = 1 },
 							},
 						},
@@ -107,12 +107,12 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 				Size:     ui.Fraction(2),
 				Dividers: true,
 				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(2), Border: ui.PaneBorderNone},
+					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(2), Border: ui.PaneBorderNone, Align: ui.PaneAlignTop},
 					{
 						Type: ui.LayoutTypeColumn, ID: "sidebar", Hidden: true,
 						Size: ui.Percent(30), MinSize: intPtr(20), MaxSize: intPtr(40),
 						Children: []ui.LayoutNode{
-							{Type: ui.LayoutTypePane, Name: "chat", Title: stringPtr("Chat"), Border: ui.PaneBorderHorizontal},
+							{Type: ui.LayoutTypePane, Name: "chat", Title: stringPtr("Chat"), Border: ui.PaneBorderHorizontal, Align: ui.PaneAlignBottom},
 							{Type: ui.LayoutTypeBar, Name: "vitals", Size: ui.Cells(1)},
 						},
 					},
@@ -338,6 +338,9 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 		{name: "pane title type", body: `{ type="column",children={{type="pane",name="output",title=1},{type="input"}} }`, want: "title must be a string"},
 		{name: "pane border boolean", body: `{ type="column",children={{type="pane",name="output",border=false},{type="input"}} }`, want: "border must be"},
 		{name: "pane border value", body: `{ type="column",children={{type="pane",name="output",border="rounded"},{type="input"}} }`, want: "border must be"},
+		{name: "pane align type", body: `{ type="column",children={{type="pane",name="output",align=1},{type="input"}} }`, want: "align must be a string"},
+		{name: "pane align value", body: `{ type="column",children={{type="pane",name="output",align="middle"},{type="input"}} }`, want: "align must be"},
+		{name: "bar align", body: `{ type="column",children={{type="pane",name="output"},{type="bar",name="status",align="top"},{type="input"}} }`, want: `unknown field "align"`},
 		{name: "bar title", body: `{ type="column",children={{type="bar",name="status",title="Status"},{type="input"}} }`, want: `unknown field "title"`},
 		{name: "separator char type", body: `{ type="column",children={{type="separator",char=1},{type="input"}} }`, want: "char must be a string"},
 		{name: "separator char width", body: `{ type="column",children={{type="separator",char="wide"},{type="input"}} }`, want: "exactly one terminal cell"},

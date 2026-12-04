@@ -80,6 +80,7 @@ Configure pane presentation directly on its leaf:
     size = 32,
     title = "Wilderness",
     border = "full",
+    align = "top",
 }
 ```
 
@@ -88,7 +89,10 @@ automatic scroll-state suffix. Set it to `""` to suppress title text, or omit it
 when the generated suffix should remain visible. `border = "full"`, the
 default, draws all four sides. `border = "none"`
 gives the whole assigned rectangle to content. `border = "horizontal"` draws
-only the titled top and closing bottom rules. Lines in every pane,
+only the titled top and closing bottom rules. `align` controls where lines sit
+when content is shorter than the pane: `"top"` (the default for user panes)
+starts at the top row, while `"bottom"` (the default for `output`) anchors
+lines to the bottom so a chat or log pane grows upward. Lines in every pane,
 including the reserved output scrollback, soft-wrap at render time and re-fit
 when the terminal or layout changes.
 

@@ -162,7 +162,7 @@ var layoutAllowedFields = map[string]map[string]bool{
 	ui.LayoutTypeColumn: layoutContainerFields,
 	ui.LayoutTypePane: {
 		"type": true, "size": true, "min_size": true, "max_size": true,
-		"name": true, "title": true, "border": true, "hidden": true,
+		"name": true, "title": true, "border": true, "align": true, "hidden": true,
 	},
 	ui.LayoutTypeBar: {
 		"type": true, "size": true, "min_size": true, "max_size": true,
@@ -265,6 +265,11 @@ func (p *layoutNodeParser) parseTable(
 			var border string
 			if border, fieldErr = parseStringField(v, fieldPath); fieldErr == nil {
 				node.Border = ui.PaneBorder(border)
+			}
+		case "align":
+			var align string
+			if align, fieldErr = parseStringField(v, fieldPath); fieldErr == nil {
+				node.Align = ui.PaneAlign(align)
 			}
 		case "char":
 			node.SeparatorChar, fieldErr = parseStringField(v, fieldPath)

@@ -430,6 +430,92 @@ func TestPanePadsTopWhenContentShort(t *testing.T) {
 	}
 }
 
+func TestUserPaneStartsAtTopWhenContentShort(t *testing.T) {
+	p := newPane("status", 1000, defaultStyles())
+	p.setSize(40, 5)
+	p.write("line 1\nline 2")
+
+	rows := viewRows(p)
+	want := []string{"line 1", "line 2", "", "", ""}
+	if len(rows) != len(want) {
+		t.Fatalf("expected %d rows, got %d: %q", len(want), len(rows), rows)
+	}
+	for i, w := range want {
+		if rows[i] != w {
+			t.Errorf("row %d = %q, want %q", i, rows[i], w)
+		}
+	}
+
+	// Replacing with a short block (status/notes redraw) also starts at the top.
+	p.clear()
+	p.write("refreshed")
+	rows = viewRows(p)
+	want = []string{"refreshed", "", "", "", ""}
+	for i, w := range want {
+		if rows[i] != w {
+			t.Errorf("after replace row %d = %q, want %q", i, rows[i], w)
+		}
+	}
+
+	// Once content fills and exceeds the pane height, live tailing still shows the newest rows.
+	p.clear()
+	p.write("a\nb\nc\nd\ne\nf")
+	rows = viewRows(p)
+	want = []string{"b", "c", "d", "e", "f"}
+	for i, w := range want {
+		if rows[i] != w {
+			t.Errorf("overflow row %d = %q, want %q", i, rows[i], w)
+		}
+	}
+}
+
+func TestPaneAlignLayoutOverrides(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 64)), 40, 6)
+
+	// Override defaults: output aligned top, chat aligned bottom.
+	next, _ := m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
+		Type: ui.LayoutTypeRow,
+		Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(1), Border: ui.PaneBorderNone, Align: ui.PaneAlignTop},
+			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Fraction(1), Border: ui.PaneBorderNone, Align: ui.PaneAlignBottom},
+		},
+	}}))
+	m = next.(*model)
+	next, _ = m.Update(paneWriteMsg{name: ui.OutputPaneName, text: "welcome"})
+	m = next.(*model)
+	next, _ = m.Update(paneWriteMsg{name: "chat", text: "hi"})
+	m = next.(*model)
+
+	outRows := viewRows(m.output)
+	if outRows[0] != "welcome" || outRows[len(outRows)-1] != "" {
+		t.Fatalf("output with align=top rows = %q, want content at row 0", outRows)
+	}
+	chatRows := viewRows(m.pane("chat"))
+	if chatRows[0] != "" || chatRows[len(chatRows)-1] != "hi" {
+		t.Fatalf("chat with align=bottom rows = %q, want content at bottom row", chatRows)
+	}
+
+	// Replacing the layout without explicit align resets both panes to their defaults
+	// and invalidates their cached views.
+	next, _ = m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
+		Type: ui.LayoutTypeRow,
+		Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(1), Border: ui.PaneBorderNone},
+			{Type: ui.LayoutTypePane, Name: "chat", Size: ui.Fraction(1), Border: ui.PaneBorderNone},
+		},
+	}}))
+	m = next.(*model)
+
+	outRows = viewRows(m.output)
+	if outRows[0] != "" || outRows[len(outRows)-1] != "welcome" {
+		t.Fatalf("output after reset rows = %q, want default bottom alignment", outRows)
+	}
+	chatRows = viewRows(m.pane("chat"))
+	if chatRows[0] != "hi" || chatRows[len(chatRows)-1] != "" {
+		t.Fatalf("chat after reset rows = %q, want default top alignment", chatRows)
+	}
+}
+
 func TestPanePromptTakesBottomRowInLiveMode(t *testing.T) {
 	v, _ := newTestPane(40, 3, "one", "two", "three", "four")
 	v.setPrompt("HP:100> ")
