@@ -38,6 +38,7 @@ add. `/` on an empty line opens the fuzzy picker over the same registry.
 | `/group <name> on\|off` | Toggle a group |
 | `/gmcp` | GMCP negotiation state, subscriptions, handlers |
 | `/gmcp send <package> [json]` | Send a raw GMCP message |
+| `/profile [on\|off\|report [N] [self\|total\|max\|calls]\|reset]` | Profile Lua callback execution time |
 | `/help` | List all commands, including script-added ones |
 
 ## Session

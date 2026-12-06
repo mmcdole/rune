@@ -26,6 +26,7 @@ task-oriented introduction, start with
 | `rune.input`, `rune.history` | [rune.input](/reference/api/input/) | The input line and command history |
 | `rune.session`, `rune.store`, `rune.world` | [Storage](/reference/api/storage/) | Session and durable storage; world bookmarks |
 | `rune.log` | [rune.log](/reference/api/log/) | Session logging |
+| `rune.profile` | [rune.profile](/reference/api/profile/) | Callback timing and `/profile` reports |
 | `rune.ui` | [rune.ui](/reference/api/ui/) | Layout, bars, bar management |
 | `rune.ui.picker` | [rune.ui.picker](/reference/api/picker/) | Fuzzy-filter selection panels |
 | `rune.pane` | [rune.pane](/reference/api/pane/) | Scrollable text panes |

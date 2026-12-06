@@ -22,7 +22,7 @@ var coreOrder = []string{
 	// Input
 	"input", "history", "completion",
 	// Features
-	"connection", "gmcp", "http", "log",
+	"connection", "gmcp", "http", "log", "profile",
 	// Last: the banner prints only once everything above has loaded.
 	"notices",
 }

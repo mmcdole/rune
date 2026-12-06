@@ -99,6 +99,7 @@ export default defineConfig({
             { label: 'rune.input', slug: 'reference/api/input' },
             { label: 'Storage', slug: 'reference/api/storage' },
             { label: 'rune.log', slug: 'reference/api/log' },
+            { label: 'rune.profile', slug: 'reference/api/profile' },
             { label: 'rune.ui', slug: 'reference/api/ui' },
             { label: 'rune.ui.picker', slug: 'reference/api/picker' },
             { label: 'rune.pane', slug: 'reference/api/pane' },
