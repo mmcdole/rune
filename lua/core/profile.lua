@@ -34,7 +34,6 @@ local cache = setmetatable({}, { __mode = "k" })
 
 -- Parallel nesting stack avoids allocating a frame table per callback.
 local depth = 0
-local stack_t0 = {}
 local stack_child = {}
 local stack_bucket = {}
 local stack_gen = {}
@@ -49,15 +48,15 @@ local function clear_counters()
     cache = setmetatable({}, { __mode = "k" })
 end
 
--- Watchdog aborts unwind past timed_guarded_call on Lunar; reset the nesting
--- stack and active recursion counts so subsequent calls stay consistent.
+-- Watchdog aborts unwind past timed_guarded_call; reset the nesting stack and
+-- active recursion counts so subsequent calls stay consistent.
 rune._on_watchdog_reset(function()
     for i = 1, depth do
         local b = stack_bucket[i]
         if b then
             b.active_depth = 0
         end
-        stack_t0[i], stack_child[i], stack_bucket[i], stack_gen[i] = nil, nil, nil, nil
+        stack_child[i], stack_bucket[i], stack_gen[i] = nil, nil, nil
     end
     depth = 0
 end)
@@ -170,7 +169,6 @@ local function timed_guarded_call(label, data, fn, ...)
     stack_child[d] = 0
     stack_gen[d] = my_gen
     local t0 = clock()
-    stack_t0[d] = t0
 
     local ok, result = orig_guarded_call(label, data, fn, ...)
 
@@ -178,8 +176,17 @@ local function timed_guarded_call(label, data, fn, ...)
     if dt < 0 then
         dt = 0
     end
+    if depth > d then
+        for i = d + 1, depth do
+            local leaked = stack_bucket[i]
+            if leaked and leaked.active_depth > 0 then
+                leaked.active_depth = leaked.active_depth - 1
+            end
+            stack_child[i], stack_bucket[i], stack_gen[i] = nil, nil, nil
+        end
+    end
     local child = stack_child[d] or 0
-    stack_t0[d], stack_child[d], stack_bucket[d], stack_gen[d] = nil, nil, nil, nil
+    stack_child[d], stack_bucket[d], stack_gen[d] = nil, nil, nil
     depth = d - 1
     if b.active_depth > 0 then
         b.active_depth = b.active_depth - 1

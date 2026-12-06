@@ -333,13 +333,62 @@ func TestProfileSurvivesWatchdogAbort(t *testing.T) {
 
 	if err := engine.DoString("check.lua", `
 		local s = rune.profile.stats()
-		local healthy
+		local healthy, match_hook
 		for _, e in ipairs(s.entries) do
 			if e.name == "healthy" then healthy = e end
+			if e.name == "_trigger-output" then match_hook = e end
 		end
 		assert(healthy and healthy.calls == 1, "healthy trigger should record after watchdog abort")
 		assert(math.abs(healthy.self_time - 0.003) < 0.002, "healthy self_time = " .. healthy.self_time)
+		assert(match_hook and match_hook.total_time >= 0.002,
+			"outer _trigger-output active_depth must reset after watchdog abort: total_time = " ..
+			tostring(match_hook and match_hook.total_time))
 	`); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestProfileUnwindsLeakedInnerFramesCaughtByPcall(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	// Install a custom orig_guarded_call before start() that raises once for
+	// inner_boom, simulating an inner unwind caught by an outer callback's pcall.
+	if err := engine.DoString("pcall_unwind.lua", `
+		rune.alias.exact("inner_boom", function() testclock.advance_ms(4) end)
+		rune.trigger.contains("wrap", function()
+			testclock.advance_ms(2)
+			pcall(rune.send, "inner_boom")
+		end, { name = "outer-wrap" })
+
+		local real_guard = rune._guarded_call
+		local should_raise = true
+		rune._guarded_call = function(label, data, fn, ...)
+			if should_raise and data.name == "inner_boom" then
+				should_raise = false
+				error("simulated unwind", 0)
+			end
+			return real_guard(label, data, fn, ...)
+		end
+		rune.profile.start()
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	engine.OnOutput(text.NewLine("wrap"))
+	// Now invoke inner_boom normally; if its active_depth had stayed stuck at 1,
+	// total_time would remain 0.
+	dispatchTestCommand(engine, "inner_boom")
+
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		local inner
+		for _, e in ipairs(s.entries) do
+			if e.name == "inner_boom" then inner = e end
+		end
+		assert(inner and inner.calls == 1, "inner_boom calls = " .. tostring(inner and inner.calls))
+		assert(math.abs(inner.total_time - 0.004) < 0.002,
+			"inner_boom active_depth leaked across pcall unwind: total_time = " .. inner.total_time)
+	`)
 }
