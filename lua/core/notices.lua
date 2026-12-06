@@ -41,11 +41,11 @@ end
 
 -- Defaults
 
--- [System] notices, one named hook per event: notice-<event>.
+-- [System] notices, one named hook per event: notice-<event> (kebab-case).
 local function notice(event, render)
     rune.hooks.on(event, function(...)
         rune.echo(render(...))
-    end, { name = "notice-" .. event, priority = 100 })
+    end, { name = "notice-" .. event:gsub("_", "-"), priority = 100 })
 end
 
 notice("connecting", function(addr) return "[System] Connecting to " .. addr .. "..." end)
@@ -56,3 +56,5 @@ notice("reloading", function() return "[System] Reloading scripts..." end)
 notice("reloaded", function() return "[System] Scripts reloaded" end)
 notice("loaded", function(path) return "[System] Loaded: " .. path end)
 notice("error", function(msg) return red("[Error]") .. " " .. msg end)
+notice("callback_error", rune._format_callback_error)
+notice("quarantined", rune._format_quarantined)
