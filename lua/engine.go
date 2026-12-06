@@ -65,6 +65,9 @@ type Engine struct {
 	// Compiled regexes by pattern, shared by Regex objects and trigger
 	// matchers so each pattern compiles once. Survives Init.
 	regexps map[string]*regexp.Regexp
+
+	// Monotonic anchor for rune._clock().
+	startTime time.Time
 }
 
 // ---------------------------------------------------------------------------
@@ -82,6 +85,7 @@ func NewEngine(host Host) *Engine {
 		config:       defaultConfig(),
 		sessionStore: make(map[string]string),
 		CallTimeout:  defaultCallTimeout,
+		startTime:    host.Now(),
 	}
 	e.registerAPIs()
 	return e
