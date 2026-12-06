@@ -242,3 +242,189 @@ func TestQuarantineNotifiesRegistryListeners(t *testing.T) {
 		t.Fatal("quarantined bind still enabled in the bind snapshot")
 	}
 }
+
+func TestCallbackErrorAndQuarantinedHooks(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	setup := `
+		errors_seen = {}
+		quarantines_seen = {}
+		fail_flaky = true
+
+		rune.hooks.on("callback_error", function(info)
+			errors_seen[#errors_seen + 1] = info
+		end, { name = "observe-err" })
+		rune.hooks.on("quarantined", function(info)
+			quarantines_seen[#quarantines_seen + 1] = info
+		end, { name = "observe-quar" })
+
+		rune.trigger.contains("boom", function()
+			error("kaboom")
+		end, { name = "bad-trig", group = "combat" })
+
+		rune.trigger.contains("flaky", function()
+			if fail_flaky then error("blip") end
+		end, { name = "flaky-trig" })
+	`
+	if err := engine.DoString("combat.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainPrintCalls()
+
+	// Consecutive failure count resets after a successful call.
+	engine.OnOutput(text.NewLine("flaky"))
+	assertLua(t, engine, `
+		assert(#errors_seen == 1)
+		assert(errors_seen[1].failures == 1)
+		assert(errors_seen[1].reason == nil)
+		fail_flaky = false
+	`)
+	engine.OnOutput(text.NewLine("flaky")) // succeeds, resetting count
+	assertLua(t, engine, `fail_flaky = true`)
+	engine.OnOutput(text.NewLine("flaky"))
+	assertLua(t, engine, `
+		assert(#errors_seen == 2)
+		assert(errors_seen[2].failures == 1, "failures should reset after a success")
+		assert(#quarantines_seen == 0)
+	`)
+
+	// Three consecutive errors emit callback_error each time and quarantined on the 3rd.
+	for range 3 {
+		engine.OnOutput(text.NewLine("boom"))
+	}
+	assertLua(t, engine, `
+		assert(#errors_seen == 5, "want 5 total callback_error events, got " .. #errors_seen)
+		for i = 1, 3 do
+			local e = errors_seen[2 + i]
+			assert(e.kind == "trigger", "kind = " .. tostring(e.kind))
+			assert(e.name == "bad-trig")
+			assert(e.group == "combat")
+			assert(e.source and e.source:find("combat.lua"), "source = " .. tostring(e.source))
+			assert(e.label:find("bad-trig", 1, true))
+			assert(e.error:find("kaboom", 1, true))
+			assert(e.failures == i, "failures = " .. tostring(e.failures))
+			assert(e.reason == nil)
+		end
+
+		assert(#quarantines_seen == 1, "want 1 quarantined event, got " .. #quarantines_seen)
+		local q = quarantines_seen[1]
+		assert(q.kind == "trigger")
+		assert(q.name == "bad-trig")
+		assert(q.group == "combat")
+		assert(q.source and q.source:find("combat.lua"))
+		assert(q.label:find("bad-trig", 1, true))
+		assert(q.reason == "errors")
+		assert(q.failures == 3)
+		assert(q.error:find("kaboom", 1, true))
+	`)
+
+	// Default red and yellow notices still printed.
+	printed := strings.Join(host.DrainPrintCalls(), "\n")
+	if !strings.Contains(printed, "kaboom") || !strings.Contains(printed, "disabled after 3 consecutive errors") {
+		t.Fatalf("default notices missing:\n%s", printed)
+	}
+}
+
+func TestCallbackErrorAndQuarantinedNoticesCanBeSilenced(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	setup := `
+		seen_err, seen_quar = 0, 0
+		rune.hooks.disable("notice-callback-error")
+		rune.hooks.disable("notice-quarantined")
+		rune.hooks.on("callback_error", function() seen_err = seen_err + 1 end)
+		rune.hooks.on("quarantined", function() seen_quar = seen_quar + 1 end)
+		rune.trigger.contains("fail", function() error("silent-boom") end, { name = "quiet" })
+	`
+	if err := engine.DoString("quiet.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainPrintCalls()
+
+	for range 3 {
+		engine.OnOutput(text.NewLine("fail"))
+	}
+	assertLua(t, engine, `assert(seen_err == 3 and seen_quar == 1)`)
+	if printed := host.DrainPrintCalls(); len(printed) != 0 {
+		t.Fatalf("silenced notices still printed: %q", printed)
+	}
+
+	// Clearing hooks restores both core notices.
+	assertLua(t, engine, `
+		rune.hooks.clear()
+		rune.trigger.enable("quiet")
+	`)
+	for range 3 {
+		engine.OnOutput(text.NewLine("fail"))
+	}
+	printed := strings.Join(host.DrainPrintCalls(), "\n")
+	if !strings.Contains(printed, "silent-boom") || !strings.Contains(printed, "disabled after 3 consecutive errors") {
+		t.Fatalf("restored notices did not print:\n%s", printed)
+	}
+}
+
+func TestGuardEventHandlerErrorsFallBackWithoutRecursion(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	setup := `
+		observer_runs, quar_seen = 0, 0
+		rune.hooks.on("callback_error", function(info)
+			observer_runs = observer_runs + 1
+			error("observer-bug")
+		end, { name = "broken-observer", priority = 10 })
+		rune.hooks.on("quarantined", function()
+			quar_seen = quar_seen + 1
+			error("quar-observer-bug")
+		end, { name = "broken-quar", priority = 10 })
+
+		rune.trigger.contains("trip", function() error("root-cause") end, { name = "tripper" })
+		rune.trigger.contains("self-remove", function() error("bye") end, { name = "remover" })
+		rune.hooks.on("callback_error", function(info)
+			if info.name == "remover" and info.failures == 3 then
+				rune.trigger.remove("remover")
+			end
+		end, { name = "remove-on-3" })
+	`
+	if err := engine.DoString("reentry.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainPrintCalls()
+
+	for range 3 {
+		engine.OnOutput(text.NewLine("trip"))
+	}
+	assertLua(t, engine, `
+		assert(observer_runs == 3, "observer should run once per failure, not recurse: " .. observer_runs)
+		assert(quar_seen == 1, "quarantined observer should run once, not recurse: " .. quar_seen)
+		assert(not rune.hooks.get("broken-observer")._data.enabled, "broken observer must still be quarantined")
+	`)
+	printed := strings.Join(host.DrainPrintCalls(), "\n")
+	for _, want := range []string{"root-cause", "observer-bug", "quar-observer-bug", "disabled after 3 consecutive errors"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("expected fallback/notice containing %q, got:\n%s", want, printed)
+		}
+	}
+
+	// Removing an entry inside callback_error on its 3rd failure suppresses quarantined.
+	for range 3 {
+		engine.OnOutput(text.NewLine("self-remove"))
+	}
+	assertLua(t, engine, `assert(quar_seen == 1, "removed entry must not emit quarantined")`)
+
+	// Destroying rune.hooks still falls back to direct echo on callbacks that
+	// don't dispatch through rune.hooks (such as binds).
+	if err := engine.DoString("sabotage", `
+		rune.bind("f6", function() error("no-hooks") end)
+		rune.hooks = nil
+	`); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainPrintCalls()
+	engine.HandleKeyBind("f6")
+	if printed := strings.Join(host.DrainPrintCalls(), "\n"); !strings.Contains(printed, "no-hooks") {
+		t.Fatalf("expected direct echo fallback when rune.hooks is nil, got:\n%s", printed)
+	}
+}

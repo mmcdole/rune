@@ -188,7 +188,9 @@ All handlers run; return values are ignored.
 | `disconnected` | none | Connection closed |
 | `reloading` / `reloaded` | none | Around `/reload` (order: `reloading`, `ready`, `reloaded`) |
 | `loaded` | path | After `/load` or `rune.load` loads a file (not for startup auto-load) |
-| `error` | message | On reported errors |
+| `error` | message | On engine-level errors |
+| `callback_error` | info table | Synchronously whenever a registered callback raises an error |
+| `quarantined` | info table | Synchronously when a callback is disabled after 3 consecutive errors or a script watchdog interruption |
 | `input_changed` | text | Whenever the input buffer changes, including typing or paste, history or completion, `rune.input.set`, and the post-submit draft |
 | `window_size_changed` | width, height | On the first reported terminal size and every resize; `rune.state.width`/`height` already hold the new values |
 | `gmcp` | package, data, raw JSON | On every GMCP message, before package-specific `rune.gmcp.on` handlers |
@@ -216,6 +218,23 @@ rune.hooks.on("window_size_changed", fit_sidebar)
 `rune.state.width` sets the initial region state; the hook handles later
 changes.
 
+`callback_error` and `quarantined` fire synchronously at the failure with an
+info table:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `label` | string | Formatted entry label (for example `Trigger "bad" @combat.lua:12`) |
+| `kind` | string | Entry kind: `"alias"`, `"bar"`, `"bind"`, `"command"`, `"gmcp"`, `"hook"`, `"timer"`, or `"trigger"` |
+| `name` | string \| nil | Entry name, if named |
+| `group` | string \| nil | Entry group, if grouped |
+| `source` | string \| nil | Registering script `file:line`, if known |
+| `error` | string | Error message (for watchdog quarantines, `"exceeded the script watchdog"`) |
+| `failures` | number | Consecutive failure count (resets after a successful run or re-enable) |
+| `reason` | string \| nil | `quarantined` only: `"errors"` or `"watchdog"` |
+
+If a handler on `callback_error` or `quarantined` itself fails, Rune echoes
+that error directly instead of re-emitting the event.
+
 ## Named core handlers
 
 Every hook Rune installs has a name; `/hooks` lists them with a `core` tag.
@@ -228,7 +247,7 @@ change between releases. These are public, for you to disable or replace:
 | `log-output` | `output` | Writes server lines to an open log (priority 200) |
 | `log-echo` | `echo` | Writes echoed input to an open log (priority 200) |
 | `gmcp-hello` | `gmcp_enabled` | Sends `Core.Hello` (priority 100); subscriptions are sent separately, after it |
-| `notice-<event>` | each of `connecting`, `connected`, `disconnecting`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error` | Prints the `[System]` or `[Error]` line for that event |
+| `notice-<event>` | each of `connecting`, `connected`, `disconnecting`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error`, `callback_error` (`notice-callback-error`), `quarantined` | Prints the `[System]`, `[Error]`, or callback error/quarantine notice for that event |
 
 Replace one by registering a handler under the same name; `rune.hooks.clear()`
 brings the default back:

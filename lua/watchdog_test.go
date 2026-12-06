@@ -275,6 +275,67 @@ func TestRunawayQuarantineNotifiesRegistryListeners(t *testing.T) {
 	}
 }
 
+func TestWatchdogQuarantineEmitsQuarantinedHook(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	engine.CallTimeout = 50 * time.Millisecond
+
+	setup := `
+		seen = {}
+		rune.hooks.on("quarantined", function(info)
+			seen[#seen + 1] = info
+		end, { name = "watch-quar" })
+		rune.trigger.contains("spin", function() ` + runawayLoop() + ` end, { name = "spinner", group = "bot" })
+	`
+	if err := engine.DoString("runaway.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+	host.DrainPrintCalls()
+
+	engine.OnOutput(text.NewLine("spin"))
+
+	engine.CallTimeout = defaultCallTimeout
+	assertLua(t, engine, `
+		assert(#seen == 1, "want 1 quarantined event, got " .. #seen)
+		local q = seen[1]
+		assert(q.kind == "trigger", "kind = " .. tostring(q.kind))
+		assert(q.name == "spinner", "name = " .. tostring(q.name))
+		assert(q.group == "bot", "group = " .. tostring(q.group))
+		assert(q.source and q.source:find("runaway.lua"), "source = " .. tostring(q.source))
+		assert(q.reason == "watchdog", "reason = " .. tostring(q.reason))
+		assert(q.failures == 1, "failures = " .. tostring(q.failures))
+		assert(q.error == "exceeded the script watchdog", "error = " .. tostring(q.error))
+	`)
+	if printed := strings.Join(host.DrainPrintCalls(), "\n"); !strings.Contains(printed, "disabled after exceeding the script watchdog") {
+		t.Fatalf("expected watchdog quarantine notice, got:\n%s", printed)
+	}
+
+	// A runaway inside a quarantined handler must fall back to direct echo and
+	// leave future guard events working.
+	engine.CallTimeout = 50 * time.Millisecond
+	if err := engine.DoString("runaway-observer.lua", `
+		rune.hooks.on("quarantined", function() `+runawayLoop()+` end, { name = "bad-quar", priority = 10 })
+		rune.trigger.contains("trip2", function() error("boom2") end, { name = "tripper2" })
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		engine.OnOutput(text.NewLine("trip2"))
+	}
+	engine.CallTimeout = defaultCallTimeout
+	assertLua(t, engine, `
+		assert(not rune.hooks.get("bad-quar")._data.enabled, "runaway quarantined handler must be disabled")
+		seen = {}
+		rune.trigger.contains("trip3", function() error("boom3") end, { name = "tripper3" })
+	`)
+	for range 3 {
+		engine.OnOutput(text.NewLine("trip3"))
+	}
+	assertLua(t, engine, `
+		assert(#seen == 1 and seen[1].name == "tripper3", "guard events must still fire after observer watchdog abort")
+	`)
+}
+
 // expireDeadline moves the active watchdog deadline into the past.
 func expireDeadline(t *testing.T, engine *Engine) {
 	t.Helper()

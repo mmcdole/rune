@@ -149,8 +149,9 @@ The matching slash commands — `/triggers`, `/aliases`, `/timers`,
 
 A callback that errors 3 times consecutively is disabled individually,
 with a notice. A callback the script watchdog interrupts is disabled on
-the first interruption. Re-enable it (`.enable(name)`), re-register it, or
-`/reload` to reset the count; one successful run also clears it. See
+the first interruption. Both emit [`callback_error` / `quarantined`](/reference/api/hooks/#notification-events)
+hooks so scripts can alert or route them elsewhere. Re-enable it (`.enable(name)`),
+re-register it, or `/reload` to reset the count; one successful run also clears it. See
 [The Scripting Model](/scripting/model/#quarantine).
 
 **Related:** [The Scripting Model](/scripting/model/) ·

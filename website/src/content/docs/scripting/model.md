@@ -204,6 +204,9 @@ because every repeat would freeze the client for the full timeout.
 To recover, fix the error and re-enable the item with `h:enable()`,
 `rune.trigger.enable("name")`, or `/reload` (re-registering
 resets the failure count). One successful run also clears the count.
+To react programmatically (for example, mirroring failures to an alerts pane or
+triggering a notification), hook the [`callback_error` and `quarantined`](/reference/api/hooks/#notification-events)
+events.
 
 ## Source attribution
 
