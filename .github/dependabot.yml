@@ -5,6 +5,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
     groups:
       go-dependencies:
         patterns: ["*"]
@@ -13,6 +15,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
     groups:
       github-actions:
         patterns: ["*"]
@@ -21,6 +25,8 @@ updates:
     directory: "/website"
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
     groups:
       website-dependencies:
         patterns: ["*"]

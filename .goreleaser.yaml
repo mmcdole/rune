@@ -30,6 +30,10 @@ checksum:
   name_template: checksums.txt
 
 release:
+  # release-please creates the GitHub Release with its notes; keep them
+  # intact when attaching archives, and replace assets on manual re-runs.
+  mode: keep-existing
+  replace_existing_artifacts: true
   # v1.2.3-beta.1 style tags publish as prereleases automatically.
   prerelease: auto
 
