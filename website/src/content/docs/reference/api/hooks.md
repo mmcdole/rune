@@ -189,8 +189,8 @@ All handlers run; return values are ignored.
 | `reloading` / `reloaded` | none | Around `/reload` (order: `reloading`, `ready`, `reloaded`) |
 | `loaded` | path | After `/load` or `rune.load` loads a file (not for startup auto-load) |
 | `error` | message | On engine-level errors |
-| `callback_error` | info table | Synchronously whenever a registered callback raises an error |
-| `quarantined` | info table | Synchronously when a callback is disabled after 3 consecutive errors or a script watchdog interruption |
+| `callback_error` | info table | Whenever a registered callback raises an error |
+| `quarantined` | info table | When a callback is disabled after 3 consecutive errors or a script watchdog interruption |
 | `input_changed` | text | Whenever the input buffer changes, including typing or paste, history or completion, `rune.input.set`, and the post-submit draft |
 | `window_size_changed` | width, height | On the first reported terminal size and every resize; `rune.state.width`/`height` already hold the new values |
 | `gmcp` | package, data, raw JSON | On every GMCP message, before package-specific `rune.gmcp.on` handlers |
