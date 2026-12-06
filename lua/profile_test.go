@@ -1,0 +1,345 @@
+package lua
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mmcdole/rune/script"
+	"github.com/mmcdole/rune/text"
+)
+
+func registerTestClockAdvance(engine *Engine, host *MockHost) {
+	engine.vm.RegisterModule("testclock", map[string]script.GoFunc{
+		"advance_ms": func(c *script.Call) error {
+			host.Advance(time.Duration(c.Num(1) * float64(time.Millisecond)))
+			return nil
+		},
+	}, nil)
+}
+
+func TestProfileLifecycleAndZeroOverheadSwap(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	assertLua(t, engine, `
+		assert(not rune.profile.is_running())
+		local orig_guard = rune._guarded_call
+		local orig_hooks = rune.hooks._call
+		local orig_bars = rune.bars._render_all
+
+		local empty = rune.profile.stats()
+		assert(empty.running == false and empty.elapsed == 0 and empty.lua_time == 0)
+		assert(empty.lines == 0 and empty.prompts == 0 and empty.gmcp == 0 and empty.bar_passes == 0)
+		assert(#empty.entries == 0)
+
+		assert(rune.profile.start() == true)
+		assert(rune.profile.start() == false, "second start must be a no-op")
+		assert(rune.profile.is_running() == true)
+		assert(rune._guarded_call ~= orig_guard)
+		assert(rune.hooks._call ~= orig_hooks)
+		assert(rune.bars._render_all ~= orig_bars)
+
+		assert(rune.profile.stop() == true)
+		assert(rune.profile.stop() == false, "second stop must be a no-op")
+		assert(rune.profile.is_running() == false)
+		assert(rune._guarded_call == orig_guard, "guarded_call must be restored on stop")
+		assert(rune.hooks._call == orig_hooks, "hooks._call must be restored on stop")
+		assert(rune.bars._render_all == orig_bars, "bars._render_all must be restored on stop")
+	`)
+}
+
+func TestProfileSelfInclusiveMaxAndTotals(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	setup := `
+		call_n = 0
+		rune.alias.exact("hit", function()
+			testclock.advance_ms(call_n == 1 and 10 or 2)
+		end)
+		rune.trigger.contains("goblin", function()
+			call_n = call_n + 1
+			testclock.advance_ms(call_n == 1 and 3 or 7)
+			rune.send("hit")
+		end, { name = "goblin-trig" })
+		rune.gmcp.on("Char.Vitals", function()
+			testclock.advance_ms(4)
+		end, { name = "vitals-gmcp" })
+		rune.ui.bar("hp", function()
+			testclock.advance_ms(1)
+			return "HP"
+		end)
+		rune.profile.start()
+	`
+	if err := engine.DoString("combat.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+
+	// Call 1: trig self=3ms + alias self=10ms -> trig incl=13ms
+	// Call 2: trig self=7ms + alias self=2ms  -> trig incl=9ms
+	// So trig max_time (self) = 7ms (not 13ms!), self_time = 10ms, total_time = 22ms.
+	engine.OnOutput(text.NewLine("A goblin attacks!"))
+	engine.OnOutput(text.NewLine("Another goblin!"))
+	engine.OnPrompt(text.NewLine("HP> "), true)
+	engine.OnGMCP("Char.Vitals", `{"hp":100}`)
+	engine.RenderBars(80)
+	host.Advance(100 * time.Millisecond)
+
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		assert(s.running == true)
+		assert(s.lines == 2, "lines = " .. s.lines)
+		assert(s.prompts == 1, "prompts = " .. s.prompts)
+		assert(s.gmcp == 1, "gmcp = " .. s.gmcp)
+		assert(s.bar_passes == 1, "bar_passes = " .. s.bar_passes)
+
+		local by_name = {}
+		local sum_self = 0
+		for _, e in ipairs(s.entries) do
+			if e.name then by_name[e.name] = e end
+			sum_self = sum_self + e.self_time
+		end
+		assert(math.abs(sum_self - s.lua_time) < 1e-9, "lua_time must equal sum of self_time")
+
+		local trig = by_name["goblin-trig"]
+		assert(trig and trig.kind == "trigger" and trig.calls == 2)
+		assert(math.abs(trig.self_time - 0.010) < 1e-6, "trig self = " .. trig.self_time)
+		assert(math.abs(trig.total_time - 0.022) < 1e-6, "trig total = " .. trig.total_time)
+		assert(math.abs(trig.mean_time - 0.005) < 1e-6, "trig mean = " .. trig.mean_time)
+		assert(math.abs(trig.max_time - 0.007) < 1e-6, "trig max self = " .. trig.max_time)
+
+		local alias = by_name["hit"]
+		assert(alias and alias.kind == "alias" and alias.calls == 2)
+		assert(math.abs(alias.self_time - 0.012) < 1e-6, "alias self = " .. alias.self_time)
+		assert(math.abs(alias.total_time - 0.012) < 1e-6, "alias total = " .. alias.total_time)
+		assert(math.abs(alias.max_time - 0.010) < 1e-6, "alias max = " .. alias.max_time)
+
+		local match_hook = by_name["_trigger-output"]
+		assert(match_hook and match_hook.kind == "hook" and match_hook.calls == 2)
+		assert(match_hook.self_time < 0.001, "matching pass self must exclude trigger actions: " .. match_hook.self_time)
+		assert(math.abs(match_hook.total_time - 0.022) < 1e-6, "matching pass total = " .. match_hook.total_time)
+
+		local g = by_name["vitals-gmcp"]
+		assert(g and g.kind == "gmcp" and g.calls == 1 and math.abs(g.self_time - 0.004) < 1e-6)
+
+		-- Snapshot mutation must not corrupt internal stats.
+		trig.calls = 999
+		local s2 = rune.profile.stats()
+		for _, e in ipairs(s2.entries) do
+			if e.name == "goblin-trig" then
+				assert(e.calls == 2, "stats() returned mutable internal bucket")
+			end
+		end
+	`)
+}
+
+func TestProfileRecursionDoesNotDoubleCountInclusiveTime(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	setup := `
+		depth_left = 3
+		rune.alias.exact("rec", function()
+			testclock.advance_ms(5)
+			depth_left = depth_left - 1
+			if depth_left > 0 then
+				rune.send("rec")
+			end
+		end)
+		rune.profile.start()
+	`
+	if err := engine.DoString("rec.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+
+	dispatchTestCommand(engine, "rec")
+
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		local rec
+		for _, e in ipairs(s.entries) do
+			if e.name == "rec" then rec = e end
+		end
+		assert(rec and rec.calls == 3, "calls = " .. tostring(rec and rec.calls))
+		assert(math.abs(rec.self_time - 0.015) < 1e-6, "self = " .. rec.self_time)
+		assert(math.abs(rec.total_time - 0.015) < 1e-6, "recursive total must not double-count: " .. rec.total_time)
+		assert(math.abs(rec.max_time - 0.005) < 1e-6, "max = " .. rec.max_time)
+	`)
+}
+
+func TestProfileMergesRemovedReaddedAndUnnamedOneShots(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	setup := `
+		local function add_named()
+			rune.trigger.contains("ping", function() testclock.advance_ms(2) end, { name = "pinger" })
+		end
+		local function add_once()
+			rune.trigger.contains("once-line", function() testclock.advance_ms(3) end, { once = true })
+		end
+		local function add_timer(d)
+			rune.timer.after(d, function() testclock.advance_ms(4) end)
+		end
+
+		rune.profile.start()
+		add_named()
+		add_once()
+		add_timer(1)
+		_G.readd_named = add_named
+		_G.readd_once = add_once
+		_G.readd_timer = add_timer
+	`
+	if err := engine.DoString("oneshot.lua", setup); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fire named trigger, remove it, re-add under same name, fire again, then remove it.
+	engine.OnOutput(text.NewLine("ping"))
+	assertLua(t, engine, `rune.trigger.remove("pinger"); readd_named()`)
+	engine.OnOutput(text.NewLine("ping"))
+	assertLua(t, engine, `rune.trigger.remove("pinger")`)
+
+	// Fire two distinct unnamed once-triggers from the same site.
+	engine.OnOutput(text.NewLine("once-line"))
+	assertLua(t, engine, `readd_once()`)
+	engine.OnOutput(text.NewLine("once-line"))
+
+	// Fire two distinct unnamed one-shot timers with different delays from the same site.
+	timers := host.DrainScheduledTimers()
+	engine.OnTimer(timers[0].ID)
+	assertLua(t, engine, `readd_timer(5)`)
+	timers = host.DrainScheduledTimers()
+	engine.OnTimer(timers[0].ID)
+
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		local named_rows, once_rows, timer_rows = 0, 0, 0
+		for _, e in ipairs(s.entries) do
+			if e.name == "pinger" then
+				named_rows = named_rows + 1
+				assert(e.calls == 2, "re-added named trigger calls = " .. e.calls)
+			elseif e.kind == "trigger" and e.name == nil and e.label:find("once-line", 1, true) then
+				once_rows = once_rows + 1
+				assert(e.calls == 2, "merged unnamed once trigger calls = " .. e.calls)
+				assert(not e.label:find("#", 1, true), "unnamed bucket label should not freeze #id: " .. e.label)
+			elseif e.kind == "timer" and e.name == nil then
+				timer_rows = timer_rows + 1
+				assert(e.calls == 2, "merged unnamed one-shot timer calls = " .. e.calls)
+				assert(not e.label:find("#", 1, true), "unnamed timer label should not freeze #id: " .. e.label)
+			end
+		end
+		assert(named_rows == 1, "named_rows = " .. named_rows)
+		assert(once_rows == 1, "once_rows = " .. once_rows)
+		assert(timer_rows == 1, "timer_rows = " .. timer_rows)
+	`)
+}
+
+func TestProfileCommandAndReloadPersistence(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	assertLua(t, engine, `
+		rune.trigger.contains("tick", function() testclock.advance_ms(5) end, { name = "ticker" })
+	`)
+
+	host.DrainPrintCalls()
+	dispatchTestCommand(engine, "/profile on")
+	assertLua(t, engine, `assert(rune.profile.is_running())`)
+
+	engine.OnOutput(text.NewLine("tick"))
+	host.Advance(time.Second)
+
+	// /profile reset from inside the /profile command must not pollute the fresh counters.
+	dispatchTestCommand(engine, "/profile reset")
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		assert(s.running == true and s.lines == 0 and #s.entries == 0,
+			"reset from /profile command left stale entries: " .. #s.entries)
+	`)
+
+	engine.OnOutput(text.NewLine("tick"))
+	host.Advance(2 * time.Second)
+
+	// /profile off from inside /profile must freeze elapsed and not record itself after stop.
+	dispatchTestCommand(engine, "/profile off")
+	host.Advance(10 * time.Second)
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		assert(s.running == false)
+		assert(math.abs(s.elapsed - 2.005) < 0.01, "elapsed changed after stop: " .. s.elapsed)
+		for _, e in ipairs(s.entries) do
+			assert(e.name ~= "profile", "/profile off should not record itself after stopping")
+		end
+	`)
+
+	// /profile report prints the header, totals line, and formatted columns.
+	host.DrainPrintCalls()
+	dispatchTestCommand(engine, "/profile report 5 max")
+	printed := text.StripANSI(strings.Join(host.DrainPrintCalls(), "\n"))
+	for _, want := range []string{"[Profile] stopped", "1 lines", "Lua ", "ms/s", "ticker"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("report missing %q:\n%s", want, printed)
+		}
+	}
+
+	// Active profile persists across /reload with fresh counters; stop clears persistence.
+	dispatchTestCommand(engine, "/profile start")
+	engine.OnOutput(text.NewLine("tick"))
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.LoadCore(); err != nil {
+		t.Fatal(err)
+	}
+	assertLua(t, engine, `
+		assert(rune.profile.is_running(), "profile should stay active across /reload")
+		local s = rune.profile.stats()
+		assert(s.lines == 0 and #s.entries == 0, "counters should start fresh after /reload")
+	`)
+
+	dispatchTestCommand(engine, "/profile stop")
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.LoadCore(); err != nil {
+		t.Fatal(err)
+	}
+	assertLua(t, engine, `assert(not rune.profile.is_running(), "stopped profile must not restart on /reload")`)
+}
+
+func TestProfileSurvivesWatchdogAbort(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+	engine.CallTimeout = 50 * time.Millisecond
+
+	if err := engine.DoString("spin.lua", `
+		rune.trigger.contains("spin", function() `+runawayLoop()+` end, { name = "spinner" })
+		rune.trigger.contains("ok", function() testclock.advance_ms(3) end, { name = "healthy" })
+		rune.profile.start()
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	engine.OnOutput(text.NewLine("spin"))
+	engine.CallTimeout = defaultCallTimeout
+	engine.OnOutput(text.NewLine("ok"))
+
+	if err := engine.DoString("check.lua", `
+		local s = rune.profile.stats()
+		local healthy
+		for _, e in ipairs(s.entries) do
+			if e.name == "healthy" then healthy = e end
+		end
+		assert(healthy and healthy.calls == 1, "healthy trigger should record after watchdog abort")
+		assert(math.abs(healthy.self_time - 0.003) < 0.002, "healthy self_time = " .. healthy.self_time)
+	`); err != nil {
+		t.Fatal(err)
+	}
+}

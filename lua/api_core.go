@@ -114,6 +114,13 @@ func (e *Engine) registerCoreFuncs() {
 			return nil
 		},
 
+		// rune._clock(): Monotonic seconds elapsed since the engine started,
+		// with nanosecond float64 precision.
+		"_clock": func(c *script.Call) error {
+			c.Return(e.host.Now().Sub(e.startTime).Seconds())
+			return nil
+		},
+
 		// rune._quit(): Exit the client
 		"_quit": func(c *script.Call) error {
 			e.host.Quit()
