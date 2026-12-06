@@ -21,6 +21,7 @@
 --   while emitting either event fall back to direct echo to avoid recursion.
 
 local MAX_CONSECUTIVE_FAILURES = 3
+local red, yellow = rune.style.red, rune.style.yellow
 
 -- Entries currently inside guarded_call, outermost first. Lunar raises on
 -- every instruction past the watchdog deadline, so an interrupted call never
@@ -51,15 +52,15 @@ local function label_text(label, data)
 end
 
 local function format_callback_error(info)
-    return rune.style.red("[" .. info.label .. "]") .. " error: " .. tostring(info.error)
+    return red("[" .. tostring(info.label) .. "]") .. " error: " .. tostring(info.error)
 end
 
 local function format_quarantined(info)
     if info.reason == "watchdog" then
-        return rune.style.yellow("[" .. info.label .. "]") ..
+        return yellow("[" .. tostring(info.label) .. "]") ..
             " disabled after exceeding the script watchdog"
     end
-    return rune.style.yellow("[" .. info.label .. "]") .. " disabled after " ..
+    return yellow("[" .. tostring(info.label) .. "]") .. " disabled after " ..
         tostring(info.failures) .. " consecutive errors"
 end
 
@@ -83,13 +84,19 @@ end
 
 local function emit_guard_event(event, info, fallback)
     local hooks = rune.hooks
-    if in_guard_event or not hooks or not hooks._call then
+    if in_guard_event or type(hooks) ~= "table" or type(hooks._call) ~= "function" then
         rune.echo(fallback(info))
         return
     end
     in_guard_event = true
-    hooks._call(event, info)
+    local ok, err = pcall(hooks._call, event, info)
+    if not ok and rune._watchdog_expired() then
+        error(err, 0)
+    end
     in_guard_event = false
+    if not ok then
+        rune.echo(fallback(info))
+    end
 end
 
 local function disable_runaway(label, data)
@@ -123,14 +130,14 @@ function rune._guarded_call(label, data, fn, ...)
         if not pending_runaway then
             pending_runaway = { label = label, data = data }
         end
-        return false, nil
+        error(result, 0)
     end
 
     data.failures = (data.failures or 0) + 1
     label = label_text(label, data)
     local err_msg = tostring(result)
     emit_guard_event("callback_error", entry_info(label, data, err_msg), format_callback_error)
-    if data.failures >= MAX_CONSECUTIVE_FAILURES and data.enabled and not data.removed then
+    if (data.failures or 0) >= MAX_CONSECUTIVE_FAILURES and data.enabled and not data.removed then
         data._handle:disable()
         emit_guard_event("quarantined", entry_info(label, data, err_msg, "errors"), format_quarantined)
     end
@@ -143,9 +150,11 @@ end
 
 -- INTERNAL: called by Go under a fresh deadline after the watchdog
 -- interrupts a Lua entry. The interrupted guarded_call either never reached
--- its post-pcall check (Lunar) or deferred quarantine (LuaJIT); either way,
--- the innermost active entry is the callback that was running.
-function rune._quarantine_runaway()
+-- its post-pcall check (Lunar) or re-raised after recording pending_runaway
+-- (LuaJIT); either way, the innermost active entry is the callback that was
+-- running. fallback_only skips hook dispatch when a quarantined handler itself
+-- timed out.
+function rune._quarantine_runaway(fallback_only)
     for i = 1, #reset_hooks do
         reset_hooks[i]()
     end
@@ -158,6 +167,9 @@ function rune._quarantine_runaway()
         label, data = active_labels[depth], active_entries[depth]
     end
     active_labels, active_entries = {}, {}
+    if fallback_only then
+        in_guard_event = true
+    end
     disable_runaway(label, data)
     in_guard_event = false
 end

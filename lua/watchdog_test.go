@@ -282,10 +282,15 @@ func TestWatchdogQuarantineEmitsQuarantinedHook(t *testing.T) {
 
 	setup := `
 		seen = {}
+		cb_errs = 0
+		rune.hooks.on("callback_error", function()
+			cb_errs = cb_errs + 1
+		end, { name = "watch-err" })
 		rune.hooks.on("quarantined", function(info)
 			seen[#seen + 1] = info
 		end, { name = "watch-quar" })
 		rune.trigger.contains("spin", function() ` + runawayLoop() + ` end, { name = "spinner", group = "bot" })
+		rune.trigger.contains("once-spin", function() ` + runawayLoop() + ` end, { name = "once-spinner", once = true })
 	`
 	if err := engine.DoString("runaway.lua", setup); err != nil {
 		t.Fatal(err)
@@ -296,6 +301,7 @@ func TestWatchdogQuarantineEmitsQuarantinedHook(t *testing.T) {
 
 	engine.CallTimeout = defaultCallTimeout
 	assertLua(t, engine, `
+		assert(cb_errs == 0, "watchdog interruption must not emit callback_error, got " .. cb_errs)
 		assert(#seen == 1, "want 1 quarantined event, got " .. #seen)
 		local q = seen[1]
 		assert(q.kind == "trigger", "kind = " .. tostring(q.kind))
@@ -310,29 +316,61 @@ func TestWatchdogQuarantineEmitsQuarantinedHook(t *testing.T) {
 		t.Fatalf("expected watchdog quarantine notice, got:\n%s", printed)
 	}
 
-	// A runaway inside a quarantined handler must fall back to direct echo and
-	// leave future guard events working.
+	// A once=true trigger interrupted by the watchdog still emits quarantined on both backends.
+	engine.CallTimeout = 50 * time.Millisecond
+	engine.OnOutput(text.NewLine("once-spin"))
+	engine.CallTimeout = defaultCallTimeout
+	assertLua(t, engine, `
+		assert(#seen == 2 and seen[2].name == "once-spinner" and seen[2].reason == "watchdog",
+			"once trigger watchdog quarantine missing: count=" .. #seen)
+	`)
+
+	// A runaway inside a quarantined handler during a normal 3-error quarantine
+	// must fall back to direct echo (not re-emit quarantined) and leave future guard events working.
 	engine.CallTimeout = 50 * time.Millisecond
 	if err := engine.DoString("runaway-observer.lua", `
+		seen = {}
 		rune.hooks.on("quarantined", function() `+runawayLoop()+` end, { name = "bad-quar", priority = 10 })
 		rune.trigger.contains("trip2", function() error("boom2") end, { name = "tripper2" })
 	`); err != nil {
 		t.Fatal(err)
 	}
+	host.DrainPrintCalls()
 	for range 3 {
 		engine.OnOutput(text.NewLine("trip2"))
 	}
 	engine.CallTimeout = defaultCallTimeout
 	assertLua(t, engine, `
+		assert(#seen == 0, "bad-quar timed out before watch-quar and must not re-emit quarantined: " .. #seen)
 		assert(not rune.hooks.get("bad-quar")._data.enabled, "runaway quarantined handler must be disabled")
-		seen = {}
-		rune.trigger.contains("trip3", function() error("boom3") end, { name = "tripper3" })
 	`)
-	for range 3 {
-		engine.OnOutput(text.NewLine("trip3"))
+	if printed := strings.Join(host.DrainPrintCalls(), "\n"); !strings.Contains(printed, `"bad-quar"`) {
+		t.Fatalf("expected direct echo fallback for runaway quarantined observer, got:\n%s", printed)
 	}
+
+	// A runaway inside a quarantined handler during a WATCHDOG quarantine must
+	// also clean up without wedging in_guard_event or pending_runaway.
+	engine.CallTimeout = 50 * time.Millisecond
+	if err := engine.DoString("runaway-in-watchdog.lua", `
+		seen = {}
+		rune.hooks.on("quarantined", function() `+runawayLoop()+` end, { name = "bad-quar2", priority = 10 })
+		rune.trigger.contains("spin2", function() `+runawayLoop()+` end, { name = "spinner2" })
+		rune.trigger.contains("spin3", function() `+runawayLoop()+` end, { name = "spinner3" })
+	`); err != nil {
+		t.Fatal(err)
+	}
+	engine.OnOutput(text.NewLine("spin2"))
+	engine.CallTimeout = defaultCallTimeout
 	assertLua(t, engine, `
-		assert(#seen == 1 and seen[1].name == "tripper3", "guard events must still fire after observer watchdog abort")
+		assert(not rune.trigger.get("spinner2")._data.enabled, "spinner2 must be disabled")
+		assert(not rune.hooks.get("bad-quar2")._data.enabled, "bad-quar2 must be disabled by fallback cleanup")
+	`)
+	engine.CallTimeout = 50 * time.Millisecond
+	engine.OnOutput(text.NewLine("spin3"))
+	engine.CallTimeout = defaultCallTimeout
+	assertLua(t, engine, `
+		assert(not rune.trigger.get("spinner3")._data.enabled, "spinner3 must be disabled (no stale pending_runaway)")
+		assert(#seen == 1 and seen[1].name == "spinner3", "guard events must still fire after watchdog-in-watchdog abort")
 	`)
 }
 

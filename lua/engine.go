@@ -343,8 +343,16 @@ func (e *Engine) quarantineRunaway() {
 		return
 	}
 	found, err := e.vm.CallModule("rune", "_quarantine_runaway", 0, nil, nil)
+	exceeded := e.deadlineExceeded()
 	if disarmErr := e.setDeadline(time.Time{}); err == nil {
 		err = disarmErr
+	}
+	if exceeded {
+		// A quarantined hook itself timed out; clean up without dispatching hooks.
+		if armErr := e.armWatchdog(); armErr == nil {
+			_, _ = e.vm.CallModule("rune", "_quarantine_runaway", 0, []any{true}, nil)
+			_ = e.setDeadline(time.Time{})
+		}
 	}
 	if err != nil {
 		e.host.Print(text.Red("[Error] quarantine runaway script: " + err.Error()))

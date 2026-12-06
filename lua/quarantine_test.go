@@ -414,17 +414,47 @@ func TestGuardEventHandlerErrorsFallBackWithoutRecursion(t *testing.T) {
 	}
 	assertLua(t, engine, `assert(quar_seen == 1, "removed entry must not emit quarantined")`)
 
-	// Destroying rune.hooks still falls back to direct echo on callbacks that
-	// don't dispatch through rune.hooks (such as binds).
-	if err := engine.DoString("sabotage", `
+	// Calling enable() inside callback_error resets data.failures to nil and must not crash.
+	if err := engine.DoString("forgive.lua", `
+		forgive_runs = 0
+		rune.trigger.contains("forgive", function() error("transient") end, { name = "forgiven" })
+		rune.hooks.on("callback_error", function(info)
+			if info.name == "forgiven" then
+				forgive_runs = forgive_runs + 1
+				rune.trigger.enable("forgiven")
+			end
+		end, { name = "forgive-hook" })
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		engine.OnOutput(text.NewLine("forgive"))
+	}
+	assertLua(t, engine, `
+		assert(forgive_runs == 4, "forgiven trigger should keep running without crashing: " .. forgive_runs)
+		assert(quar_seen == 1, "forgiven trigger should not be quarantined")
+	`)
+
+	// Sabotaging rune.hooks._call to throw falls back to direct echo and does not leak in_guard_event.
+	if err := engine.DoString("sabotage-call", `
+		orig_call = rune.hooks._call
 		rune.bind("f6", function() error("no-hooks") end)
-		rune.hooks = nil
+		rune.hooks._call = function() error("dispatch-broken") end
 	`); err != nil {
 		t.Fatal(err)
 	}
 	host.DrainPrintCalls()
 	engine.HandleKeyBind("f6")
 	if printed := strings.Join(host.DrainPrintCalls(), "\n"); !strings.Contains(printed, "no-hooks") {
-		t.Fatalf("expected direct echo fallback when rune.hooks is nil, got:\n%s", printed)
+		t.Fatalf("expected direct echo fallback when hooks._call throws, got:\n%s", printed)
+	}
+	assertLua(t, engine, `
+		rune.hooks._call = orig_call
+		rune.hooks = 123
+	`)
+	host.DrainPrintCalls()
+	engine.HandleKeyBind("f6")
+	if printed := strings.Join(host.DrainPrintCalls(), "\n"); !strings.Contains(printed, "no-hooks") {
+		t.Fatalf("expected direct echo fallback when rune.hooks is not a table, got:\n%s", printed)
 	}
 }
