@@ -579,3 +579,126 @@ func TestProfileRealClockCalibration(t *testing.T) {
 	}
 	t.Log("\n" + printed)
 }
+
+func reloadCore(t *testing.T, engine *Engine) {
+	t.Helper()
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.LoadCore(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProfileSaveCompareDropAcrossReload(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	assertLua(t, engine, `
+		local ok, err = rune.profile.save("early")
+		assert(ok == nil and err:find("no profile run"), "save before any run must fail: " .. tostring(err))
+		for _, bad in ipairs({ "all", "12", "a b", "" }) do
+			assert(rune.profile.save(bad) == nil, "name must be rejected: " .. bad)
+		end
+
+		rune.trigger.contains("tick", function() testclock.advance_ms(2) end, { name = "ticker" })
+		rune.trigger.contains("old", function() testclock.advance_ms(1.5) end, { name = "oldie" })
+		rune.profile.start()
+	`)
+	engine.OnOutput(text.NewLine("tick"))
+	engine.OnOutput(text.NewLine("tick"))
+	engine.OnOutput(text.NewLine("old"))
+	host.Advance(time.Second)
+	assertLua(t, engine, `
+		assert(rune.profile.save("before"))
+		rune.profile.stop()
+	`)
+
+	// Snapshots survive /reload; named entries match across it by identity.
+	reloadCore(t, engine)
+	registerTestClockAdvance(engine, host)
+	assertLua(t, engine, `
+		assert(rune.profile.load("before"), "snapshot must survive /reload")
+		rune.trigger.contains("tick", function() testclock.advance_ms(3) end, { name = "ticker" })
+		rune.trigger.contains("new", function() testclock.advance_ms(4) end, { name = "newbie" })
+		rune.profile.start()
+	`)
+	engine.OnOutput(text.NewLine("tick"))
+	engine.OnOutput(text.NewLine("new"))
+	host.Advance(time.Second)
+
+	assertLua(t, engine, `
+		-- against the current run
+		local live = assert(rune.profile.compare("before"))
+		assert(live.before.name == "before" and live.after.name == "current")
+
+		assert(rune.profile.save("after"))
+		local c = assert(rune.profile.compare("before", "after"))
+		assert(c.before.lines == 3 and c.after.lines == 2, "lines " .. c.before.lines .. " " .. c.after.lines)
+
+		local by = {}
+		for _, r in ipairs(c.rows) do by[r.label:match('"(%w+)"') or r.label] = r end
+		local t, o, n = by.ticker, by.oldie, by.newbie
+		assert(t and t.before_calls == 2 and t.after_calls == 1, "ticker calls")
+		assert(math.abs(t.before_mean - 0.002) < 1e-9 and math.abs(t.after_mean - 0.003) < 1e-9, "ticker means")
+		assert(math.abs(t.delta - 0.001) < 1e-9 and math.abs(t.delta_pct - 50) < 1e-6, "ticker delta")
+		assert(o and o.after_mean == nil and math.abs(o.delta + 0.0015) < 1e-9 and o.delta_pct, "oldie gone")
+		assert(n and n.before_mean == nil and n.delta_pct == nil and math.abs(n.delta - 0.004) < 1e-9, "newbie new")
+		assert(c.rows[1] == n and c.rows[2] == o and c.rows[3] == t, "rows sorted by size of change")
+
+		-- list order, replace moves to the end, drop
+		local list = rune.profile.saved()
+		assert(#list == 2 and list[1].name == "before" and list[2].name == "after")
+		assert(list[1].lines == 3 and list[1].entries >= 2)
+		assert(rune.profile.save("before"))
+		list = rune.profile.saved()
+		assert(list[1].name == "after" and list[2].name == "before", "replaced snapshot moves last")
+		assert(rune.profile.drop("nope") == 0)
+		assert(rune.profile.drop("after") == 1 and rune.profile.load("after") == nil)
+		assert(rune.profile.drop("all") == 1 and #rune.profile.saved() == 0)
+		assert(rune.session.get("_profile_saved") == nil, "empty index must be removed")
+		local ok, err = rune.profile.compare("after")
+		assert(ok == nil and err:find("no saved snapshot"), tostring(err))
+	`)
+}
+
+func TestProfileSaveListCompareDropCommands(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	registerTestClockAdvance(engine, host)
+
+	assertLua(t, engine, `
+		rune.trigger.contains("tick", function() testclock.advance_ms(2) end, { name = "ticker" })
+	`)
+	dispatchTestCommand(engine, "/profile on")
+	engine.OnOutput(text.NewLine("tick"))
+	host.Advance(time.Second)
+
+	host.DrainPrintCalls()
+	dispatchTestCommand(engine, "/profile save Base")
+	dispatchTestCommand(engine, "/profile save base")
+	dispatchTestCommand(engine, "/profile save all")
+	dispatchTestCommand(engine, "/profile list")
+	engine.OnOutput(text.NewLine("tick"))
+	dispatchTestCommand(engine, "/profile compare base 5")
+	compareOut := text.StripANSI(strings.Join(host.DrainPrintCalls(), "\n"))
+	if strings.Contains(compareOut, "new") {
+		t.Errorf("entries present in both runs must not show as new:\n%s", compareOut)
+	}
+	dispatchTestCommand(engine, "/profile compare missing")
+	dispatchTestCommand(engine, "/profile drop all")
+	dispatchTestCommand(engine, "/profile list")
+	printed := text.StripANSI(strings.Join(host.DrainPrintCalls(), "\n"))
+	printed = compareOut + "\n" + printed
+	for _, want := range []string{
+		"saved base", "saved base (replaced)", "not a number or \"all\"",
+		"saved snapshots", "compare base -> current", "chg %", "ticker",
+		"no saved snapshot \"missing\"", "dropped 1 snapshot", "no saved snapshots",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("output missing %q:\n%s", want, printed)
+		}
+	}
+	t.Log("\n" + printed)
+}
