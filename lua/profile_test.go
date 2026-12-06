@@ -1,6 +1,7 @@
 package lua
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -317,8 +318,9 @@ func TestProfileSurvivesWatchdogAbort(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	registerTestClockAdvance(engine, host)
-	engine.CallTimeout = 50 * time.Millisecond
 
+	// Start (and calibrate) under the default timeout; only the runaway
+	// trigger needs the short one.
 	if err := engine.DoString("spin.lua", `
 		rune.trigger.contains("spin", function() `+runawayLoop()+` end, { name = "spinner" })
 		rune.trigger.contains("ok", function() testclock.advance_ms(3) end, { name = "healthy" })
@@ -327,6 +329,7 @@ func TestProfileSurvivesWatchdogAbort(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	engine.CallTimeout = 50 * time.Millisecond
 	engine.OnOutput(text.NewLine("spin"))
 	engine.CallTimeout = defaultCallTimeout
 	engine.OnOutput(text.NewLine("ok"))
@@ -544,9 +547,17 @@ func TestProfileRealClockCalibration(t *testing.T) {
 
 	assertLua(t, engine, `
 		local s = rune.profile.stats()
-		assert(s.overhead > 0, "real-clock calibration must measure positive overhead")
+		assert(s.overhead >= 0, "overhead must be non-negative")
 		assert(#s.entries == 0, "calibration dummies must not appear in stats")
 	`)
+	// Go's monotonic clock on Windows uses ~0.5ms InterruptTime ticks, so a
+	// 50-call LuaJIT calibration batch can finish inside a single tick (0).
+	if runtime.GOOS != "windows" {
+		assertLua(t, engine, `
+			local s = rune.profile.stats()
+			assert(s.overhead > 0, "real-clock calibration must measure positive overhead")
+		`)
+	}
 
 	for range 50 {
 		engine.OnOutput(text.NewLine("tick"))
@@ -563,7 +574,7 @@ func TestProfileRealClockCalibration(t *testing.T) {
 	base.DrainPrintCalls()
 	dispatchTestCommand(engine, "/profile report 5")
 	printed := text.StripANSI(strings.Join(base.DrainPrintCalls(), "\n"))
-	if !strings.Contains(printed, "wrapper overhead:") || !strings.Contains(printed, "subtracted from parents") {
+	if runtime.GOOS != "windows" && (!strings.Contains(printed, "wrapper overhead:") || !strings.Contains(printed, "subtracted from parents")) {
 		t.Errorf("real-clock report header missing overhead note:\n%s", printed)
 	}
 	t.Log("\n" + printed)
