@@ -28,8 +28,8 @@
 --                core echo-style handler adds the "> "
 --   Notification events ignore return values: ready, connecting,
 --   connected, disconnecting, disconnected, reloading, reloaded, loaded,
---   error, input_changed, window_size_changed, gmcp (package, data, raw;
---   a catch-all beside rune.gmcp.on), gmcp_enabled.
+--   error, callback_error, quarantined, input_changed, window_size_changed,
+--   gmcp (package, data, raw; a catch-all beside rune.gmcp.on), gmcp_enabled.
 
 local gray = rune.style.gray
 
@@ -106,9 +106,9 @@ end
 --
 -- Each handler runs directly through rune._guarded_call (not registry:call:
 -- this runs for every handler on every line, and the extra frame is
--- measurable). A failing handler is reported, returns nil (pass through), and
--- is quarantined after repeated failures; errors are echoed directly rather
--- than re-dispatched through "error" to avoid recursion.
+-- measurable). A failing handler emits callback_error (and quarantined on
+-- disable) and returns nil (pass through); failures inside those hooks fall
+-- back to direct echo to avoid recursion.
 
 -- Give each input handler its own read-only context.
 local function reject_input_context_write()
