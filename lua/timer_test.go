@@ -50,6 +50,44 @@ func TestTimerDispatchRoundTrip(t *testing.T) {
 	}
 }
 
+func TestTimerAfterZeroSchedulesForNextTurn(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	setup := `
+		local h1 = rune.timer.after(0, function() rune.send_raw("next-turn") end, {name = "immediate"})
+		local h2 = rune.timer.after(0, function() rune.send_raw("cancelled") end, {name = "dropped"})
+		h2:cancel()
+		assert(h1:remaining() == 0)
+	`
+	if err := engine.DoString("setup", setup); err != nil {
+		t.Fatalf("after(0) failed: %v", err)
+	}
+
+	// Must not run synchronously during registration.
+	if sent := host.DrainNetworkCalls(); len(sent) != 0 {
+		t.Fatalf("after(0) ran synchronously: %v", sent)
+	}
+
+	scheduled := host.DrainScheduledTimers()
+	if len(scheduled) != 2 {
+		t.Fatalf("expected 2 scheduled timers, got %d", len(scheduled))
+	}
+	if scheduled[0].Duration != 0 || scheduled[0].Repeat {
+		t.Fatalf("scheduled[0] = %+v, want 0-delay one-shot", scheduled[0])
+	}
+
+	// Fire both: the active one runs, the cancelled one is ignored.
+	engine.OnTimer(scheduled[0].ID)
+	engine.OnTimer(scheduled[1].ID)
+	if sent := host.DrainNetworkCalls(); len(sent) != 1 || sent[0] != "next-turn" {
+		t.Fatalf("network calls = %v, want [next-turn]", sent)
+	}
+	if err := engine.DoString("check", `assert(rune.timer.count() == 0)`); err != nil {
+		t.Errorf("after(0) timer not removed after firing: %v", err)
+	}
+}
+
 func TestTimerQueriesRemainingTimeWithoutChangingSchedule(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

@@ -37,6 +37,26 @@ func TestAfterFiresOnce(t *testing.T) {
 	})
 }
 
+func TestAfterZeroFiresOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		events := make(chan Event, 16)
+		s := NewService(events)
+		defer s.Stop()
+
+		id := s.After(0)
+		ev := waitEvent(t, events)
+		if ev.ID != id {
+			t.Errorf("want one-shot event id=%d, got %+v", id, ev)
+		}
+
+		select {
+		case ev := <-events:
+			t.Errorf("zero-delay one-shot fired twice: %+v", ev)
+		case <-time.After(20 * time.Millisecond):
+		}
+	})
+}
+
 func TestEveryRepeats(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := make(chan Event, 16)

@@ -35,7 +35,9 @@ function receives a `ctx` with `name`, `group`, `type`, and a
 `ctx:remove()` method that removes the timer from inside its own callback.
 
 For a repeating timer, the countdown to the next repeat starts when the
-timer becomes due, without waiting for its action to finish.
+timer becomes due, without waiting for its action to finish. Passing `0` to
+`rune.timer.after` schedules the action for the next turn after the current
+handler finishes; `rune.timer.every` requires a positive interval.
 
 ## Options
 
