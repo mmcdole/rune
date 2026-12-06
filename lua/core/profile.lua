@@ -27,6 +27,7 @@ local SESSION_KEY = "_profile_active"
 local running = false
 local started_at, stopped_at
 local gen = 0
+local overhead = 0
 
 local lines, prompts, gmcp_count, bar_passes = 0, 0, 0, 0
 local by_key = {}
@@ -35,8 +36,13 @@ local cache = setmetatable({}, { __mode = "k" })
 -- Parallel nesting stack avoids allocating a frame table per callback.
 local depth = 0
 local stack_child = {}
+local stack_child_calls = {}
+local stack_incl = {}
 local stack_bucket = {}
 local stack_gen = {}
+
+local CAL_BATCHES = 20
+local CAL_CALLS = 50
 
 local orig_guarded_call
 local orig_hooks_call
@@ -56,7 +62,11 @@ rune._on_watchdog_reset(function()
         if b then
             b.active_depth = 0
         end
-        stack_child[i], stack_bucket[i], stack_gen[i] = nil, nil, nil
+        stack_child[i] = nil
+        stack_child_calls[i] = nil
+        stack_incl[i] = nil
+        stack_bucket[i] = nil
+        stack_gen[i] = nil
     end
     depth = 0
 end)
@@ -167,6 +177,8 @@ local function timed_guarded_call(label, data, fn, ...)
     depth = d
     stack_bucket[d] = b
     stack_child[d] = 0
+    stack_child_calls[d] = 0
+    stack_incl[d] = 0
     stack_gen[d] = my_gen
     local t0 = clock()
 
@@ -182,35 +194,84 @@ local function timed_guarded_call(label, data, fn, ...)
             if leaked and leaked.active_depth > 0 then
                 leaked.active_depth = leaked.active_depth - 1
             end
-            stack_child[i], stack_bucket[i], stack_gen[i] = nil, nil, nil
+            stack_child[i] = nil
+            stack_child_calls[i] = nil
+            stack_incl[i] = nil
+            stack_bucket[i] = nil
+            stack_gen[i] = nil
         end
     end
     local child = stack_child[d] or 0
-    stack_child[d], stack_bucket[d], stack_gen[d] = nil, nil, nil
+    local child_calls = stack_child_calls[d] or 0
+    local child_incl = stack_incl[d] or 0
+    stack_child[d] = nil
+    stack_child_calls[d] = nil
+    stack_incl[d] = nil
+    stack_bucket[d] = nil
+    stack_gen[d] = nil
     depth = d - 1
     if b.active_depth > 0 then
         b.active_depth = b.active_depth - 1
     end
 
     if running and my_gen == gen then
-        local self_dt = dt - child
+        local self_dt = dt - child - child_calls * overhead
         if self_dt < 0 then
             self_dt = 0
         end
+        local incl_dt = self_dt + child_incl
         b.calls = b.calls + 1
         b.self_time = b.self_time + self_dt
         if b.active_depth == 0 then
-            b.total_time = b.total_time + dt
+            b.total_time = b.total_time + incl_dt
         end
         if self_dt > b.max_time then
             b.max_time = self_dt
         end
         if d > 1 and stack_gen[d - 1] == my_gen then
             stack_child[d - 1] = stack_child[d - 1] + dt
+            stack_child_calls[d - 1] = stack_child_calls[d - 1] + 1
+            stack_incl[d - 1] = stack_incl[d - 1] + incl_dt
         end
     end
 
     return ok, result
+end
+
+local function cal_noop() end
+
+-- Measure the portion of timed_guarded_call's wrapper cost absorbed by a
+-- parent callback per nested child call. Taking the minimum across batches
+-- lets LuaJIT compile the wrapper first and ignores GC pauses.
+local function calibrate_overhead()
+    local parent_data = { name = "_cal_parent" }
+    local child_data = { name = "_cal_child" }
+    local function run_batch()
+        for _ = 1, CAL_CALLS do
+            timed_guarded_call("cal-child", child_data, cal_noop)
+        end
+    end
+
+    local prev_overhead = overhead
+    overhead = 0
+    local min_per_call
+    for _ = 1, CAL_BATCHES do
+        timed_guarded_call("cal-parent", parent_data, run_batch)
+        local b = cache[parent_data]
+        if b and b.calls > 0 then
+            local per_call = b.self_time / CAL_CALLS
+            if min_per_call == nil or per_call < min_per_call then
+                min_per_call = per_call
+            end
+            b.calls, b.self_time, b.total_time, b.max_time = 0, 0, 0, 0
+        end
+        local cb = cache[child_data]
+        if cb then
+            cb.calls, cb.self_time, cb.total_time, cb.max_time = 0, 0, 0, 0
+        end
+    end
+    overhead = prev_overhead
+    return min_per_call or 0
 end
 
 local function timed_hooks_call(event, ...)
@@ -252,15 +313,18 @@ function rune.profile.start()
     end
     clear_counters()
     gen = gen + 1
-    started_at = clock()
-    stopped_at = nil
     orig_guarded_call = rune._guarded_call
     orig_hooks_call = rune.hooks._call
     orig_bars_render = rune.bars._render_all
+    running = true
+    overhead = calibrate_overhead()
+    clear_counters()
+    gen = gen + 1
+    started_at = clock()
+    stopped_at = nil
     rune._guarded_call = timed_guarded_call
     rune.hooks._call = timed_hooks_call
     rune.bars._render_all = timed_bars_render
-    running = true
     rune.session.set(SESSION_KEY, "1")
     return true
 end
@@ -288,6 +352,7 @@ function rune.profile.reset()
     else
         started_at = nil
         stopped_at = nil
+        overhead = 0
     end
 end
 
@@ -324,6 +389,7 @@ function rune.profile.stats()
         running = running,
         elapsed = current_elapsed(),
         lua_time = lua_time,
+        overhead = overhead,
         lines = lines,
         prompts = prompts,
         gmcp = gmcp_count,
@@ -374,6 +440,20 @@ local function truncate(text, width)
     return text:sub(1, width - 3) .. "..."
 end
 
+local function format_entry(label, width)
+    local text = truncate(strip_kind_prefix(label), width)
+    local pad = width - #text
+    local head, tail = text:match("^(.-)( @%S+)$")
+    if head then
+        return head .. gray(tail) .. string.rep(" ", pad)
+    end
+    return text .. string.rep(" ", pad)
+end
+
+local function style_col(text, active)
+    return active and cyan(text) or gray(text)
+end
+
 local function print_report(limit, sort_name)
     local s = rune.profile.stats()
     local state = s.running and "running" or "stopped"
@@ -385,6 +465,10 @@ local function print_report(limit, sort_name)
     rune.echo(string.format(
         "  %d lines  %d prompts  %d GMCP  %d bar passes  Lua %.1f ms/s (%.1f%% of a core)",
         s.lines, s.prompts, s.gmcp, s.bar_passes, ms_per_sec, pct))
+    if s.overhead > 0 then
+        rune.echo(gray(string.format(
+            "  wrapper overhead: %.1f us/call subtracted from parents", s.overhead * 1e6)))
+    end
 
     if #s.entries == 0 then
         rune.echo(gray("  (no callbacks recorded)"))
@@ -402,21 +486,27 @@ local function print_report(limit, sort_name)
     end
 
     local shown = math.min(limit, #s.entries)
-    rune.echo(gray(string.format(
-        "%-8s %-38s %7s %8s %8s %8s %8s",
-        "kind", "entry", "calls", "self ms", "us/call", "incl ms", "max us")))
+    rune.echo(table.concat({
+        gray(string.format("%-8s %-38s", "kind", "entry")),
+        style_col(string.format("%7s", "calls"), sort_field == "calls"),
+        style_col(string.format("%8s", "self ms"), sort_field == "self_time"),
+        gray(string.format("%8s", "us/call")),
+        style_col(string.format("%8s", "incl ms"), sort_field == "total_time"),
+        style_col(string.format("%8s", "max us"), sort_field == "max_time"),
+    }, " "))
+    rune.echo(gray(string.rep("─", 91)))
     for i = 1, shown do
         local e = s.entries[i]
-        local kind_col = format_kind(e.kind)
-        local entry_col = truncate(strip_kind_prefix(e.label), 38)
         rune.echo(string.format(
-            "%-8s %-38s %7d %8.1f %8.1f %8.1f %8.0f",
-            kind_col, entry_col, e.calls,
+            "%s %s %7d %8.1f %8.1f %8.1f %8.0f",
+            gray(string.format("%-8s", format_kind(e.kind))),
+            format_entry(e.label, 38),
+            e.calls,
             e.self_time * 1000, e.mean_time * 1e6,
             e.total_time * 1000, e.max_time * 1e6))
     end
     if #s.entries > shown then
-        rune.echo(gray(string.format("  (showing top %d of %d entries)", shown, #s.entries)))
+        rune.echo(gray(string.format("  showing top %d of %d", shown, #s.entries)))
     end
 end
 

@@ -29,7 +29,7 @@ func TestProfileLifecycleAndZeroOverheadSwap(t *testing.T) {
 		local orig_bars = rune.bars._render_all
 
 		local empty = rune.profile.stats()
-		assert(empty.running == false and empty.elapsed == 0 and empty.lua_time == 0)
+		assert(empty.running == false and empty.elapsed == 0 and empty.lua_time == 0 and empty.overhead == 0)
 		assert(empty.lines == 0 and empty.prompts == 0 and empty.gmcp == 0 and empty.bar_passes == 0)
 		assert(#empty.entries == 0)
 
@@ -391,4 +391,180 @@ func TestProfileUnwindsLeakedInnerFramesCaughtByPcall(t *testing.T) {
 		assert(math.abs(inner.total_time - 0.004) < 0.002,
 			"inner_boom active_depth leaked across pcall unwind: total_time = " .. inner.total_time)
 	`)
+}
+
+type stepClockHost struct {
+	*MockHost
+	step time.Duration
+}
+
+func (s *stepClockHost) Now() time.Time {
+	s.MockHost.Advance(s.step)
+	return s.MockHost.Now()
+}
+
+func TestProfileCalibratesOverheadAndSubtractsFromParents(t *testing.T) {
+	base := NewMockHost()
+	host := &stepClockHost{MockHost: base, step: 10 * time.Microsecond}
+	engine := NewEngine(host)
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.LoadCore(); err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	registerTestClockAdvance(engine, base)
+
+	// Three-level nesting: _trigger-output -> outer-trig -> inner-alias (leaf).
+	// Each clock() call advances 10us, so calibration measures ~10.2us per nested
+	// child call absorbed by parents.
+	if err := engine.DoString("cal.lua", `
+		rune.alias.exact("leaf_hit", function()
+			testclock.advance_ms(5)
+		end)
+		rune.trigger.contains("combo", function()
+			testclock.advance_ms(2)
+			rune.send("leaf_hit")
+		end, { name = "combo-trig" })
+		rune.trigger.contains("noop", function() end, { name = "noop-trig" })
+		rune.profile.start()
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Right after start(): calibration dummies must not leak into stats or totals.
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		assert(s.overhead > 9e-6 and s.overhead < 12e-6, "unexpected calibrated overhead: " .. s.overhead)
+		assert(#s.entries == 0, "calibration entries leaked: " .. #s.entries)
+		assert(s.lua_time == 0 and s.lines == 0, "calibration polluted totals")
+	`)
+
+	// Empty line with a cheap child: parent self time must clamp at 0, never negative.
+	engine.OnOutput(text.NewLine("noop"))
+	// 3-level nested call: overhead subtracted per direct child at each parent level,
+	// leaf untouched, and total_time stays consistent with corrected self_time.
+	engine.OnOutput(text.NewLine("combo"))
+
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		local by_name = {}
+		local sum_self = 0
+		for _, e in ipairs(s.entries) do
+			assert(e.self_time >= 0, "negative self_time for " .. e.label)
+			assert(e.total_time + 1e-12 >= e.self_time, "total_time < self_time for " .. e.label)
+			sum_self = sum_self + e.self_time
+			if e.name then by_name[e.name] = e end
+		end
+		assert(math.abs(sum_self - s.lua_time) < 1e-9, "lua_time must equal sum of self_time")
+
+		local hook = by_name["_trigger-output"]
+		local trig = by_name["combo-trig"]
+		local leaf = by_name["leaf_hit"]
+		local noop = by_name["noop-trig"]
+		assert(hook and trig and leaf and noop)
+
+		-- Leaf keeps its raw duration (5ms + 10us clock step), no subtraction.
+		assert(math.abs(leaf.self_time - 0.005010) < 1e-6, "leaf self = " .. leaf.self_time)
+		-- Parent subtracts 1 * overhead; total_time == parent.self + leaf.self.
+		assert(math.abs(trig.total_time - (trig.self_time + leaf.self_time)) < 1e-9,
+			"trig total_time inconsistent: " .. trig.total_time .. " vs " .. (trig.self_time + leaf.self_time))
+		-- Grandparent total_time == sum of all corrected self times in its tree.
+		local tree_sum = hook.self_time + trig.self_time + leaf.self_time + noop.self_time
+		assert(math.abs(hook.total_time - tree_sum) < 1e-9,
+			"hook total_time inconsistent: " .. hook.total_time .. " vs " .. tree_sum)
+		-- _trigger-output ran twice (20us raw self each) and subtracted 1 * overhead per call (~9.8us each).
+		local expected_hook_self = 2 * (20e-6 - s.overhead)
+		assert(math.abs(hook.self_time - expected_hook_self) < 1e-7,
+			"hook self = " .. hook.self_time .. " expected " .. expected_hook_self)
+	`)
+
+	// Per-call clamping at 0: with step=0, a call whose raw self (0) is below
+	// overhead must clamp to 0 and must not reduce previously accumulated self_time.
+	host.step = 0
+	engine.OnOutput(text.NewLine("noop"))
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		local hook
+		for _, e in ipairs(s.entries) do
+			if e.name == "_trigger-output" then hook = e end
+		end
+		local expected_hook_self = 2 * (20e-6 - s.overhead)
+		assert(hook.calls == 3, "hook calls = " .. hook.calls)
+		assert(math.abs(hook.self_time - expected_hook_self) < 1e-7,
+			"clamped call should not reduce prior self_time: " .. hook.self_time)
+	`)
+
+	// Overhead persists in stats() after stop() and appears in /profile report header,
+	// then resets to 0 on reset() while stopped.
+	dispatchTestCommand(engine, "/profile off")
+	base.DrainPrintCalls()
+	dispatchTestCommand(engine, "/profile report")
+	printed := text.StripANSI(strings.Join(base.DrainPrintCalls(), "\n"))
+	if !strings.Contains(printed, "wrapper overhead:") || !strings.Contains(printed, "subtracted from parents") {
+		t.Errorf("report header missing overhead note:\n%s", printed)
+	}
+
+	assertLua(t, engine, `
+		assert(rune.profile.stats().overhead > 0, "overhead should persist after stop")
+		rune.profile.reset()
+		assert(rune.profile.stats().overhead == 0, "overhead should clear on reset while stopped")
+	`)
+}
+
+type realClockHost struct {
+	*MockHost
+}
+
+func (r *realClockHost) Now() time.Time {
+	return time.Now()
+}
+
+func TestProfileRealClockCalibration(t *testing.T) {
+	base := NewMockHost()
+	host := &realClockHost{MockHost: base}
+	engine := NewEngine(host)
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.LoadCore(); err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+
+	if err := engine.DoString("real.lua", `
+		for i = 1, 20 do
+			rune.trigger.contains("tick", function() end, { name = "t" .. i })
+		end
+		rune.profile.start()
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		assert(s.overhead > 0, "real-clock calibration must measure positive overhead")
+		assert(#s.entries == 0, "calibration dummies must not appear in stats")
+	`)
+
+	for range 50 {
+		engine.OnOutput(text.NewLine("tick"))
+	}
+	assertLua(t, engine, `
+		local s = rune.profile.stats()
+		for _, e in ipairs(s.entries) do
+			assert(e.self_time >= 0, "negative self_time")
+			assert(e.total_time + 1e-12 >= e.self_time, "total_time < self_time")
+		end
+	`)
+
+	dispatchTestCommand(engine, "/profile off")
+	base.DrainPrintCalls()
+	dispatchTestCommand(engine, "/profile report 5")
+	printed := text.StripANSI(strings.Join(base.DrainPrintCalls(), "\n"))
+	if !strings.Contains(printed, "wrapper overhead:") || !strings.Contains(printed, "subtracted from parents") {
+		t.Errorf("real-clock report header missing overhead note:\n%s", printed)
+	}
+	t.Log("\n" + printed)
 }

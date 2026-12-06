@@ -38,14 +38,19 @@ traffic totals (`lines`, `prompts`, `GMCP`, `bar passes`), overall Lua CPU
 ```text
 [Profile] stopped (luajit), 02:15
   1842 lines  120 prompts  410 GMCP  540 bar passes  Lua 3.2 ms/s (0.3% of a core)
-kind     entry                                    calls   self ms  us/call  incl ms   max us
-Hook     output "_trigger-output" @core/trig...    1842     142.4     77.3    218.9     1420
-Trigger  "combat-parse" @combat.lua:42              280      51.2    182.9     64.0      910
+  wrapper overhead: 0.4 us/call subtracted from parents
+kind     entry                                    calls  self ms  us/call  incl ms   max us
+───────────────────────────────────────────────────────────────────────────────────────────
+Hook     output "_trigger-output" @core/trig...    1842    142.4     77.3    218.9     1420
+Trigger  "combat-parse" @combat.lua:42              280     51.2    182.9     64.0      910
 ```
 
 Because trigger matching runs in the core `_trigger-output` hook and invokes
 matched function triggers inside it, `_trigger-output`'s `self ms` shows the
-matching pass alone while `incl ms` includes the trigger actions it fired.
+matching pass alone while `incl ms` includes the trigger actions it fired. At
+`start()`, the profiler measures the portion of its own wrapper cost absorbed
+by parent callbacks per nested child call and subtracts it from each parent
+call's self time (clamped at 0; leaf callbacks are left raw).
 
 ## rune.profile.stats
 
@@ -60,6 +65,7 @@ Returns a fresh snapshot table (all times in seconds):
 | `running` | boolean | Whether profiling is currently active |
 | `elapsed` | number | Elapsed seconds for the run (frozen when stopped) |
 | `lua_time` | number | Sum of `self_time` across all recorded entries |
+| `overhead` | number | Calibrated wrapper overhead in seconds subtracted from parent callbacks per nested child call |
 | `lines` | number | Server lines dispatched (`output` hook calls) |
 | `prompts` | number | Prompt observations dispatched (`prompt` hook calls) |
 | `gmcp` | number | GMCP messages dispatched |
