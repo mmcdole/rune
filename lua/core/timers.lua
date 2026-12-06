@@ -49,8 +49,14 @@ end
 -- Create a timer (internal)
 local function create_timer(seconds, action, opts, repeating)
     local api = repeating and "rune.timer.every" or "rune.timer.after"
-    if type(seconds) ~= "number" or not (seconds > 0) or seconds == math.huge then
-        rune._raise(api .. ": seconds must be a positive number")
+    if repeating then
+        if type(seconds) ~= "number" or not (seconds > 0) or seconds == math.huge then
+            rune._raise(api .. ": seconds must be a positive number")
+        end
+    else
+        if type(seconds) ~= "number" or not (seconds >= 0) or seconds == math.huge then
+            rune._raise(api .. ": seconds must be a non-negative number")
+        end
     end
     if type(action) ~= "function" and type(action) ~= "string" then
         rune._raise(api .. ": action must be a function or string")

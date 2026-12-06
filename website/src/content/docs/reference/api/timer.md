@@ -20,13 +20,31 @@ the [common options](/reference/api/#options) (`name`, `group`). Timer
 handles additionally accept `h:cancel()` as an alias of `h:remove()`,
 and `h:remaining()` to read the time left.
 
+### rune.timer.after
+
+```lua
+rune.timer.after(seconds, action, opts?) -> handle
+```
+
+- `seconds` (number) — non-negative delay, in seconds (fractions allowed).
+  `0` schedules the action to run on the next turn after the current handler
+  finishes.
+- `action` (string | function) — a command string sent when the timer fires,
+  or `function(ctx)`.
+- `opts` (table, optional) — [common options](/reference/api/#options).
+
+```lua
+rune.timer.after(5, "stand")
+rune.timer.after(0, function() rune.echo("next turn") end)
+```
+
 ### rune.timer.every
 
 ```lua
 rune.timer.every(seconds, action, opts?) -> handle
 ```
 
-- `seconds` (number) — the interval, in seconds (fractions allowed).
+- `seconds` (number) — positive interval (`> 0`), in seconds (fractions allowed).
 - `action` (string | function) — a command string sent on each firing,
   or `function(ctx)`.
 - `opts` (table, optional) — [common options](/reference/api/#options).
