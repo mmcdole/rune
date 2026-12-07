@@ -40,7 +40,8 @@ local function stamp(what)
     rune._log.write("--- Log " .. what .. " " .. os.date("%Y-%m-%d %H:%M:%S") .. " ---")
 end
 
--- Start logging. path defaults to state_dir/logs/<timestamp>.log.
+-- Start logging. path defaults to state_dir/logs/<timestamp>.log; a
+-- relative path is taken under state_dir/logs too (Go resolves it).
 -- opts: { raw = true } keeps ANSI codes instead of stripping them.
 -- Returns the resolved path, or nil + error message.
 function rune.log.start(path, opts)

@@ -7,7 +7,7 @@ One command starts a transcript:
 
 ```txt
 /log start             -- ~/.local/state/rune/logs/<timestamp>.log
-/log start quest.log   -- or name it
+/log start quest.log   -- or name it: ~/.local/state/rune/logs/quest.log
 /log start raw         -- keep the colors (view with `less -R`)
 /log status
 /log stop

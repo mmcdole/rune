@@ -73,6 +73,17 @@ func Resolve(path string) (string, error) {
 	return filepath.Abs(expandHome(path))
 }
 
+// ResolveUnder is Resolve for paths named relative to base: a leading ~ is
+// expanded, an absolute path is kept, and a relative path is joined onto base
+// instead of the working directory. Returns the absolute path.
+func ResolveUnder(base, path string) (string, error) {
+	p := expandHome(path)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return filepath.Abs(p)
+}
+
 // expandHome expands ~ and paths beginning with ~/ to the current user's
 // home directory. It also accepts the native path separator. Named-user paths
 // such as ~user/x are left unchanged, as are paths when no home is available.

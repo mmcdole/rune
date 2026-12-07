@@ -87,6 +87,32 @@ func TestLogDefaultPathUnderStateDir(t *testing.T) {
 	}
 }
 
+// TestLogRelativePathUnderStateDir verifies a relative /log path lands in
+// <state>/logs/ whatever the working directory, and an absolute path is
+// used as given.
+func TestLogRelativePathUnderStateDir(t *testing.T) {
+	stateDir := t.TempDir()
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir(), StateDir: stateDir})
+	uiMock.drainPrinted()
+	t.Chdir(t.TempDir())
+
+	userInput(s, "/log start quest.log")
+	path, active := s.logStatus()
+	if want := filepath.Join(stateDir, "logs", "quest.log"); !active || path != want {
+		t.Errorf("relative log path = %q (active %v), want %q", path, active, want)
+	}
+	if _, err := os.Stat("quest.log"); !os.IsNotExist(err) {
+		t.Errorf("relative log must not land in the working directory (stat err %v)", err)
+	}
+
+	userInput(s, "/log stop")
+	abs := filepath.Join(t.TempDir(), "elsewhere.log")
+	userInput(s, "/log start "+abs)
+	if path, _ := s.logStatus(); path != abs {
+		t.Errorf("absolute log path = %q, want %q", path, abs)
+	}
+}
+
 // TestLogDefaultPathUnderConfigDir verifies that a session given only a
 // config directory (StateDir empty) logs under <config>/logs/.
 func TestLogDefaultPathUnderConfigDir(t *testing.T) {
@@ -142,7 +168,8 @@ func TestLogStartTildePaths(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	for _, tc := range []struct{ path, want string }{
 		{"~/session.log", filepath.Join(home, "session.log")},
-		{"~user/session.log", filepath.Join(cwd, "~user", "session.log")},
+		// not this user's home: a relative path, so under <state>/logs
+		{"~user/session.log", filepath.Join(s.config.StateDir, "logs", "~user", "session.log")},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			got, err := s.logStart(tc.path)

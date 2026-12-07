@@ -14,9 +14,11 @@ import (
 // goroutine (called from Lua), so no locking is needed.
 
 // logStart opens path in append mode, creating parent directories. An
-// already-open log is closed and replaced.
+// already-open log is closed and replaced. A relative path is taken under
+// <state dir>/logs wherever Rune was started; absolute and ~ paths are used
+// as given.
 func (s *Session) logStart(path string) (string, error) {
-	abs, err := paths.Resolve(path)
+	abs, err := paths.ResolveUnder(filepath.Join(s.config.StateDir, "logs"), path)
 	if err != nil {
 		return "", err
 	}

@@ -59,6 +59,27 @@ func TestStateDirDefault(t *testing.T) {
 	}
 }
 
+func TestResolveUnder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("home", home)
+	base := filepath.Join(t.TempDir(), "logs")
+	abs := filepath.Join(t.TempDir(), "elsewhere.log")
+	tests := []struct{ path, want string }{
+		{"quest.log", filepath.Join(base, "quest.log")},
+		{filepath.Join("sub", "quest.log"), filepath.Join(base, "sub", "quest.log")},
+		{abs, abs},
+		{"~/home.log", filepath.Join(home, "home.log")},
+	}
+	for _, tc := range tests {
+		got, err := ResolveUnder(base, tc.path)
+		if err != nil || got != tc.want {
+			t.Errorf("ResolveUnder(%q) = %q, %v; want %q", tc.path, got, err, tc.want)
+		}
+	}
+}
+
 func TestExpandHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
