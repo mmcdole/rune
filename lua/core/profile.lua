@@ -9,20 +9,29 @@
 --   rune.profile.reset()       -- zero counters without changing running state
 --   rune.profile.is_running()  -- true while profiling is active
 --   rune.profile.stats()       -- snapshot table (all times in seconds)
+--   rune.profile.save(name)    -- keep the current stats() as a named snapshot
+--   rune.profile.saved()       -- the saved snapshots' summaries, oldest first
+--   rune.profile.load(name)    -- a saved snapshot, or nil
+--   rune.profile.drop(name)    -- forget a snapshot ("all": every one)
+--   rune.profile.compare(a, b) -- snapshot a against b (nil: the current run)
 --
 -- Commands:
 --   /profile [on|off|start|stop|reset|report [N] [self|total|max|calls]]
+--   /profile save <name> | list | compare <a> [b] [N|all] | drop <name|all>
 --
 -- Notes:
 --   While stopped, rune._guarded_call, rune.hooks._call, and
 --   rune.bars._render_all run untouched. Starting swaps them internally and
 --   persists an active flag in rune.session so /reload automatically starts
---   a fresh run until stopped.
+--   a fresh run until stopped. Saved snapshots live in rune.session too
+--   (JSON, one key each plus an index), so they survive /reload but not exit.
 
 local clock = rune._clock
 local gray, cyan, yellow = rune.style.gray, rune.style.cyan, rune.style.yellow
 
 local SESSION_KEY = "_profile_active"
+local SAVED_INDEX = "_profile_saved"      -- JSON array of snapshot names
+local SAVED_PREFIX = "_profile_saved:"    -- .. name -> JSON snapshot
 
 local running = false
 local started_at, stopped_at
@@ -93,6 +102,18 @@ local function format_label(label, data)
     return tostring(label)
 end
 
+-- A merge key from its parts: joined with "|", any "|" or "%" inside a part
+-- percent-escaped, so keys stay printable and distinct parts never collide.
+local function join_key(...)
+    local parts = { ... }
+    for i = 1, select("#", ...) do
+        parts[i] = (tostring(parts[i]):gsub("[%%|]", function(c)
+            return string.format("%%%02X", c:byte())
+        end))
+    end
+    return table.concat(parts, "|")
+end
+
 -- Build a stable merge key and display label (only called on weak-cache miss).
 -- Named entries merge by (kind, scope, name) so remove + re-add combines into
 -- one row; unnamed entries omit #id and merge by callback site + pattern/event.
@@ -112,7 +133,7 @@ local function bucket_identity(label, data, fn)
         elseif kind == "trigger" then
             scope = data.on or "output"
         end
-        local key = "n\0" .. kind .. "\0" .. scope .. "\0" .. name
+        local key = join_key("n", kind, scope, name)
         return key, kind, name, source, format_label(label, data)
     end
 
@@ -120,25 +141,25 @@ local function bucket_identity(label, data, fn)
     local src_suffix = source and (" @" .. source) or ""
     if kind == "trigger" then
         local on = data.on or "output"
-        local key = "u\0trigger\0" .. on .. "\0" .. (data.mode or "") .. "\0" .. (data.pattern or "") .. "\0" .. loc
+        local key = join_key("u", "trigger", on, data.mode or "", data.pattern or "", loc)
         return key, kind, nil, source, 'Trigger "' .. tostring(data.pattern or "") .. '"' .. src_suffix
     elseif kind == "alias" then
-        local key = "u\0alias\0" .. (data.mode or "") .. "\0" .. (data.pattern or "") .. "\0" .. loc
+        local key = join_key("u", "alias", data.mode or "", data.pattern or "", loc)
         return key, kind, nil, source, 'Alias "' .. tostring(data.pattern or "") .. '"' .. src_suffix
     elseif kind == "hook" then
-        local key = "u\0hook\0" .. (data.event or "") .. "\0" .. loc
+        local key = join_key("u", "hook", data.event or "", loc)
         return key, kind, nil, source, "Hook " .. tostring(data.event or "") .. src_suffix
     elseif kind == "gmcp" then
-        local key = "u\0gmcp\0" .. (data.package or "") .. "\0" .. loc
+        local key = join_key("u", "gmcp", data.package or "", loc)
         return key, kind, nil, source, 'GMCP "' .. tostring(data.package or "") .. '"' .. src_suffix
     elseif kind == "timer" then
         local mode = data.repeating and "every" or "after"
-        local key = "u\0timer\0" .. mode .. "\0" .. (source or "") .. "\0" .. loc
+        local key = join_key("u", "timer", mode, source or "", loc)
         return key, kind, nil, source, "Timer (" .. mode .. ")" .. src_suffix
     end
 
     local raw = format_label(label, data)
-    return "u\0" .. kind .. "\0" .. raw .. "\0" .. loc, kind, nil, source, raw
+    return join_key("u", kind, raw, loc), kind, nil, source, raw
 end
 
 local function bucket_for(label, data, fn)
@@ -153,6 +174,7 @@ local function bucket_for(label, data, fn)
         b.label = display
     else
         b = {
+            key = key,
             kind = kind,
             name = name,
             source = source,
@@ -367,6 +389,7 @@ function rune.profile.stats()
         if b.calls > 0 then
             lua_time = lua_time + b.self_time
             entries[#entries + 1] = {
+                key = b.key,
                 kind = b.kind,
                 name = b.name,
                 source = b.source,
@@ -396,6 +419,204 @@ function rune.profile.stats()
         bar_passes = bar_passes,
         entries = entries,
     }
+end
+
+-- Saved snapshots
+
+local function saved_names()
+    local text = rune.session.get(SAVED_INDEX)
+    local names = text and rune.json.decode(text)
+    return type(names) == "table" and names or {}
+end
+
+local function set_saved_names(names)
+    if #names == 0 then
+        rune.session.delete(SAVED_INDEX)
+    else
+        rune.session.set(SAVED_INDEX, rune.json.encode(rune.json.array(names)))
+    end
+end
+
+local function valid_name(name)
+    return type(name) == "string" and name:match("^[%w_%.%-]+$") ~= nil
+        and not name:match("^%d+$") and name:lower() ~= "all"
+end
+
+-- Keep the current stats() under name (replacing a snapshot of that name).
+-- Returns true, or nil and an error.
+function rune.profile.save(name)
+    if not valid_name(name) then
+        return nil, "snapshot name must be letters, digits, _ . - (not a number or \"all\")"
+    end
+    if started_at == nil then
+        return nil, "nothing to save: no profile run"
+    end
+    local s = rune.profile.stats()
+    local entries = {}
+    for i, e in ipairs(s.entries) do
+        entries[i] = {
+            key = e.key,
+            kind = e.kind,
+            name = e.name,
+            label = e.label,
+            calls = e.calls,
+            self_time = e.self_time,
+            total_time = e.total_time,
+            max_time = e.max_time,
+        }
+    end
+    local snap = {
+        name = name,
+        saved_at = os.time(),
+        engine = tostring(rune.engine),
+        elapsed = s.elapsed,
+        lua_time = s.lua_time,
+        overhead = s.overhead,
+        lines = s.lines,
+        prompts = s.prompts,
+        gmcp = s.gmcp,
+        bar_passes = s.bar_passes,
+        entries = rune.json.array(entries),
+    }
+    local text, err = rune.json.encode(snap)
+    if not text then
+        return nil, err
+    end
+    rune.session.set(SAVED_PREFIX .. name, text)
+    local names = saved_names()
+    for i = #names, 1, -1 do
+        if names[i] == name then
+            table.remove(names, i)
+        end
+    end
+    names[#names + 1] = name
+    set_saved_names(names)
+    return true
+end
+
+-- A saved snapshot (the save-time stats() fields plus name, saved_at and
+-- engine; entries carry key, kind, name, label, calls, self_time,
+-- total_time, max_time), or nil.
+function rune.profile.load(name)
+    local text = type(name) == "string" and rune.session.get(SAVED_PREFIX .. name)
+    if not text then
+        return nil
+    end
+    local snap = rune.json.decode(text)
+    if type(snap) ~= "table" then
+        return nil
+    end
+    return snap
+end
+
+-- The saved snapshots, oldest first: name, saved_at, engine, elapsed,
+-- lua_time, lines and the number of entries.
+function rune.profile.saved()
+    local list = {}
+    for _, name in ipairs(saved_names()) do
+        local snap = rune.profile.load(name)
+        if snap then
+            list[#list + 1] = {
+                name = name,
+                saved_at = snap.saved_at,
+                engine = snap.engine,
+                elapsed = snap.elapsed,
+                lua_time = snap.lua_time,
+                lines = snap.lines,
+                entries = #snap.entries,
+            }
+        end
+    end
+    return list
+end
+
+-- Forget a snapshot, or every one with "all". Returns the number dropped.
+function rune.profile.drop(name)
+    local names = saved_names()
+    local keep, dropped = {}, 0
+    for _, n in ipairs(names) do
+        if name == "all" or n == name then
+            rune.session.delete(SAVED_PREFIX .. n)
+            dropped = dropped + 1
+        else
+            keep[#keep + 1] = n
+        end
+    end
+    set_saved_names(keep)
+    return dropped
+end
+
+local function run_summary(snap, name)
+    local secs = snap.elapsed or 0
+    return {
+        name = name,
+        engine = snap.engine or tostring(rune.engine),
+        elapsed = secs,
+        lines = snap.lines or 0,
+        lua_ms_per_sec = secs > 0 and (snap.lua_time / secs * 1000) or 0,
+    }
+end
+
+-- Compare saved snapshot a with snapshot b, or with the current run when b
+-- is nil. Rows pair entries by profiler identity and compare mean self time
+-- per call (runs differ in length, so totals don't compare); each row has
+-- kind, name, label, before_calls, before_mean, after_calls, after_mean
+-- (seconds; nil where the entry is absent from that run), delta (seconds),
+-- and delta_pct (nil unless both runs have the entry and the before mean is
+-- above 0). Sorted by the size of the change.
+-- Returns { before = summary, after = summary, rows = rows }, or nil and an
+-- error.
+function rune.profile.compare(a, b)
+    local A = rune.profile.load(a)
+    if not A then
+        return nil, "no saved snapshot \"" .. tostring(a) .. "\""
+    end
+    local B, bname
+    if b ~= nil then
+        B, bname = rune.profile.load(b), b
+        if not B then
+            return nil, "no saved snapshot \"" .. tostring(b) .. "\""
+        end
+    else
+        if started_at == nil then
+            return nil, "no current run to compare with"
+        end
+        B, bname = rune.profile.stats(), "current"
+    end
+
+    local rows, by = {}, {}
+    local function row_for(e)
+        local r = by[e.key]
+        if not r then
+            r = { kind = e.kind, name = e.name, label = e.label }
+            by[e.key] = r
+            rows[#rows + 1] = r
+        end
+        return r
+    end
+    for _, e in ipairs(A.entries) do
+        local r = row_for(e)
+        r.before_calls, r.before_mean = e.calls, e.self_time / e.calls
+    end
+    for _, e in ipairs(B.entries) do
+        local r = row_for(e)
+        r.label = e.label
+        r.after_calls, r.after_mean = e.calls, e.self_time / e.calls
+    end
+    for _, r in ipairs(rows) do
+        r.delta = (r.after_mean or 0) - (r.before_mean or 0)
+        if r.before_mean and r.after_mean and r.before_mean > 0 then
+            r.delta_pct = r.delta / r.before_mean * 100
+        end
+    end
+    table.sort(rows, function(x, y)
+        local dx, dy = math.abs(x.delta), math.abs(y.delta)
+        if dx ~= dy then
+            return dx > dy
+        end
+        return x.label < y.label
+    end)
+    return { before = run_summary(A, a), after = run_summary(B, bname), rows = rows }
 end
 
 -- Formatting & /profile command
@@ -510,19 +731,91 @@ local function print_report(limit, sort_name)
     end
 end
 
+local function print_saved()
+    local list = rune.profile.saved()
+    if #list == 0 then
+        rune.echo(cyan("[Profile]") .. " no saved snapshots " .. gray("(/profile save <name>)"))
+        return
+    end
+    rune.echo(cyan("[Profile]") .. " saved snapshots")
+    rune.echo(gray(string.format("  %-16s %-8s %8s %8s %9s %8s %-7s",
+        "name", "saved", "run", "lines", "Lua ms/s", "entries", "engine")))
+    for _, r in ipairs(list) do
+        local ms = r.elapsed > 0 and (r.lua_time / r.elapsed * 1000) or 0
+        rune.echo(string.format("  %-16s %-8s %8s %8d %9.1f %8d %-7s",
+            truncate(r.name, 16), os.date("%H:%M", r.saved_at), format_duration(r.elapsed),
+            r.lines, ms, r.entries, tostring(r.engine)))
+    end
+end
+
+local function print_compare(a, b, limit)
+    local c, err = rune.profile.compare(a, b)
+    if not c then
+        rune.echo(yellow("[Profile]") .. " " .. err)
+        return
+    end
+    local before, after = c.before, c.after
+    rune.echo(cyan("[Profile]") .. " compare " .. before.name .. " -> " .. after.name)
+    for _, run in ipairs({ before, after }) do
+        rune.echo(string.format("  %-16s %s  %d lines  Lua %.1f ms/s (%s)",
+            truncate(run.name, 16), format_duration(run.elapsed), run.lines, run.lua_ms_per_sec, run.engine))
+    end
+    rune.echo(string.format("  Lua ms/s %.1f -> %.1f (%+.1f)",
+        before.lua_ms_per_sec, after.lua_ms_per_sec, after.lua_ms_per_sec - before.lua_ms_per_sec))
+    if before.engine ~= after.engine then
+        rune.echo(yellow("  different engines: " .. before.engine .. " vs " .. after.engine))
+    end
+    if #c.rows == 0 then
+        rune.echo(gray("  (no callbacks recorded)"))
+        return
+    end
+
+    rune.echo(gray(string.format("%-8s %-38s %9s %7s %9s %7s %9s %7s",
+        "kind", "entry", "before us", "calls", "after us", "calls", "chg us", "chg %")))
+    rune.echo(gray(string.rep("─", 101)))
+    local shown = limit and math.min(limit, #c.rows) or #c.rows
+    local function mean(v) return v and string.format("%9.1f", v * 1e6) or gray(string.format("%9s", "-")) end
+    local function calls(v) return v and string.format("%7d", v) or gray(string.format("%7s", "-")) end
+    for i = 1, shown do
+        local r = c.rows[i]
+        local pct
+        if not r.before_mean then
+            pct = string.format("%7s", "new")
+        elseif not r.after_mean then
+            pct = string.format("%7s", "gone")
+        elseif r.delta_pct then
+            pct = string.format("%+6.0f%%", r.delta_pct)
+        else
+            pct = gray(string.format("%7s", "-"))
+        end
+        rune.echo(string.format("%s %s %s %s %s %s %+9.1f %s",
+            gray(string.format("%-8s", format_kind(r.kind))),
+            format_entry(r.label, 38),
+            mean(r.before_mean), calls(r.before_calls),
+            mean(r.after_mean), calls(r.after_calls),
+            r.delta * 1e6, pct))
+    end
+    if #c.rows > shown then
+        rune.echo(gray(string.format("  showing top %d of %d changes", shown, #c.rows)))
+    end
+end
+
+local USAGE = "usage: /profile on|off|report [N] [self|total|max|calls]|reset|" ..
+    "save <name>|list|compare <a> [b] [N|all]|drop <name|all>"
+
 rune.command.add("profile", function(args)
     local parts = {}
     for token in (args or ""):gmatch("%S+") do
-        parts[#parts + 1] = token:lower()
+        parts[#parts + 1] = token   -- snapshot names keep their case
     end
-    local sub = parts[1]
+    local sub = parts[1] and parts[1]:lower()
 
     if not sub then
         local s = rune.profile.stats()
         local state = s.running and "running" or "stopped"
         rune.echo(cyan("[Profile]") .. " " .. state .. " (" .. format_duration(s.elapsed) ..
             ", " .. #s.entries .. " entries)  " ..
-            gray("usage: /profile on|off|report [N] [self|total|max|calls]|reset"))
+            gray(USAGE))
         return
     end
 
@@ -547,18 +840,71 @@ rune.command.add("profile", function(args)
         local sort_name = "self"
         for i = 2, #parts do
             local n = tonumber(parts[i])
+            local opt = parts[i]:lower()
             if n and n >= 1 and math.floor(n) == n then
                 limit = n
-            elseif SORT_KEYS[parts[i]] then
-                sort_name = parts[i]
+            elseif SORT_KEYS[opt] then
+                sort_name = opt
             else
                 rune.echo(yellow("[Profile]") .. " unknown report option: " .. parts[i])
                 return
             end
         end
         print_report(limit, sort_name)
+    elseif sub == "save" then
+        local name = parts[2]
+        if not name or parts[3] then
+            rune.echo(yellow("[Profile]") .. " usage: /profile save <name>")
+            return
+        end
+        local replaced = rune.profile.load(name) ~= nil
+        local ok, err = rune.profile.save(name)
+        if ok then
+            rune.echo(cyan("[Profile]") .. " saved " .. name .. (replaced and " (replaced)" or ""))
+        else
+            rune.echo(yellow("[Profile]") .. " " .. err)
+        end
+    elseif sub == "list" then
+        print_saved()
+    elseif sub == "compare" then
+        local names, limit = {}, 20
+        local bad_limit = false
+        for i = 2, #parts do
+            -- a row limit is all digits (names never are); a name like 1.0 stays a name
+            local digits = parts[i]:match("^%d+$")
+            if parts[i]:lower() == "all" then
+                limit = nil
+            elseif digits then
+                limit = tonumber(digits)
+                bad_limit = bad_limit or limit < 1
+            else
+                names[#names + 1] = parts[i]
+            end
+        end
+        if #names < 1 or #names > 2 or bad_limit then
+            rune.echo(yellow("[Profile]") .. " usage: /profile compare <a> [b] [N|all]")
+            return
+        end
+        print_compare(names[1], names[2], limit)
+    elseif sub == "drop" then
+        local name = parts[2]
+        if not name or parts[3] then
+            rune.echo(yellow("[Profile]") .. " usage: /profile drop <name|all>")
+            return
+        end
+        if name:lower() == "all" then
+            name = "all"
+        end
+        local n = rune.profile.drop(name)
+        if n == 0 and name == "all" then
+            rune.echo(yellow("[Profile]") .. " no saved snapshots")
+        elseif n == 0 then
+            rune.echo(yellow("[Profile]") .. " no saved snapshot \"" .. name .. "\"")
+        else
+            rune.echo(cyan("[Profile]") .. " dropped " .. (name == "all" and (n .. (n == 1 and " snapshot" or " snapshots")) or name))
+        end
     else
-        rune.echo(yellow("[Profile]") .. " usage: /profile on|off|report [N] [self|total|max|calls]|reset")
+        rune.echo(yellow("[Profile]") .. " " .. USAGE)
     end
 end, "Profile Lua callback execution")
 
