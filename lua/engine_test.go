@@ -268,6 +268,43 @@ func TestEchoVisualizesTerminalControlsBeforeHooksAndFallback(t *testing.T) {
 	}
 }
 
+// TestInputEchoRunsEchoPipeline verifies rune.input.echo prints a line the
+// way a typed line is echoed: core styling, echo hooks that rewrite or hide,
+// and control characters made visible. It takes a string and returns nothing.
+func TestInputEchoRunsEchoPipeline(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.DrainPrintCalls()
+
+	assertLua(t, engine, `assert(select("#", rune.input.echo("north")) == 0, "returns nothing")`)
+	printed := host.DrainPrintCalls()
+	if len(printed) != 1 || text.StripANSI(printed[0]) != "> north" {
+		t.Fatalf("echo printed %q, want one styled \"> north\"", printed)
+	}
+
+	assertLua(t, engine, `
+		rune.hooks.on("echo", function(t)
+			if t == "secret" then return false end
+			if t == "old" then return "new" end -- the core styles it after
+		end, { name = "test-echo", priority = 1 })
+		rune.input.echo("secret")
+		rune.input.echo("old")
+		rune.input.echo("a\27[2Jb")
+	`)
+	printed = host.DrainPrintCalls()
+	if len(printed) != 2 {
+		t.Fatalf("printed %q, want the hidden line gone and two lines left", printed)
+	}
+	if got := text.StripANSI(printed[0]); got != "> new" {
+		t.Errorf("rewritten echo = %q, want \"> new\"", got)
+	}
+	if got := text.StripANSI(printed[1]); !strings.Contains(got, "a␛[2Jb") {
+		t.Errorf("control characters not made visible: %q", got)
+	}
+
+	assertLua(t, engine, `assert(not pcall(rune.input.echo, nil), "a non-string must error")`)
+}
+
 func TestTimeReadsHostClock(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()

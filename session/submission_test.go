@@ -2,6 +2,8 @@ package session
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -53,6 +55,46 @@ func TestInputRewriteControlsEchoHistoryAndDispatch(t *testing.T) {
 		assert(history_seen_by_input == 0)
 		assert(history_seen_by_echo == 0)
 	`)
+}
+
+// TestInputHookEchoesWithInputEcho verifies the composition pattern from
+// #128: an input hook consumes a line, echoes it with rune.input.echo, and
+// the echo reaches the screen once and the session log through log-echo.
+func TestInputHookEchoesWithInputEcho(t *testing.T) {
+	s, net, uiMock := newTestSession(t)
+	net.connected = true
+	logPath := filepath.Join(t.TempDir(), "echo.log")
+	userInput(s, "/log start "+logPath)
+	uiMock.drainPrinted()
+
+	if err := s.engine.DoString("echo hook", `
+		rune.hooks.on("input", function(text, ctx)
+			if ctx.hidden or text ~= "twice" then return end
+			rune.input.echo(text)
+			rune.history.add(text)
+			rune.send("look;look")
+			return false
+		end, { name = "test-echo-hook", priority = 60 })
+	`); err != nil {
+		t.Fatal(err)
+	}
+	userInput(s, "twice")
+
+	if got := net.drainSent(); !slices.Equal(got, []string{"look", "look"}) {
+		t.Fatalf("sent %q, want look twice", got)
+	}
+	printed := uiMock.drainPrinted()
+	if len(printed) != 1 || runetext.StripANSI(printed[0]) != "> twice" {
+		t.Fatalf("echo = %q, want one \"> twice\"", printed)
+	}
+	s.logStop()
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "twice") {
+		t.Errorf("log-echo did not log the echoed line:\n%s", data)
+	}
 }
 
 func TestConsumedInputHasNoEchoHistoryOrDispatch(t *testing.T) {

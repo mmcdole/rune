@@ -10,6 +10,7 @@
 --   rune.input.get()  rune.input.set(text)
 --   rune.input.get_cursor()  rune.input.set_cursor(pos)  -- UTF-8 byte offsets
 --   rune.input.open_editor(initial)   -- $EDITOR; edited_text, ok
+--   rune.input.echo(text)             -- echo text as a typed line (echo hooks)
 --   rune.send(text)                   -- command syntax and aliases, then send
 --   rune.send_raw(text)               -- literal game lines
 --
@@ -27,6 +28,7 @@ rune.input = {
     get_cursor = rune._input.get_cursor,
     set_cursor = rune._input.set_cursor,
     open_editor = rune._input.open_editor,
+    echo = rune._input.echo,
 }
 
 -- Sending
