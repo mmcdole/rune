@@ -33,7 +33,7 @@ local log_open = rune._log.status() ~= nil
 local raw_mode = log_open and rune.session.get("log_raw") ~= nil
 
 local function default_path()
-    return rune.state_dir .. "/logs/" .. os.date("%Y-%m-%d_%H-%M-%S") .. ".log"
+    return os.date("%Y-%m-%d_%H-%M-%S") .. ".log"
 end
 
 local function stamp(what)

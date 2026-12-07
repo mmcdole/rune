@@ -13,10 +13,10 @@ import (
 // default.
 func ConfigDir(cliDir string) string {
 	if cliDir != "" {
-		return cliDir
+		return expandHome(cliDir)
 	}
 	if envDir := os.Getenv("RUNE_CONFIG_DIR"); envDir != "" {
-		return envDir
+		return expandHome(envDir)
 	}
 
 	var base string
@@ -44,10 +44,10 @@ func ConfigDir(cliDir string) string {
 // still leaves its logs out of it.
 func StateDir(cliDir string) string {
 	if cliDir != "" {
-		return cliDir
+		return expandHome(cliDir)
 	}
 	if envDir := os.Getenv("RUNE_STATE_DIR"); envDir != "" {
-		return envDir
+		return expandHome(envDir)
 	}
 
 	var base string
@@ -79,7 +79,7 @@ func Resolve(path string) (string, error) {
 func ResolveUnder(base, path string) (string, error) {
 	p := expandHome(path)
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(base, p)
+		p = filepath.Join(expandHome(base), p)
 	}
 	return filepath.Abs(p)
 }

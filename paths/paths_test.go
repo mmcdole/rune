@@ -78,6 +78,32 @@ func TestResolveUnder(t *testing.T) {
 			t.Errorf("ResolveUnder(%q) = %q, %v; want %q", tc.path, got, err, tc.want)
 		}
 	}
+	if got, err := ResolveUnder("~/state/logs", "quest.log"); err != nil || got != filepath.Join(home, "state", "logs", "quest.log") {
+		t.Errorf("ResolveUnder(~/state/logs, quest.log) = %q, %v", got, err)
+	}
+}
+
+func TestDirOverridesExpandTilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("home", home)
+
+	t.Setenv("RUNE_CONFIG_DIR", "~/cfg")
+	if got, want := ConfigDir(""), filepath.Join(home, "cfg"); got != want {
+		t.Errorf("RUNE_CONFIG_DIR tilde = %q, want %q", got, want)
+	}
+	if got, want := ConfigDir("~/flag-cfg"), filepath.Join(home, "flag-cfg"); got != want {
+		t.Errorf("ConfigDir flag tilde = %q, want %q", got, want)
+	}
+
+	t.Setenv("RUNE_STATE_DIR", "~/state")
+	if got, want := StateDir(""), filepath.Join(home, "state"); got != want {
+		t.Errorf("RUNE_STATE_DIR tilde = %q, want %q", got, want)
+	}
+	if got, want := StateDir("~/flag-state"), filepath.Join(home, "flag-state"); got != want {
+		t.Errorf("StateDir flag tilde = %q, want %q", got, want)
+	}
 }
 
 func TestExpandHome(t *testing.T) {

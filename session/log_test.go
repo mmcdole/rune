@@ -114,6 +114,28 @@ func TestLogRelativePathUnderStateDir(t *testing.T) {
 	}
 }
 
+// TestLogDefaultPathWithRelativeStateDir verifies a relative StateDir does not
+// double the state/logs prefix when /log start uses the default timestamp path.
+func TestLogDefaultPathWithRelativeStateDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir(), StateDir: "rel-state"})
+	uiMock.drainPrinted()
+
+	userInput(s, "/log start")
+	path, active := s.logStatus()
+	if !active {
+		t.Fatal("log not active after /log start")
+	}
+	wantDir := filepath.Join(cwd, "rel-state", "logs")
+	if filepath.Dir(path) != wantDir {
+		t.Errorf("default log dir = %q, want %q (full path: %q)", filepath.Dir(path), wantDir, path)
+	}
+}
+
 // TestLogCreatesPrivateDirsAndFiles verifies the directories /log start
 // creates are 0700 and a new log file is 0600.
 func TestLogCreatesPrivateDirsAndFiles(t *testing.T) {

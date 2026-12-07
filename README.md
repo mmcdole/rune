@@ -105,7 +105,8 @@ end)
 Scripts, saved worlds, and stored state live in `~/.config/rune`. Use
 `rune --config-dir <dir>` or `RUNE_CONFIG_DIR=<dir>` to keep them in a
 different directory. Session logs go to `~/.local/state/rune/logs`
-(`$XDG_STATE_HOME/rune`); `--state-dir` or `RUNE_STATE_DIR` moves them.
+(`$XDG_STATE_HOME/rune/logs`); `--state-dir` or `RUNE_STATE_DIR` moves
+the state directory.
 
 The [scripting basics](https://runemud.com/getting-started/scripting-basics/)
 guide picks up from here.
