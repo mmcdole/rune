@@ -89,11 +89,13 @@ type Session struct {
 	activeBatch *eventBatchState
 
 	// Durable state and active log
-	store        map[string]json.RawMessage
-	storePath    string
-	storeLoadErr error // corrupt/unreadable store.json, reported at boot
-	logFile      *os.File
-	logPath      string
+	store          map[string]json.RawMessage
+	storePath      string
+	storeLoadErr   error // corrupt/unreadable store.json, reported at boot
+	logFile        *os.File
+	logPath        string
+	updateCheckRan bool
+	update         updatePolicy
 }
 
 // internalEvent is a typed message produced by Session-owned asynchronous or
@@ -231,6 +233,7 @@ func (s *Session) boot() error {
 	// is reported individually and the rest of boot proceeds.
 	s.loadUserScript()
 	s.engine.NotifyReady()
+	s.checkUpdatesAtStartup()
 
 	// CLI connect target: routed through the /connect command so a
 	// world name, "host port", or address all resolve identically.

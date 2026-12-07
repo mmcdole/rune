@@ -282,6 +282,16 @@ func (e *Engine) NotifyError(message string) {
 	e.notify("error", message)
 }
 
+// NotifyUpdateAvailable notifies Lua when a newer stable Rune release is known
+// to be available at startup.
+func (e *Engine) NotifyUpdateAvailable(current, latest, url string) {
+	e.notify("update_available", script.Tree{V: map[string]any{
+		"current": current,
+		"latest":  latest,
+		"url":     url,
+	}})
+}
+
 // NotifyGMCPEnabled notifies Lua that GMCP became active on the current
 // connection.
 func (e *Engine) NotifyGMCPEnabled() {

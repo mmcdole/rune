@@ -58,3 +58,9 @@ notice("loaded", function(path) return "[System] Loaded: " .. path end)
 notice("error", function(msg) return red("[Error]") .. " " .. msg end)
 notice("callback_error", rune._format_callback_error)
 notice("quarantined", rune._format_quarantined)
+
+rune.hooks.on("update_available", function(info)
+    rune.echo(cyan("[Update]") .. " Rune " .. info.current .. " -> " ..
+        info.latest .. " is available")
+    rune.echo("         " .. gray(info.url))
+end, { name = "notice-update-available", priority = 100 })

@@ -17,6 +17,7 @@ func TestConfigGetReturnsGoDefaults(t *testing.T) {
 		assert(rune.config.get("keep_input") == false)
 		assert(rune.config.get("numpad") == false)
 		assert(rune.config.get("mouse") == false)
+		assert(rune.config.get("check_for_updates") == true)
 	`); err != nil {
 		t.Fatalf("read config defaults: %v", err)
 	}
@@ -33,8 +34,13 @@ func TestConfigSetUpdatesRecognizedValue(t *testing.T) {
 		assert(rune.config.get("numpad") == true)
 		rune.config.set("mouse", true)
 		assert(rune.config.get("mouse") == true)
+		rune.config.set("check_for_updates", false)
+		assert(rune.config.get("check_for_updates") == false)
 	`); err != nil {
 		t.Fatalf("set recognized config value: %v", err)
+	}
+	if engine.CheckForUpdates() {
+		t.Fatal("CheckForUpdates() = true, want false after set")
 	}
 }
 
@@ -220,6 +226,7 @@ func TestConfigRejectsUnknownKeys(t *testing.T) {
 		assert(rune.config.get("keep_input") == false)
 		assert(rune.config.get("numpad") == false)
 		assert(rune.config.get("mouse") == false)
+		assert(rune.config.get("check_for_updates") == true)
 	`); err != nil {
 		t.Fatalf("reject unknown config keys: %v", err)
 	}

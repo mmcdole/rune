@@ -28,6 +28,7 @@ type ClientState struct {
 type engineConfig struct {
 	commandSeparator string
 	historyCharacter string
+	checkForUpdates  bool
 	ui               ui.Config
 }
 
@@ -35,11 +36,15 @@ func defaultConfig() engineConfig {
 	return engineConfig{
 		commandSeparator: ";",
 		historyCharacter: "!",
+		checkForUpdates:  true,
 	}
 }
 
 // Config returns the current UI-facing configuration.
 func (e *Engine) Config() ui.Config { return e.config.ui }
+
+// CheckForUpdates reports whether automatic startup update checks are enabled.
+func (e *Engine) CheckForUpdates() bool { return e.config.checkForUpdates }
 
 // UpdateState pushes new client state to the Lua rune._state table.
 // Called by Session when connection or scroll state changes.
@@ -188,6 +193,8 @@ func (e *Engine) registerConfigFuncs() {
 				c.Return(e.config.ui.Numpad)
 			case "mouse":
 				c.Return(e.config.ui.Mouse)
+			case "check_for_updates":
+				c.Return(e.config.checkForUpdates)
 			default:
 				return c.Errorf("unknown config key %q", key)
 			}
@@ -226,6 +233,8 @@ func (e *Engine) registerConfigFuncs() {
 				e.config.ui.Numpad = c.Bool(2)
 			case "mouse":
 				e.config.ui.Mouse = c.Bool(2)
+			case "check_for_updates":
+				e.config.checkForUpdates = c.Bool(2)
 			default:
 				return c.Errorf("unknown config key %q", key)
 			}
