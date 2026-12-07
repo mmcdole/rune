@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mmcdole/rune/internal/paths"
+	"github.com/mmcdole/rune/paths"
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"

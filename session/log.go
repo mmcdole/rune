@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mmcdole/rune/internal/paths"
+	"github.com/mmcdole/rune/paths"
 	"github.com/mmcdole/rune/text"
 )
 

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mmcdole/rune/internal/paths"
 	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/network"
+	"github.com/mmcdole/rune/paths"
 	"github.com/mmcdole/rune/session"
 	"github.com/mmcdole/rune/ui/tui"
 	"github.com/mmcdole/rune/version"
