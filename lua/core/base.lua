@@ -16,7 +16,8 @@
 --   rune.debug, rune.dbg(msg)
 --
 -- Notes:
---   rune.version, rune.engine, and rune.config_dir are data set by Go.
+--   rune.version, rune.engine, rune.config_dir, and rune.state_dir are data
+--   set by Go.
 
 -- Configuration
 -- Go owns the typed values and defaults.

@@ -15,7 +15,7 @@ rune.log.status()             -- the active log path, or nil
 rune.log.write(text)          -- append a line directly (no-op while not logging)
 ```
 
-`start` defaults the path to `<config_dir>/logs/<timestamp>.log` and
+`start` defaults the path to `<state_dir>/logs/<timestamp>.log` and
 stamps a header line; `stop` stamps a footer. `opts` takes
 `{ raw = true }` to keep ANSI codes in the log instead of stripping
 them — a color-faithful transcript, viewable with `less -R`. The file

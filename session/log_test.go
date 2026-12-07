@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,8 +59,36 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 	}
 }
 
-// TestLogDefaultPathUnderConfigDir verifies /log start with no
-// argument creates a timestamped file under <config>/logs/.
+// TestLogDefaultPathUnderStateDir verifies /log start with no argument
+// creates a timestamped file under <state>/logs/, leaving the config
+// directory untouched, and that rune.state_dir survives /reload.
+func TestLogDefaultPathUnderStateDir(t *testing.T) {
+	configDir, stateDir := t.TempDir(), t.TempDir()
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: configDir, StateDir: stateDir})
+	uiMock.drainPrinted()
+
+	reloadNow(s)
+	assertSessionLua(t, s.engine, fmt.Sprintf(
+		`assert(rune.state_dir == %q, "state_dir " .. tostring(rune.state_dir))
+		 assert(rune.config_dir == %q, "config_dir " .. tostring(rune.config_dir))`,
+		stateDir, configDir))
+
+	userInput(s, "/log start")
+	path, active := s.logStatus()
+	if !active {
+		t.Fatal("log not active after /log start")
+	}
+	wantPrefix := filepath.Join(stateDir, "logs") + string(filepath.Separator)
+	if !strings.HasPrefix(path, wantPrefix) {
+		t.Errorf("default log path = %q, want under %q", path, wantPrefix)
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "logs")); !os.IsNotExist(err) {
+		t.Errorf("config dir must not get a logs directory (stat err %v)", err)
+	}
+}
+
+// TestLogDefaultPathUnderConfigDir verifies that a session given only a
+// config directory (StateDir empty) logs under <config>/logs/.
 func TestLogDefaultPathUnderConfigDir(t *testing.T) {
 	s, _, _ := newTestSession(t)
 

@@ -17,6 +17,48 @@ func TestConfigDirPrecedence(t *testing.T) {
 	}
 }
 
+func TestStateDirPrecedence(t *testing.T) {
+	t.Setenv("RUNE_STATE_DIR", "/env/state")
+	t.Setenv("RUNE_CONFIG_DIR", "/env/config")
+
+	if got := StateDir(""); got != "/env/state" {
+		t.Errorf("environment directory = %q, want /env/state", got)
+	}
+	if got := StateDir("/flag/state"); got != "/flag/state" {
+		t.Errorf("flag directory = %q, want /flag/state", got)
+	}
+}
+
+func TestStateDirDefault(t *testing.T) {
+	t.Setenv("RUNE_STATE_DIR", "")
+	// The config directory never moves the state directory.
+	t.Setenv("RUNE_CONFIG_DIR", "/env/config")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("home", home)
+
+	if runtime.GOOS == "windows" {
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "Local"))
+		if got, want := StateDir(""), filepath.Join(home, "Local", "rune"); got != want {
+			t.Errorf("LOCALAPPDATA default = %q, want %q", got, want)
+		}
+		t.Setenv("LOCALAPPDATA", "")
+		if got, want := StateDir(""), filepath.Join(home, "AppData", "Local", "rune"); got != want {
+			t.Errorf("USERPROFILE fallback = %q, want %q", got, want)
+		}
+		return
+	}
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
+	if got, want := StateDir(""), filepath.Join(home, "xdg-state", "rune"); got != want {
+		t.Errorf("XDG_STATE_HOME default = %q, want %q", got, want)
+	}
+	t.Setenv("XDG_STATE_HOME", "")
+	if got, want := StateDir(""), filepath.Join(home, ".local", "state", "rune"); got != want {
+		t.Errorf("home fallback = %q, want %q", got, want)
+	}
+}
+
 func TestExpandHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

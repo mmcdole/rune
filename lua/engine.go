@@ -46,8 +46,9 @@ type Engine struct {
 	// to the defaults.
 	config engineConfig
 
-	// Re-applied after every Init so reloads keep it visible.
+	// Re-applied after every Init so reloads keep them visible.
 	configDir string
+	stateDir  string
 
 	// Watchdog
 	CallTimeout time.Duration // Time budget per Lua entry; see defaultCallTimeout
@@ -108,6 +109,9 @@ func (e *Engine) Init() error {
 	if e.configDir != "" {
 		e.vm.SetModuleField("rune", "config_dir", e.configDir)
 	}
+	if e.stateDir != "" {
+		e.vm.SetModuleField("rune", "state_dir", e.stateDir)
+	}
 	return nil
 }
 
@@ -123,6 +127,14 @@ func (e *Engine) Close() {
 func (e *Engine) SetConfigDir(dir string) {
 	e.configDir = dir
 	e.vm.SetModuleField("rune", "config_dir", dir)
+}
+
+// SetStateDir exposes the state directory (logs and other files Rune
+// writes while running) to scripts as rune.state_dir, set as data like
+// rune.config_dir.
+func (e *Engine) SetStateDir(dir string) {
+	e.stateDir = dir
+	e.vm.SetModuleField("rune", "state_dir", dir)
 }
 
 // ---------------------------------------------------------------------------

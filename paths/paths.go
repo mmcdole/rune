@@ -1,5 +1,5 @@
 // Package paths resolves the filesystem paths users give Rune: the config
-// directory and script or log paths that may start with ~.
+// and state directories, and script or log paths that may start with ~.
 package paths
 
 import (
@@ -31,6 +31,37 @@ func ConfigDir(cliDir string) string {
 		if base == "" {
 			home, _ := os.UserHomeDir()
 			base = filepath.Join(home, ".config")
+		}
+	}
+
+	return filepath.Join(base, "rune")
+}
+
+// StateDir applies the precedence for Rune's state directory, where it
+// keeps files it writes while running (session logs): a non-empty CLI value
+// wins, followed by RUNE_STATE_DIR, then the platform default. It does not
+// follow ConfigDir, so a config directory kept elsewhere (a dotfiles repo)
+// still leaves its logs out of it.
+func StateDir(cliDir string) string {
+	if cliDir != "" {
+		return cliDir
+	}
+	if envDir := os.Getenv("RUNE_STATE_DIR"); envDir != "" {
+		return envDir
+	}
+
+	var base string
+
+	if runtime.GOOS == "windows" {
+		base = os.Getenv("LOCALAPPDATA")
+		if base == "" {
+			base = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Local")
+		}
+	} else {
+		base = os.Getenv("XDG_STATE_HOME")
+		if base == "" {
+			home, _ := os.UserHomeDir()
+			base = filepath.Join(home, ".local", "state")
 		}
 	}
 

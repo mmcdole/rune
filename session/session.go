@@ -34,7 +34,8 @@ var _ Network = (*network.TCPClient)(nil)
 
 // Config holds startup settings for a Session.
 type Config struct {
-	ConfigDir     string // Directory for all of Rune's files (init.lua, store.json, worlds, logs)
+	ConfigDir     string // Directory for the user's files (init.lua, store.json, worlds)
+	StateDir      string // Directory for files Rune writes while running (logs); empty: ConfigDir
 	ConnectTarget string // CLI connect target (world, host port, or address)
 }
 
@@ -124,6 +125,11 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 	// Run replaces this context with one scoped to its caller; it exists so
 	// the fields are usable in tests that never call Run.
 	backgroundCtx, cancelBackgroundWork := context.WithCancel(context.Background())
+	// Callers that give only a config directory (tests passing a temp dir)
+	// keep everything Rune writes inside it.
+	if cfg.StateDir == "" {
+		cfg.StateDir = cfg.ConfigDir
+	}
 
 	s := &Session{
 		net:                  net,
@@ -204,6 +210,7 @@ func (s *Session) boot() error {
 		return err
 	}
 	s.engine.SetConfigDir(s.config.ConfigDir)
+	s.engine.SetStateDir(s.config.StateDir)
 	// A rebuilt VM always republishes every snapshot, even one no script
 	// changed, and even if the rest of boot fails.
 	s.bindsDirty = true

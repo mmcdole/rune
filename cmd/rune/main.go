@@ -19,10 +19,12 @@ import (
 
 func main() {
 	defaultDir := paths.ConfigDir("")
+	defaultStateDir := paths.StateDir("")
 	showVersion := flag.Bool("version", false, "print version and exit")
-	configDir := flag.String("config-dir", "", "directory for all of Rune's files")
+	configDir := flag.String("config-dir", "", "directory for scripts and saved data")
+	stateDir := flag.String("state-dir", "", "directory for logs")
 	flag.Usage = func() {
-		fmt.Fprint(flag.CommandLine.Output(), usageText(defaultDir))
+		fmt.Fprint(flag.CommandLine.Output(), usageText(defaultDir, defaultStateDir))
 	}
 	flag.Parse()
 
@@ -45,6 +47,7 @@ func main() {
 	tuiInstance := tui.NewBubbleTeaUI()
 	sess := session.New(tcpClient, tuiInstance, session.Config{
 		ConfigDir:     paths.ConfigDir(*configDir),
+		StateDir:      paths.StateDir(*stateDir),
 		ConnectTarget: target,
 	})
 
@@ -61,8 +64,8 @@ func main() {
 	}
 }
 
-func usageText(defaultDir string) string {
-	return fmt.Sprintf(`usage: rune [--config-dir <dir>] [world | address]
+func usageText(defaultDir, defaultStateDir string) string {
+	return fmt.Sprintf(`usage: rune [--config-dir <dir>] [--state-dir <dir>] [world | address]
 
 A MUD client. A world is a saved world name (see /world). An address
 may be "host:port", "host port" (optionally followed by tls), or a
@@ -76,16 +79,19 @@ Examples:
   rune mud.example.com 4000 tls
   rune tls://mud.example.com:4000
 
-Everything Rune reads and writes - init.lua, store.json, worlds, and
-logs - lives in %s. Use --config-dir or RUNE_CONFIG_DIR to
-keep it in a different directory.
+Scripts and saved data - init.lua, store.json, and worlds - live in
+%s. Use --config-dir or RUNE_CONFIG_DIR to keep them in a
+different directory. Session logs go to %s; use
+--state-dir or RUNE_STATE_DIR to move them.
 
 Options:
-  --config-dir <dir>  Directory for all of Rune's files.
+  --config-dir <dir>  Directory for scripts and saved data.
+                      (default: %s)
+  --state-dir <dir>   Directory for session logs.
                       (default: %s)
   --version           Print version and exit.
   -h, --help          Show this help.
-`, defaultDir, defaultDir)
+`, defaultDir, defaultStateDir, defaultDir, defaultStateDir)
 }
 
 // connectTarget validates and joins the optional connection target: a

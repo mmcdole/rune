@@ -102,9 +102,10 @@ rune.gmcp.on("Char.Vitals", function(data)
 end)
 ```
 
-Everything Rune reads and writes — scripts, saved worlds, state, and
-logs — lives in `~/.config/rune`. Use `rune --config-dir <dir>` or
-`RUNE_CONFIG_DIR=<dir>` to keep it in a different directory.
+Scripts, saved worlds, and stored state live in `~/.config/rune`. Use
+`rune --config-dir <dir>` or `RUNE_CONFIG_DIR=<dir>` to keep them in a
+different directory. Session logs go to `~/.local/state/rune/logs`
+(`$XDG_STATE_HOME/rune`); `--state-dir` or `RUNE_STATE_DIR` moves them.
 
 The [scripting basics](https://runemud.com/getting-started/scripting-basics/)
 guide picks up from here.
