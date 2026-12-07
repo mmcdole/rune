@@ -191,6 +191,7 @@ All handlers run; return values are ignored.
 | `error` | message | On engine-level errors |
 | `callback_error` | info table | Whenever a registered callback raises an error |
 | `quarantined` | info table | When a callback is disabled after 3 consecutive errors or a script watchdog interruption |
+| `update_available` | info table (`{ current, latest, url }`) | At startup when a newer stable Rune release is cached (never repeated on `/reload`) |
 | `input_changed` | text | Whenever the input buffer changes, including typing or paste, history or completion, `rune.input.set`, and the post-submit draft |
 | `window_size_changed` | width, height | On the first reported terminal size and every resize; `rune.state.width`/`height` already hold the new values |
 | `gmcp` | package, data, raw JSON | On every GMCP message, before package-specific `rune.gmcp.on` handlers |
@@ -247,7 +248,7 @@ change between releases. These are public, for you to disable or replace:
 | `log-output` | `output` | Writes server lines to an open log (priority 200) |
 | `log-echo` | `echo` | Writes echoed input to an open log (priority 200) |
 | `gmcp-hello` | `gmcp_enabled` | Sends `Core.Hello` (priority 100); subscriptions are sent separately, after it |
-| `notice-<event>` | each of `connecting`, `connected`, `disconnecting`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error`, `callback_error` (`notice-callback-error`), `quarantined` | Prints the `[System]`, `[Error]`, or callback error/quarantine notice for that event |
+| `notice-<event>` | each of `connecting`, `connected`, `disconnecting`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error`, `callback_error` (`notice-callback-error`), `quarantined`, `update_available` (`notice-update-available`) | Prints the `[System]`, `[Error]`, `[Update]`, or callback error/quarantine notice for that event |
 
 Replace one by registering a handler under the same name; `rune.hooks.clear()`
 brings the default back:

@@ -28,8 +28,9 @@
 --                core echo-style handler adds the "> "
 --   Notification events ignore return values: ready, connecting,
 --   connected, disconnecting, disconnected, reloading, reloaded, loaded,
---   error, callback_error, quarantined, input_changed, window_size_changed,
---   gmcp (package, data, raw; a catch-all beside rune.gmcp.on), gmcp_enabled.
+--   error, callback_error, quarantined, update_available, input_changed,
+--   window_size_changed, gmcp (package, data, raw; a catch-all beside
+--   rune.gmcp.on), gmcp_enabled.
 
 local gray = rune.style.gray
 

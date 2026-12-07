@@ -199,6 +199,7 @@ rune.config.set(key, value)
 | `keep_input` | boolean | `false` | After `Enter`, leave the text you typed selected; `Enter` repeats it and typing replaces it |
 | `numpad` | boolean | `false` | Enable terminal support for physical numpad bindings; see [Numpad keys](/scripting/keybindings/#numpad-keys) |
 | `mouse` | boolean | `false` | Capture the mouse so its wheel scrolls Rune; see [Scrolling and the mouse](/interface/input/#scrolling-and-the-mouse) |
+| `check_for_updates` | boolean | `true` | Check GitHub Releases at startup (cached for 24 hours in `rune.state_dir`) and print a notice when a newer stable release is available; `RUNE_NO_UPDATE_CHECK=1` also disables it |
 
 An unknown key, a value of the wrong type, an empty `command_separator`, or an
 invalid history character raises an error and leaves the configuration unchanged.
