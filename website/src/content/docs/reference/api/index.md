@@ -12,24 +12,26 @@ task-oriented introduction, start with
 |---|---|---|
 | `rune.send`, `rune.connect`, … | [Core](/reference/api/core/) | Sending, connecting, loading scripts, quitting |
 | `rune.state`, `rune.line` | [State & Lines](/reference/api/state-lines/) | Read-only client state; the line object contract |
-| `rune.style` | [rune.style](/reference/api/style/) | ANSI color and attribute helpers |
-| `rune.regex` | [rune.regex](/reference/api/regex/) | Go-regexp matching, validation, compilation |
-| `rune.trigger` | [rune.trigger](/reference/api/trigger/) | React to server output |
+| `rune.session`, `rune.store`, `rune.world` | [Storage](/reference/api/storage/) | Session and durable storage; world bookmarks |
 | `rune.alias` | [rune.alias](/reference/api/alias/) | Expand and transform your input |
-| `rune.timer` | [rune.timer](/reference/api/timer/) | One-shot and repeating timers |
-| `rune.hooks` | [rune.hooks](/reference/api/hooks/) | Event handlers, plus the full event catalog |
 | `rune.bind` | [rune.bind](/reference/api/bind/) | Key binding registration and management |
+| `rune.clipboard` | [rune.clipboard](/reference/api/clipboard/) | Read and write the system clipboard |
 | `rune.command` | [rune.command](/reference/api/command/) | Custom `/commands` |
-| `rune.group` | [rune.group](/reference/api/group/) | Batch enable/disable across registries |
 | `rune.gmcp` | [rune.gmcp](/reference/api/gmcp/) | GMCP handlers, sending, subscriptions |
+| `rune.group` | [rune.group](/reference/api/group/) | Batch enable/disable across registries |
+| `rune.hooks` | [rune.hooks](/reference/api/hooks/) | Event handlers, plus the full event catalog |
 | `rune.http` | [rune.http](/reference/api/http/) | Async HTTP requests with callbacks |
 | `rune.input`, `rune.history` | [rune.input](/reference/api/input/) | The input line and command history |
-| `rune.session`, `rune.store`, `rune.world` | [Storage](/reference/api/storage/) | Session and durable storage; world bookmarks |
+| `rune.json` | [rune.json](/reference/api/json/) | Encode and decode JSON |
 | `rune.log` | [rune.log](/reference/api/log/) | Session logging |
+| `rune.pane` | [rune.pane](/reference/api/pane/) | Scrollable text panes |
 | `rune.profile` | [rune.profile](/reference/api/profile/) | Callback timing and `/profile` reports |
+| `rune.regex` | [rune.regex](/reference/api/regex/) | Go-regexp matching, validation, compilation |
+| `rune.style` | [rune.style](/reference/api/style/) | ANSI color and attribute helpers |
+| `rune.timer` | [rune.timer](/reference/api/timer/) | One-shot and repeating timers |
+| `rune.trigger` | [rune.trigger](/reference/api/trigger/) | React to server output |
 | `rune.ui` | [rune.ui](/reference/api/ui/) | Layout, bars, bar management |
 | `rune.ui.picker` | [rune.ui.picker](/reference/api/picker/) | Fuzzy-filter selection panels |
-| `rune.pane` | [rune.pane](/reference/api/pane/) | Scrollable text panes |
 
 Also in Reference: the built-in
 [slash commands](/reference/slash-commands/) and the
@@ -37,9 +39,6 @@ Also in Reference: the built-in
 
 The contracts below apply across the API; individual pages link here
 rather than restating them.
-
-For JSON request bodies, responses, and session state, see
-[`rune.json`](/reference/api/json/).
 
 ## Handles
 
