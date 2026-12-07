@@ -16,6 +16,7 @@ rune.input.set(text)              -- replace the input text
 rune.input.get_cursor()           -- zero-based UTF-8 byte offset
 rune.input.set_cursor(pos)        -- move to a UTF-8 byte offset
 rune.input.open_editor(initial?)  -- edit in $EDITOR; returns edited_text, ok
+rune.input.echo(text)             -- echo text the way a typed line is echoed
 ```
 
 `get`/`set` operate on the whole buffer. Word movement and deletion are
@@ -140,6 +141,39 @@ rune.bind("ctrl+e", function()
     if ok then
         rune.input.set(text)
     end
+end)
+```
+
+### rune.input.echo
+
+```lua
+rune.input.echo(text)
+```
+
+- `text` (string): the line to echo.
+
+Echoes `text` exactly as Rune echoes a submitted line: terminal control
+characters are made visible, then the `"echo"`
+[hook event](/reference/api/hooks/) runs, so the core styling, the
+`log-echo` logging policy, and your own echo handlers all see it and may
+rewrite or hide it. Returns nothing. Unlike `rune.echo`, which prints text
+as is, this is for a line that should appear (and be logged) as if typed.
+
+It echoes unconditionally, like `rune.history.add`. An `input` hook that
+consumes a line and echoes it itself should check `ctx.hidden` first, so a
+password typed at a hidden prompt is neither echoed nor logged:
+
+```lua
+rune.hooks.on("input", function(text, ctx)
+    if ctx.hidden or ctx.mode ~= "command" then return end
+    local n, body = text:match("^#(%d+)%s*{(.*)}$")
+    if not n then return end
+    rune.input.echo(text)
+    rune.history.add(text)
+    local reps = {}
+    for i = 1, tonumber(n) do reps[i] = body end
+    rune.send(table.concat(reps, rune.config.get("command_separator")))
+    return false
 end)
 ```
 
