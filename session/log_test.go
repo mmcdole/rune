@@ -1,8 +1,10 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -58,8 +60,117 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 	}
 }
 
-// TestLogDefaultPathUnderConfigDir verifies /log start with no
-// argument creates a timestamped file under <config>/logs/.
+// TestLogDefaultPathUnderStateDir verifies /log start with no argument
+// creates a timestamped file under <state>/logs/, leaving the config
+// directory untouched, and that rune.state_dir survives /reload.
+func TestLogDefaultPathUnderStateDir(t *testing.T) {
+	configDir, stateDir := t.TempDir(), t.TempDir()
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: configDir, StateDir: stateDir})
+	uiMock.drainPrinted()
+
+	reloadNow(s)
+	assertSessionLua(t, s.engine, fmt.Sprintf(
+		`assert(rune.state_dir == %q, "state_dir " .. tostring(rune.state_dir))
+		 assert(rune.config_dir == %q, "config_dir " .. tostring(rune.config_dir))`,
+		stateDir, configDir))
+
+	userInput(s, "/log start")
+	path, active := s.logStatus()
+	if !active {
+		t.Fatal("log not active after /log start")
+	}
+	wantPrefix := filepath.Join(stateDir, "logs") + string(filepath.Separator)
+	if !strings.HasPrefix(path, wantPrefix) {
+		t.Errorf("default log path = %q, want under %q", path, wantPrefix)
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "logs")); !os.IsNotExist(err) {
+		t.Errorf("config dir must not get a logs directory (stat err %v)", err)
+	}
+}
+
+// TestLogRelativePathUnderStateDir verifies a relative /log path lands in
+// <state>/logs/ whatever the working directory, and an absolute path is
+// used as given.
+func TestLogRelativePathUnderStateDir(t *testing.T) {
+	stateDir := t.TempDir()
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir(), StateDir: stateDir})
+	uiMock.drainPrinted()
+	t.Chdir(t.TempDir())
+
+	userInput(s, "/log start quest.log")
+	path, active := s.logStatus()
+	if want := filepath.Join(stateDir, "logs", "quest.log"); !active || path != want {
+		t.Errorf("relative log path = %q (active %v), want %q", path, active, want)
+	}
+	if _, err := os.Stat("quest.log"); !os.IsNotExist(err) {
+		t.Errorf("relative log must not land in the working directory (stat err %v)", err)
+	}
+
+	userInput(s, "/log stop")
+	abs := filepath.Join(t.TempDir(), "elsewhere.log")
+	userInput(s, "/log start "+abs)
+	if path, _ := s.logStatus(); path != abs {
+		t.Errorf("absolute log path = %q, want %q", path, abs)
+	}
+}
+
+// TestLogDefaultPathWithRelativeStateDir verifies a relative StateDir does not
+// double the state/logs prefix when /log start uses the default timestamp path.
+func TestLogDefaultPathWithRelativeStateDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir(), StateDir: "rel-state"})
+	uiMock.drainPrinted()
+
+	userInput(s, "/log start")
+	path, active := s.logStatus()
+	if !active {
+		t.Fatal("log not active after /log start")
+	}
+	wantDir := filepath.Join(cwd, "rel-state", "logs")
+	if filepath.Dir(path) != wantDir {
+		t.Errorf("default log dir = %q, want %q (full path: %q)", filepath.Dir(path), wantDir, path)
+	}
+}
+
+// TestLogCreatesPrivateDirsAndFiles verifies the directories /log start
+// creates are 0700 and a new log file is 0600.
+func TestLogCreatesPrivateDirsAndFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits")
+	}
+	stateDir := filepath.Join(t.TempDir(), "state")
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir(), StateDir: stateDir})
+	uiMock.drainPrinted()
+
+	userInput(s, "/log start")
+	path, active := s.logStatus()
+	if !active {
+		t.Fatal("log not active after /log start")
+	}
+	for _, dir := range []string{stateDir, filepath.Join(stateDir, "logs")} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o700 {
+			t.Errorf("%s mode = %o, want 700", dir, mode)
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("log file mode = %o, want 600", mode)
+	}
+}
+
+// TestLogDefaultPathUnderConfigDir verifies that a session given only a
+// config directory (StateDir empty) logs under <config>/logs/.
 func TestLogDefaultPathUnderConfigDir(t *testing.T) {
 	s, _, _ := newTestSession(t)
 
@@ -113,7 +224,8 @@ func TestLogStartTildePaths(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	for _, tc := range []struct{ path, want string }{
 		{"~/session.log", filepath.Join(home, "session.log")},
-		{"~user/session.log", filepath.Join(cwd, "~user", "session.log")},
+		// not this user's home: a relative path, so under <state>/logs
+		{"~user/session.log", filepath.Join(s.config.StateDir, "logs", "~user", "session.log")},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			got, err := s.logStart(tc.path)

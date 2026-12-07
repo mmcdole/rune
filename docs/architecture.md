@@ -409,7 +409,7 @@ from before a reload matches no callback in the rebuilt VM.
 ## 6. Directory Structure
 
 - `cmd/rune/`: Entry point
-- `paths/`: Config dir resolution (XDG/APPDATA) and `~` expansion for user-given paths
+- `paths/`: Config and state dir resolution (XDG/APPDATA) and `~` expansion for user-given paths
 - `input/`: Input submission types and cursor conversions
 - `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/core.go`); a file loads after everything it uses at load time.
 - `network/`: TCP and Telnet logic

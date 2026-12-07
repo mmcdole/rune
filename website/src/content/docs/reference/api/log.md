@@ -15,7 +15,12 @@ rune.log.status()             -- the active log path, or nil
 rune.log.write(text)          -- append a line directly (no-op while not logging)
 ```
 
-`start` defaults the path to `<config_dir>/logs/<timestamp>.log` and
+`start` defaults the path to `<state_dir>/logs/<timestamp>.log`. A
+relative path is also taken under `<state_dir>/logs/` wherever Rune was
+started, so `quest.log` becomes `<state_dir>/logs/quest.log`. An absolute or `~` path is used as given.
+An existing file is appended to, never truncated. Directories `start`
+creates are private (`0700`) and a new log file is `0600`, since logs
+hold tells and chats. `start`
 stamps a header line; `stop` stamps a footer. `opts` takes
 `{ raw = true }` to keep ANSI codes in the log instead of stripping
 them — a color-faithful transcript, viewable with `less -R`. The file

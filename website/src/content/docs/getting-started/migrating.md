@@ -114,7 +114,8 @@ terminal-client muscle memory expects.
 
 ## Where things live
 
-Everything lives under `~/.config/rune/`; the full path table is in
+Your scripts, bookmarks, and durable state live under `~/.config/rune/`
+(session logs go to `~/.local/state/rune/logs/`); the full path table is in
 [Installation](/getting-started/installation/#where-things-live). Your
 scripts go in `init.lua`; bookmarks and durable state in `store.json`.
 

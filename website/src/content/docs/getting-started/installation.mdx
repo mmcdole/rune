@@ -41,20 +41,20 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 | Config & scripts | `~/.config/rune/` (`%APPDATA%\rune` on Windows) |
 | Your main script | `~/.config/rune/init.lua`, auto-loaded at startup |
 | Bookmarks & durable state | `~/.config/rune/store.json` |
-| Session logs | `~/.config/rune/logs/` |
+| Session logs | `~/.local/state/rune/logs/` (`%LOCALAPPDATA%\rune\logs` on Windows) |
 
 Rune creates data files as needed; installation requires only the binary.
 
 ## Use a different config directory
 
-Pass `--config-dir` to keep everything Rune reads and writes in a
-different directory:
+Pass `--config-dir` to keep your scripts and saved data in a different
+directory:
 
 ```sh
 rune --config-dir ~/muds/tank aardwolf
 ```
 
-Rune reads `init.lua`, `store.json`, world data, and logs from that directory.
+Rune reads `init.lua`, `store.json`, and world data from that directory.
 `RUNE_CONFIG_DIR` provides the same override for shell profiles and launchers:
 
 ```sh
@@ -62,6 +62,20 @@ RUNE_CONFIG_DIR=~/muds/tank rune aardwolf
 ```
 
 When both are set, `--config-dir` wins.
+
+## Use a different state directory
+
+Session logs go to the state directory: `$XDG_STATE_HOME/rune`
+(`~/.local/state/rune` when it is unset), or `%LOCALAPPDATA%\rune` on
+Windows. It does not follow `--config-dir`, so a config directory kept in
+git or synced between machines stays free of logs. Pass `--state-dir`, or
+set `RUNE_STATE_DIR`, to move it:
+
+```sh
+rune --state-dir ~/muds/tank-state aardwolf
+```
+
+When both are set, `--state-dir` wins.
 
 ## Next
 

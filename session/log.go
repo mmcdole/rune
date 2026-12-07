@@ -14,16 +14,20 @@ import (
 // goroutine (called from Lua), so no locking is needed.
 
 // logStart opens path in append mode, creating parent directories. An
-// already-open log is closed and replaced.
+// already-open log is closed and replaced. A relative path is taken under
+// <state dir>/logs wherever Rune was started; absolute and ~ paths are used
+// as given. Directories it creates are 0700 and a new log file 0600 (the
+// XDG spec's mode for state directories): logs hold tells and chats.
+// Existing directories and files keep their modes.
 func (s *Session) logStart(path string) (string, error) {
-	abs, err := paths.Resolve(path)
+	abs, err := paths.ResolveUnder(filepath.Join(s.config.StateDir, "logs"), path)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
 		return "", err
 	}
-	f, err := os.OpenFile(abs, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(abs, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
 	}

@@ -20,6 +20,7 @@ rune.quit()            -- exit the client
 rune.time()            -- wall-clock seconds since the epoch, sub-second precision
 
 rune.config_dir        -- path to the config directory (data, not a function)
+rune.state_dir         -- path to the state directory, where logs go (data)
 rune.version           -- client version string
 rune.debug             -- set true to enable rune.dbg output
 rune.dbg(msg)          -- print msg, but only while rune.debug is true
@@ -165,9 +166,13 @@ first load, and should return a table of exports.
 
 ## Data fields
 
-`rune.config_dir` and `rune.version` are plain strings set by the
-client. `rune.config_dir` reflects `--config-dir`, `RUNE_CONFIG_DIR`, or
-the platform default, in that order. Set `rune.debug` to `true` to make
+`rune.config_dir`, `rune.state_dir`, and `rune.version` are plain strings
+set by the client. `rune.config_dir` reflects `--config-dir`,
+`RUNE_CONFIG_DIR`, or the platform default, in that order;
+`rune.state_dir` reflects `--state-dir`, `RUNE_STATE_DIR`, or the platform
+default (`$XDG_STATE_HOME/rune`, `~/.local/state/rune`, or
+`%LOCALAPPDATA%\rune` on Windows). Scripts that write files of their own
+while running (logs, exports) can keep them in `rune.state_dir` too. Set `rune.debug` to `true` to make
 `rune.dbg` print messages with a `[dbg]` prefix. When it is `false`,
 `rune.dbg` does nothing:
 

@@ -46,7 +46,7 @@ the default keymap) is in [Input & History](/interface/input/).
 ## Log the session
 
 ```txt
-/log start              # writes to ~/.config/rune/logs/<timestamp>.log
+/log start              # writes to ~/.local/state/rune/logs/<timestamp>.log
 /log stop
 ```
 

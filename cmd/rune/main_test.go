@@ -41,13 +41,18 @@ func TestConnectTarget(t *testing.T) {
 }
 
 func TestUsageTextNamesWorldAndAddress(t *testing.T) {
-	usage := usageText("/tmp/rune-config")
-	if !strings.Contains(usage, "rune [--config-dir <dir>] [world | address]") {
+	usage := usageText("/tmp/rune-config", "/tmp/rune-state")
+	if !strings.Contains(usage, "rune [--config-dir <dir>] [--state-dir <dir>] [world | address]") {
 		t.Errorf("usage synopsis does not name world and address:\n%s", usage)
 	}
 	if !strings.Contains(usage, "--config-dir <dir>") ||
 		!strings.Contains(usage, "(default: /tmp/rune-config)") {
 		t.Errorf("usage does not show config-dir and its effective default:\n%s", usage)
+	}
+	if !strings.Contains(usage, "--state-dir <dir>") ||
+		!strings.Contains(usage, "(default: /tmp/rune-state)") ||
+		!strings.Contains(usage, "RUNE_STATE_DIR") {
+		t.Errorf("usage does not show state-dir, its env variable, and its effective default:\n%s", usage)
 	}
 	for _, form := range []string{"host:port", "host port", "tls://host:port"} {
 		if !strings.Contains(usage, form) {

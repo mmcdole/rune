@@ -33,14 +33,15 @@ local log_open = rune._log.status() ~= nil
 local raw_mode = log_open and rune.session.get("log_raw") ~= nil
 
 local function default_path()
-    return rune.config_dir .. "/logs/" .. os.date("%Y-%m-%d_%H-%M-%S") .. ".log"
+    return os.date("%Y-%m-%d_%H-%M-%S") .. ".log"
 end
 
 local function stamp(what)
     rune._log.write("--- Log " .. what .. " " .. os.date("%Y-%m-%d %H:%M:%S") .. " ---")
 end
 
--- Start logging. path defaults to config_dir/logs/<timestamp>.log.
+-- Start logging. path defaults to state_dir/logs/<timestamp>.log; a
+-- relative path is taken under state_dir/logs too (Go resolves it).
 -- opts: { raw = true } keeps ANSI codes instead of stripping them.
 -- Returns the resolved path, or nil + error message.
 function rune.log.start(path, opts)

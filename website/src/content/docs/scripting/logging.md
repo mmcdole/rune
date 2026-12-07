@@ -6,8 +6,8 @@ description: Session transcripts that read like your screen, with a logging poli
 One command starts a transcript:
 
 ```txt
-/log start             -- ~/.config/rune/logs/<timestamp>.log
-/log start quest.log   -- or name it
+/log start             -- ~/.local/state/rune/logs/<timestamp>.log
+/log start quest.log   -- or name it: ~/.local/state/rune/logs/quest.log
 /log start raw         -- keep the colors (view with `less -R`)
 /log status
 /log stop
