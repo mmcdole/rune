@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,39 @@ func TestLogRelativePathUnderStateDir(t *testing.T) {
 	userInput(s, "/log start "+abs)
 	if path, _ := s.logStatus(); path != abs {
 		t.Errorf("absolute log path = %q, want %q", path, abs)
+	}
+}
+
+// TestLogCreatesPrivateDirsAndFiles verifies the directories /log start
+// creates are 0700 and a new log file is 0600.
+func TestLogCreatesPrivateDirsAndFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits")
+	}
+	stateDir := filepath.Join(t.TempDir(), "state")
+	s, _, uiMock := bootTestSession(t, Config{ConfigDir: t.TempDir(), StateDir: stateDir})
+	uiMock.drainPrinted()
+
+	userInput(s, "/log start")
+	path, active := s.logStatus()
+	if !active {
+		t.Fatal("log not active after /log start")
+	}
+	for _, dir := range []string{stateDir, filepath.Join(stateDir, "logs")} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o700 {
+			t.Errorf("%s mode = %o, want 700", dir, mode)
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("log file mode = %o, want 600", mode)
 	}
 }
 
