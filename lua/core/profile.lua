@@ -102,6 +102,18 @@ local function format_label(label, data)
     return tostring(label)
 end
 
+-- A merge key from its parts: joined with "|", any "|" or "%" inside a part
+-- percent-escaped, so keys stay printable and distinct parts never collide.
+local function join_key(...)
+    local parts = { ... }
+    for i = 1, select("#", ...) do
+        parts[i] = (tostring(parts[i]):gsub("[%%|]", function(c)
+            return string.format("%%%02X", c:byte())
+        end))
+    end
+    return table.concat(parts, "|")
+end
+
 -- Build a stable merge key and display label (only called on weak-cache miss).
 -- Named entries merge by (kind, scope, name) so remove + re-add combines into
 -- one row; unnamed entries omit #id and merge by callback site + pattern/event.
@@ -121,7 +133,7 @@ local function bucket_identity(label, data, fn)
         elseif kind == "trigger" then
             scope = data.on or "output"
         end
-        local key = "n\0" .. kind .. "\0" .. scope .. "\0" .. name
+        local key = join_key("n", kind, scope, name)
         return key, kind, name, source, format_label(label, data)
     end
 
@@ -129,25 +141,25 @@ local function bucket_identity(label, data, fn)
     local src_suffix = source and (" @" .. source) or ""
     if kind == "trigger" then
         local on = data.on or "output"
-        local key = "u\0trigger\0" .. on .. "\0" .. (data.mode or "") .. "\0" .. (data.pattern or "") .. "\0" .. loc
+        local key = join_key("u", "trigger", on, data.mode or "", data.pattern or "", loc)
         return key, kind, nil, source, 'Trigger "' .. tostring(data.pattern or "") .. '"' .. src_suffix
     elseif kind == "alias" then
-        local key = "u\0alias\0" .. (data.mode or "") .. "\0" .. (data.pattern or "") .. "\0" .. loc
+        local key = join_key("u", "alias", data.mode or "", data.pattern or "", loc)
         return key, kind, nil, source, 'Alias "' .. tostring(data.pattern or "") .. '"' .. src_suffix
     elseif kind == "hook" then
-        local key = "u\0hook\0" .. (data.event or "") .. "\0" .. loc
+        local key = join_key("u", "hook", data.event or "", loc)
         return key, kind, nil, source, "Hook " .. tostring(data.event or "") .. src_suffix
     elseif kind == "gmcp" then
-        local key = "u\0gmcp\0" .. (data.package or "") .. "\0" .. loc
+        local key = join_key("u", "gmcp", data.package or "", loc)
         return key, kind, nil, source, 'GMCP "' .. tostring(data.package or "") .. '"' .. src_suffix
     elseif kind == "timer" then
         local mode = data.repeating and "every" or "after"
-        local key = "u\0timer\0" .. mode .. "\0" .. (source or "") .. "\0" .. loc
+        local key = join_key("u", "timer", mode, source or "", loc)
         return key, kind, nil, source, "Timer (" .. mode .. ")" .. src_suffix
     end
 
     local raw = format_label(label, data)
-    return "u\0" .. kind .. "\0" .. raw .. "\0" .. loc, kind, nil, source, raw
+    return join_key("u", kind, raw, loc), kind, nil, source, raw
 end
 
 local function bucket_for(label, data, fn)
@@ -427,7 +439,7 @@ end
 
 local function valid_name(name)
     return type(name) == "string" and name:match("^[%w_%.%-]+$") ~= nil
-        and not name:match("^%d+$") and name ~= "all"
+        and not name:match("^%d+$") and name:lower() ~= "all"
 end
 
 -- Keep the current stats() under name (replacing a snapshot of that name).
@@ -548,9 +560,10 @@ end
 -- Compare saved snapshot a with snapshot b, or with the current run when b
 -- is nil. Rows pair entries by profiler identity and compare mean self time
 -- per call (runs differ in length, so totals don't compare); each row has
--- kind, label, before_calls, before_mean, after_calls, after_mean (seconds;
--- nil where the entry is absent from that run), delta (seconds), and
--- delta_pct (nil without a before mean). Sorted by the size of the change.
+-- kind, name, label, before_calls, before_mean, after_calls, after_mean
+-- (seconds; nil where the entry is absent from that run), delta (seconds),
+-- and delta_pct (nil unless both runs have the entry and the before mean is
+-- above 0). Sorted by the size of the change.
 -- Returns { before = summary, after = summary, rows = rows }, or nil and an
 -- error.
 function rune.profile.compare(a, b)
@@ -575,7 +588,7 @@ function rune.profile.compare(a, b)
     local function row_for(e)
         local r = by[e.key]
         if not r then
-            r = { kind = e.kind, label = e.label }
+            r = { kind = e.kind, name = e.name, label = e.label }
             by[e.key] = r
             rows[#rows + 1] = r
         end
@@ -592,7 +605,7 @@ function rune.profile.compare(a, b)
     end
     for _, r in ipairs(rows) do
         r.delta = (r.after_mean or 0) - (r.before_mean or 0)
-        if r.before_mean and r.before_mean > 0 then
+        if r.before_mean and r.after_mean and r.before_mean > 0 then
             r.delta_pct = r.delta / r.before_mean * 100
         end
     end
@@ -759,19 +772,19 @@ local function print_compare(a, b, limit)
 
     rune.echo(gray(string.format("%-8s %-38s %9s %7s %9s %7s %9s %7s",
         "kind", "entry", "before us", "calls", "after us", "calls", "chg us", "chg %")))
-    rune.echo(gray(string.rep("─", 103)))
+    rune.echo(gray(string.rep("─", 101)))
     local shown = limit and math.min(limit, #c.rows) or #c.rows
     local function mean(v) return v and string.format("%9.1f", v * 1e6) or gray(string.format("%9s", "-")) end
     local function calls(v) return v and string.format("%7d", v) or gray(string.format("%7s", "-")) end
     for i = 1, shown do
         local r = c.rows[i]
         local pct
-        if r.delta_pct then
-            pct = string.format("%+6.0f%%", r.delta_pct)
-        elseif not r.before_mean then
+        if not r.before_mean then
             pct = string.format("%7s", "new")
         elseif not r.after_mean then
             pct = string.format("%7s", "gone")
+        elseif r.delta_pct then
+            pct = string.format("%+6.0f%%", r.delta_pct)
         else
             pct = gray(string.format("%7s", "-"))
         end
@@ -793,9 +806,9 @@ local USAGE = "usage: /profile on|off|report [N] [self|total|max|calls]|reset|" 
 rune.command.add("profile", function(args)
     local parts = {}
     for token in (args or ""):gmatch("%S+") do
-        parts[#parts + 1] = token:lower()
+        parts[#parts + 1] = token   -- snapshot names keep their case
     end
-    local sub = parts[1]
+    local sub = parts[1] and parts[1]:lower()
 
     if not sub then
         local s = rune.profile.stats()
@@ -827,10 +840,11 @@ rune.command.add("profile", function(args)
         local sort_name = "self"
         for i = 2, #parts do
             local n = tonumber(parts[i])
+            local opt = parts[i]:lower()
             if n and n >= 1 and math.floor(n) == n then
                 limit = n
-            elseif SORT_KEYS[parts[i]] then
-                sort_name = parts[i]
+            elseif SORT_KEYS[opt] then
+                sort_name = opt
             else
                 rune.echo(yellow("[Profile]") .. " unknown report option: " .. parts[i])
                 return
@@ -854,17 +868,20 @@ rune.command.add("profile", function(args)
         print_saved()
     elseif sub == "compare" then
         local names, limit = {}, 20
+        local bad_limit = false
         for i = 2, #parts do
-            local n = tonumber(parts[i])
-            if parts[i] == "all" then
+            -- a row limit is all digits (names never are); a name like 1.0 stays a name
+            local digits = parts[i]:match("^%d+$")
+            if parts[i]:lower() == "all" then
                 limit = nil
-            elseif n and n >= 1 and math.floor(n) == n then
-                limit = n
+            elseif digits then
+                limit = tonumber(digits)
+                bad_limit = bad_limit or limit < 1
             else
                 names[#names + 1] = parts[i]
             end
         end
-        if #names < 1 or #names > 2 then
+        if #names < 1 or #names > 2 or bad_limit then
             rune.echo(yellow("[Profile]") .. " usage: /profile compare <a> [b] [N|all]")
             return
         end
@@ -875,8 +892,13 @@ rune.command.add("profile", function(args)
             rune.echo(yellow("[Profile]") .. " usage: /profile drop <name|all>")
             return
         end
+        if name:lower() == "all" then
+            name = "all"
+        end
         local n = rune.profile.drop(name)
-        if n == 0 then
+        if n == 0 and name == "all" then
+            rune.echo(yellow("[Profile]") .. " no saved snapshots")
+        elseif n == 0 then
             rune.echo(yellow("[Profile]") .. " no saved snapshot \"" .. name .. "\"")
         else
             rune.echo(cyan("[Profile]") .. " dropped " .. (name == "all" and (n .. (n == 1 and " snapshot" or " snapshots")) or name))
