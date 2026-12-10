@@ -81,7 +81,7 @@ The `Session` struct runs the main application event loop.
 | `net.Inbound()` | One owned `network.EventBatch` or disconnect, tagged with its connection ID (`network.Inbound`) | `handleInbound` |
 | `timerEvents` | Due Lua timers | `engine.OnTimer` |
 | `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
-| `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) | `handleInternalEvent` |
+| `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
 
 Session-owned background work publishes inert data through `internalEvents`; it
 never sends closures that hide later state mutations. Session applies those

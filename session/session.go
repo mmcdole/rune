@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/network"
@@ -34,9 +35,11 @@ var _ Network = (*network.TCPClient)(nil)
 
 // Config holds startup settings for a Session.
 type Config struct {
-	ConfigDir     string // Directory for the user's files (init.lua, store.json, worlds)
-	StateDir      string // Directory for files Rune writes while running (logs); empty: ConfigDir
-	ConnectTarget string // CLI connect target (world, host port, or address)
+	ConfigDir       string // Directory for the user's files (init.lua, store.json, worlds)
+	StateDir        string // Directory for files Rune writes while running (logs, ctl); empty: ConfigDir
+	ConnectTarget   string // CLI connect target (world, host port, or address)
+	ControlName     string // Opt-in local IPC control socket name (--control); empty disables IPC
+	ControlReadOnly bool   // Reject IPC send requests (--control-readonly)
 }
 
 // Session owns application and Lua state. Its event loop serializes all access
@@ -96,6 +99,10 @@ type Session struct {
 	logPath        string
 	updateCheckRan bool
 	update         updatePolicy
+
+	// Local IPC control socket (opt-in via Config.ControlName)
+	ctlBuf    *ctl.OutputBuffer
+	ctlServer *ctl.Server
 }
 
 // internalEvent is a typed message produced by Session-owned asynchronous or
@@ -144,6 +151,9 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 		config:               cfg,
 		prompt:               newPromptOverlay(uiInstance),
 	}
+	if cfg.ControlName != "" {
+		s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
+	}
 	s.protocol = network.NewProtocol(0, 0)
 
 	s.engine = lua.NewEngine(luaHost{s})
@@ -163,6 +173,10 @@ func (s *Session) Run(ctx context.Context) error {
 
 	defer func() {
 		cancel()
+		if s.ctlServer != nil {
+			_ = s.ctlServer.Close()
+			s.ctlServer = nil
+		}
 		s.net.Disconnect()
 		// The event loop has stopped, so no more workers can be started.
 		s.backgroundWork.Wait()
@@ -172,15 +186,37 @@ func (s *Session) Run(ctx context.Context) error {
 		s.ui.Quit()
 	}()
 
+	// Bind the opt-in control socket before starting the TUI so invalid names
+	// or live duplicate sessions fail immediately without grabbing the terminal.
+	if s.config.ControlName != "" {
+		if s.ctlBuf == nil {
+			s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
+		}
+		srv, err := ctl.Listen(s.config.StateDir, s.config.ControlName, ctlBackend{s: s, ctx: ctx}, s.config.ControlReadOnly)
+		if err != nil {
+			return err
+		}
+		s.ctlServer = srv
+	}
+
 	if err := s.startup(); err != nil {
 		s.ui.Print(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
 	}
 
 	eventLoopDone := make(chan struct{})
 	go func() {
-		defer close(eventLoopDone)
+		defer func() {
+			if s.ctlBuf != nil {
+				s.ctlBuf.CloseAll()
+			}
+			close(eventLoopDone)
+		}()
 		s.processEvents(ctx)
 	}()
+
+	if s.ctlServer != nil {
+		s.ctlServer.Start(ctx)
+	}
 
 	err := s.ui.Run()
 
@@ -190,6 +226,10 @@ func (s *Session) Run(ctx context.Context) error {
 	// by the engine watchdog, so this cannot block indefinitely.
 	cancel()
 	<-eventLoopDone
+	if s.ctlServer != nil {
+		_ = s.ctlServer.Close()
+		s.ctlServer = nil
+	}
 
 	return err
 }
@@ -388,6 +428,16 @@ func (s *Session) handleInternalEvent(event internalEvent) {
 		s.handleConnectFinished(event)
 	case httpFinished:
 		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
+	case ctlStatusReq:
+		s.handleControlStatus(event)
+	case ctlSendReq:
+		s.handleControlSend(event)
+	case ctlOutputReq:
+		s.handleControlOutput(event)
+	case ctlFollowReq:
+		s.handleControlFollow(event)
+	case ctlUnsubscribe:
+		s.handleControlUnsubscribe(event)
 	}
 }
 

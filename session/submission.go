@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
@@ -71,6 +72,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 			if styled, show := s.engine.OnEcho(line.Text); show {
 				s.ui.Print(text.SanitizeDisplay(styled))
 			}
+			s.recordControlEntry(ctl.KindSend, text.StripANSI(line.Text), line.Text)
 		}
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
 			// Execution may already have sent commands. Never retry it.

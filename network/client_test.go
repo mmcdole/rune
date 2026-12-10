@@ -51,6 +51,12 @@ func TestSplitAddress(t *testing.T) {
 			t.Errorf("splitAddress(%q) = (%q, %v, %v), want (%q, %v, %v)",
 				c.in, hostport, useTLS, insecure, c.hostport, c.useTLS, c.insecure)
 		}
+		if got := IsTLSAddress(c.in); got != c.useTLS {
+			t.Errorf("IsTLSAddress(%q) = %v, want %v", c.in, got, c.useTLS)
+		}
+	}
+	if IsTLSAddress("gopher://mud.example.com:4000") {
+		t.Error("IsTLSAddress(unknown scheme) = true, want false")
 	}
 }
 

@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/network"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
@@ -117,6 +118,7 @@ func (s *Session) handleServerLine(payload string) {
 
 	connectionID := s.connectionID
 	line := text.NewLine(payload)
+	s.recordControlEntry(ctl.KindLine, line.Clean, line.Raw)
 	modified, show := s.engine.OnOutput(line)
 	if s.connectionID != connectionID {
 		// A later trigger in the same dispatch may have opened span state after
@@ -147,13 +149,14 @@ func (s *Session) handlePromptObservation(payload string, confirmed bool) {
 	}
 
 	line := text.NewLine(payload)
+	s.recordControlEntry(ctl.KindPrompt, line.Clean, line.Raw)
 	modified := s.engine.OnPrompt(line, confirmed)
 	// A prompt hook may replace the connection before it returns.
 	if s.connectionID != connectionID {
 		return
 	}
 	modified = text.SanitizeDisplay(modified)
-	s.prompt.replace(modified, confirmed)
+	s.prompt.replace(modified, line.Clean, confirmed)
 }
 
 // finishPartialLine discards the raw partial line and commits its already
@@ -277,6 +280,7 @@ func (b *partialLineBuffer) hasPartialLine() bool {
 type promptOverlay struct {
 	display   ui.UI
 	text      string
+	rawClean  string // pre-gag ANSI-stripped prompt text for IPC status
 	active    bool
 	confirmed bool
 }
@@ -285,8 +289,9 @@ func newPromptOverlay(display ui.UI) promptOverlay {
 	return promptOverlay{display: display}
 }
 
-func (p *promptOverlay) replace(text string, confirmed bool) {
+func (p *promptOverlay) replace(text, rawClean string, confirmed bool) {
 	p.text = text
+	p.rawClean = rawClean
 	p.active = true
 	p.confirmed = confirmed
 	p.display.SetPrompt(text)
@@ -337,6 +342,7 @@ func (p *promptOverlay) discard() {
 
 func (p *promptOverlay) reset() {
 	p.text = ""
+	p.rawClean = ""
 	p.active = false
 	p.confirmed = false
 }

@@ -188,6 +188,13 @@ func (c *TCPClient) Inbound() <-chan Inbound {
 	return c.inboundChan
 }
 
+// IsTLSAddress reports whether address uses a TLS scheme (tls:// or
+// tls+insecure://).
+func IsTLSAddress(address string) bool {
+	_, useTLS, _, err := splitAddress(address)
+	return err == nil && useTLS
+}
+
 // splitAddress separates an optional scheme prefix from host:port.
 // Supported schemes: "telnet://" (plain TCP, the default when no
 // scheme is given), "tls://" (TLS with certificate verification), and
