@@ -141,11 +141,13 @@ func TestProfileFilesReportFilesystemErrors(t *testing.T) {
 	}
 	s.config.StateDir = stateDir
 
-	// list: profiles is a file, so it can't be read as a directory.
+	// list: profiles is a file, so it can't be read as a directory. Not on
+	// Windows, where opening a file as a directory reports it as missing,
+	// which lists empty.
 	if err := os.WriteFile(s.profileDir(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if names, err := s.profileList(); err == nil {
+	if names, err := s.profileList(); err == nil && runtime.GOOS != "windows" {
 		t.Errorf("list of an unreadable profiles directory must fail, got %v", names)
 	}
 	if err := os.Remove(s.profileDir()); err != nil {
