@@ -122,3 +122,50 @@ func TestProfileCommandsWriteStateDir(t *testing.T) {
 		t.Errorf("delete must remove the file: %v", err)
 	}
 }
+
+// TestProfileFilesReportFilesystemErrors: a filesystem failure comes back
+// as an error, never as "no snapshot" or an empty list.
+func TestProfileFilesReportFilesystemErrors(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	host := luaHost{s}
+
+	// save: the state dir is a file, so profiles/ can't be made.
+	stateFile := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(stateFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := s.config.StateDir
+	s.config.StateDir = stateFile
+	if err := s.profileSave("base", `{}`); err == nil {
+		t.Error("save with an unusable state dir must fail")
+	}
+	s.config.StateDir = stateDir
+
+	// list: profiles is a file, so it can't be read as a directory.
+	if err := os.WriteFile(s.profileDir(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := s.profileList(); err == nil {
+		t.Errorf("list of an unreadable profiles directory must fail, got %v", names)
+	}
+	if err := os.Remove(s.profileDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	// load: <name>.json is a directory, so reading it fails: an error,
+	// not a missing snapshot, at the host boundary too.
+	if err := os.MkdirAll(filepath.Join(s.profileDir(), "dir.json", "inner"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.profileLoad("dir"); err == nil || errors.Is(err, errNoProfile) {
+		t.Errorf("load of an unreadable snapshot: got %v, want a read error", err)
+	}
+	if _, found, err := host.ProfileLoad("dir"); err == nil || found {
+		t.Errorf("host load of an unreadable snapshot: found %v, err %v", found, err)
+	}
+
+	// delete: <name>.json is a non-empty directory, so it can't be removed.
+	if removed, err := s.profileDelete("dir"); err == nil || removed {
+		t.Errorf("delete of an unremovable snapshot: removed %v, err %v", removed, err)
+	}
+}
