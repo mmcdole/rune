@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mmcdole/rune/input"
-	"github.com/mmcdole/rune/paths"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -304,7 +303,7 @@ func (m *MockHost) ProfileSave(name, rawJSON string) error {
 	if m.ProfileErr != nil {
 		return m.ProfileErr
 	}
-	if err := paths.CheckProfileName(name); err != nil {
+	if err := CheckProfileName(name); err != nil {
 		return err
 	}
 	if m.Profiles == nil {
@@ -320,7 +319,7 @@ func (m *MockHost) ProfileLoad(name string) (string, bool, error) {
 	if m.ProfileErr != nil {
 		return "", false, m.ProfileErr
 	}
-	if err := paths.CheckProfileName(name); err != nil {
+	if err := CheckProfileName(name); err != nil {
 		return "", false, err
 	}
 	raw, ok := m.Profiles[name]
@@ -347,7 +346,7 @@ func (m *MockHost) ProfileDelete(name string) (bool, error) {
 	if m.ProfileErr != nil {
 		return false, m.ProfileErr
 	}
-	if err := paths.CheckProfileName(name); err != nil {
+	if err := CheckProfileName(name); err != nil {
 		return false, err
 	}
 	_, ok := m.Profiles[name]

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mmcdole/rune/paths"
+	"github.com/mmcdole/rune/lua"
 )
 
 // Profile snapshots: one JSON file per snapshot under <state dir>/profiles,
@@ -24,7 +24,7 @@ func (s *Session) profileDir() string {
 }
 
 func (s *Session) profilePath(name string) (string, error) {
-	if err := paths.CheckProfileName(name); err != nil {
+	if err := lua.CheckProfileName(name); err != nil {
 		return "", err
 	}
 	return filepath.Join(s.profileDir(), name+".json"), nil
@@ -84,7 +84,7 @@ func (s *Session) profileLoad(name string) (string, error) {
 }
 
 // profileList returns the snapshot names on disk, sorted: every regular
-// <name>.json whose name passes paths.CheckProfileName. Other files are ignored.
+// <name>.json whose name passes lua.CheckProfileName. Other files are ignored.
 // No profiles directory is an empty list.
 func (s *Session) profileList() ([]string, error) {
 	entries, err := os.ReadDir(s.profileDir())
@@ -100,7 +100,7 @@ func (s *Session) profileList() ([]string, error) {
 			continue
 		}
 		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || paths.CheckProfileName(name) != nil {
+		if !ok || lua.CheckProfileName(name) != nil {
 			continue
 		}
 		names = append(names, name)

@@ -613,6 +613,12 @@ func TestProfileSaveCompareDeleteAcrossReload(t *testing.T) {
 			local ok, err = rune.profile.save(bad)
 			assert(ok == nil and type(err) == "string", "name must be rejected: " .. bad)
 		end
+		for _, nonstr in ipairs({ 123, true, {} }) do
+			local ok, err = rune.profile.save(nonstr)
+			assert(ok == nil and err == "snapshot name must be a string", "non-string must return nil, err: " .. tostring(err))
+		end
+		local ok_nil, err_nil = rune.profile.save(nil)
+		assert(ok_nil == nil and err_nil == "snapshot name must be a string", "nil must return nil, err: " .. tostring(err_nil))
 		assert(rune.profile.save(string.rep("a", 64)), "64 characters is the limit")
 		assert(rune.profile.delete(string.rep("a", 64)) == true)
 	`)
@@ -825,4 +831,37 @@ func TestProfileSaveListCompareDeleteCommands(t *testing.T) {
 		t.Errorf("every snapshot was deleted, files left: %v", host.Profiles)
 	}
 	t.Log("\n" + printed)
+}
+
+func TestCheckProfileName(t *testing.T) {
+	ok := []string{"base", "a", "0start", "run-2", "v1.2_x", "con2", "nul_", "comx", strings.Repeat("a", ProfileNameMax)}
+	for _, name := range ok {
+		if err := CheckProfileName(name); err != nil {
+			t.Errorf("%q: unexpected error %v", name, err)
+		}
+	}
+	bad := map[string]string{
+		"":                                    "empty",
+		strings.Repeat("a", ProfileNameMax+1): "longer than",
+		"Base":                                "lowercase",
+		".hidden":                             "start with",
+		"-x":                                  "start with",
+		"_x":                                  "start with",
+		"..":                                  "start with",
+		"a b":                                 "lowercase",
+		"a/b":                                 "lowercase",
+		`a\b`:                                 "lowercase",
+		"all":                                 `"all"`,
+		"12":                                  "number",
+		"con":                                 "reserved on Windows",
+		"nul.txt":                             "reserved on Windows",
+		"com1":                                "reserved on Windows",
+		"lpt9.x.y":                            "reserved on Windows",
+	}
+	for name, want := range bad {
+		err := CheckProfileName(name)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want an error containing %q", name, err, want)
+		}
+	}
 }

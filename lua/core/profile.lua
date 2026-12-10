@@ -429,6 +429,9 @@ end
 -- or digit, at most 64 characters, not a number, "all" or a name Windows
 -- reserves. Returns true, or nil and an error.
 function rune.profile.save(name)
+    if type(name) ~= "string" then
+        return nil, "snapshot name must be a string"
+    end
     if started_at == nil then
         return nil, "nothing to save: no profile run"
     end
