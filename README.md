@@ -40,6 +40,7 @@ Quality of life:
 - **Tab Completion** - Word cache from server output with match cycling
 - **History** - Zsh-style prefix-matching navigation
 - **Panes & Bars** - Multiple output buffers with scrollback, reactive status bars
+- **Local IPC Control** - Opt-in Unix socket (`--control <name>`) and `rune ctl` CLI for inspecting and driving live sessions
 
 ## Installation
 

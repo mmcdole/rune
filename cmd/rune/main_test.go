@@ -42,8 +42,14 @@ func TestConnectTarget(t *testing.T) {
 
 func TestUsageTextNamesWorldAndAddress(t *testing.T) {
 	usage := usageText("/tmp/rune-config", "/tmp/rune-state")
-	if !strings.Contains(usage, "rune [--config-dir <dir>] [--state-dir <dir>] [world | address]") {
+	if !strings.Contains(usage, "rune [--config-dir <dir>] [--state-dir <dir>] [--control <name>] [world | address]") {
 		t.Errorf("usage synopsis does not name world and address:\n%s", usage)
+	}
+	if !strings.Contains(usage, "rune ctl <command> [options]") {
+		t.Errorf("usage synopsis does not name rune ctl:\n%s", usage)
+	}
+	if !strings.Contains(usage, "--control <name>") || !strings.Contains(usage, "--control-readonly") {
+		t.Errorf("usage does not document control flags:\n%s", usage)
 	}
 	if !strings.Contains(usage, "--config-dir <dir>") ||
 		!strings.Contains(usage, "(default: /tmp/rune-config)") {

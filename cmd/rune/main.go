@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/network"
 	"github.com/mmcdole/rune/paths"
@@ -19,11 +20,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "ctl" {
+		os.Exit(runCtl(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
 	defaultDir := paths.ConfigDir("")
 	defaultStateDir := paths.StateDir("")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	configDir := flag.String("config-dir", "", "directory for scripts and saved data")
 	stateDir := flag.String("state-dir", "", "directory for runtime state and logs")
+	controlName := flag.String("control", "", "enable local IPC control socket under <state-dir>/ctl/<name>.sock")
+	controlReadOnly := flag.Bool("control-readonly", false, "allow status and tail over IPC, reject send")
 	flag.Usage = func() {
 		fmt.Fprint(flag.CommandLine.Output(), usageText(defaultDir, defaultStateDir))
 	}
@@ -32,6 +39,18 @@ func main() {
 	if *showVersion {
 		fmt.Println("rune " + version.Number + " (lua: " + lua.Backend() + ")")
 		return
+	}
+
+	if *controlReadOnly && *controlName == "" {
+		fmt.Fprintln(os.Stderr, "--control-readonly requires --control <name>")
+		flag.Usage()
+		os.Exit(2)
+	}
+	if *controlName != "" {
+		if err := ctl.ValidateName(*controlName); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	}
 
 	target, err := connectTarget(flag.Args())
@@ -47,9 +66,11 @@ func main() {
 	tcpClient := network.NewTCPClient()
 	tuiInstance := tui.NewBubbleTeaUI()
 	sess := session.New(tcpClient, tuiInstance, session.Config{
-		ConfigDir:     paths.ConfigDir(*configDir),
-		StateDir:      paths.StateDir(*stateDir),
-		ConnectTarget: target,
+		ConfigDir:       paths.ConfigDir(*configDir),
+		StateDir:        paths.StateDir(*stateDir),
+		ConnectTarget:   target,
+		ControlName:     *controlName,
+		ControlReadOnly: *controlReadOnly,
 	})
 
 	stopProfiling, err := startProfiling()
@@ -66,7 +87,8 @@ func main() {
 }
 
 func usageText(defaultDir, defaultStateDir string) string {
-	return fmt.Sprintf(`usage: rune [--config-dir <dir>] [--state-dir <dir>] [world | address]
+	return fmt.Sprintf(`usage: rune [--config-dir <dir>] [--state-dir <dir>] [--control <name>] [world | address]
+       rune ctl <command> [options]
 
 A MUD client. A world is a saved world name (see /world). An address
 may be "host:port", "host port" (optionally followed by tls), or a
@@ -79,6 +101,7 @@ Examples:
   rune mud.example.com 4000
   rune mud.example.com 4000 tls
   rune tls://mud.example.com:4000
+  rune --control prod arctic
 
 Scripts and saved data - init.lua, store.json, and worlds - live in
 %s. Use --config-dir or RUNE_CONFIG_DIR to keep them in a
@@ -90,6 +113,9 @@ Options:
                       (default: %s)
   --state-dir <dir>   Directory for runtime state and logs.
                       (default: %s)
+  --control <name>    Enable local IPC control socket at
+                      <state-dir>/ctl/<name>.sock.
+  --control-readonly  Allow status and tail over IPC, reject send.
   --version           Print version and exit.
   -h, --help          Show this help.
 `, defaultDir, filepath.Join(defaultStateDir, "logs"), defaultDir, defaultStateDir)

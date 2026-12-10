@@ -81,7 +81,7 @@ The `Session` struct runs the main application event loop.
 | `net.Inbound()` | One owned `network.EventBatch` or disconnect, tagged with its connection ID (`network.Inbound`) | `handleInbound` |
 | `timerEvents` | Due Lua timers | `engine.OnTimer` |
 | `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
-| `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) | `handleInternalEvent` |
+| `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
 
 Session-owned background work publishes inert data through `internalEvents`; it
 never sends closures that hide later state mutations. Session applies those
@@ -408,7 +408,8 @@ from before a reload matches no callback in the rebuilt VM.
 
 ## 6. Directory Structure
 
-- `cmd/rune/`: Entry point
+- `cmd/rune/`: Entry point and `rune ctl` CLI
+- `ctl/`: Opt-in local IPC control protocol (HTTP+JSON over Unix domain socket, ring buffer, client)
 - `paths/`: Config and state dir resolution (XDG/APPDATA) and `~` expansion for user-given paths
 - `input/`: Input submission types and cursor conversions
 - `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/core.go`); a file loads after everything it uses at load time.

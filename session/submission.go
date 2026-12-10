@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
@@ -29,7 +30,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 	var executionErr error
 	defer func() {
 		if err := finish(executionErr); err != nil {
-			s.ui.Print(text.Red("[Error] " + err.Error()))
+			s.printLocal(text.Red("[Error] " + err.Error()))
 		}
 	}()
 	if draftChanged {
@@ -38,7 +39,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 
 	submission := event.Submission
 	if submission.Mode == input.ModeCommand && !input.ValidCommandText(submission.Text) {
-		s.ui.Print(text.Red("[WARNING] Input not run - invalid command text"))
+		s.printLocal(text.Red("[WARNING] Input not run - invalid command text"))
 		return
 	}
 
@@ -71,6 +72,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 			if styled, show := s.engine.OnEcho(line.Text); show {
 				s.ui.Print(text.SanitizeDisplay(styled))
 			}
+			s.recordControlEntry(ctl.KindSend, line.Text)
 		}
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
 			// Execution may already have sent commands. Never retry it.

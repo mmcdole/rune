@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/network"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
@@ -113,10 +114,14 @@ func (s *Session) handlePromptBoundary() {
 // handleServerLine processes a complete server line.
 func (s *Session) handleServerLine(payload string) {
 	// A complete line replaces a partial line, but follows a confirmed prompt.
+	// Cancel any pending IPC prompt-settle timer first so TCP-split server lines
+	// never emit bogus prompt fragments.
+	s.stopControlPromptTimer()
 	s.prompt.commitOrDiscard()
 
 	connectionID := s.connectionID
 	line := text.NewLine(payload)
+	s.recordControlEntry(ctl.KindLine, line.Raw)
 	modified, show := s.engine.OnOutput(line)
 	if s.connectionID != connectionID {
 		// A later trigger in the same dispatch may have opened span state after
@@ -137,6 +142,7 @@ func (s *Session) handleServerLine(payload string) {
 // Partial lines replace each other; confirmed prompts are committed before
 // later server text.
 func (s *Session) handlePromptObservation(payload string, confirmed bool) {
+	s.stopControlPromptTimer()
 	connectionID := s.connectionID
 	s.prompt.commitIfConfirmed()
 	if confirmed {
@@ -146,6 +152,8 @@ func (s *Session) handlePromptObservation(payload string, confirmed bool) {
 		}
 	}
 
+	alreadyRecordedSame := s.prompt.active && s.prompt.ctlRecorded && s.prompt.ctlRecordedRaw == payload
+
 	line := text.NewLine(payload)
 	modified := s.engine.OnPrompt(line, confirmed)
 	// A prompt hook may replace the connection before it returns.
@@ -153,13 +161,33 @@ func (s *Session) handlePromptObservation(payload string, confirmed bool) {
 		return
 	}
 	modified = text.SanitizeDisplay(modified)
-	s.prompt.replace(modified, confirmed)
+	cleanSafe := text.StripANSI(text.SanitizeDisplay(payload))
+	s.prompt.replace(modified, payload, cleanSafe, confirmed)
+
+	if confirmed {
+		if !alreadyRecordedSame {
+			s.recordControlEntry(ctl.KindPrompt, payload)
+		}
+		s.prompt.ctlRecorded = true
+		s.prompt.ctlRecordedRaw = payload
+	} else if alreadyRecordedSame {
+		s.prompt.ctlRecorded = true
+		s.prompt.ctlRecordedRaw = payload
+	} else {
+		s.armControlPromptTimer()
+	}
 }
 
 // finishPartialLine discards the raw partial line and commits its already
 // processed prompt overlay before local output or an accepted game send.
 // Without an active overlay it leaves unrelated spans unchanged.
 func (s *Session) finishPartialLine() {
+	s.stopControlPromptTimer()
+	if s.prompt.active && !s.prompt.ctlRecorded {
+		s.recordControlEntry(ctl.KindPrompt, s.prompt.raw)
+		s.prompt.ctlRecorded = true
+		s.prompt.ctlRecordedRaw = s.prompt.raw
+	}
 	s.partialLine.discard()
 	if s.prompt.commit() {
 		s.engine.FlushSpans()
@@ -275,18 +303,26 @@ func (b *partialLineBuffer) hasPartialLine() bool {
 // promptOverlay tracks server text displayed below scrollback. active remains
 // true when Lua gags the text to an empty string.
 type promptOverlay struct {
-	display   ui.UI
-	text      string
-	active    bool
-	confirmed bool
+	display        ui.UI
+	text           string
+	raw            string // pre-gag raw payload for ctlBuf recording
+	rawClean       string // pre-gag sanitized ANSI-stripped prompt text for IPC status
+	ctlRecorded    bool   // whether the current prompt has been emitted to ctlBuf
+	ctlRecordedRaw string // raw payload last emitted to ctlBuf (dedupes GA confirmation)
+	active         bool
+	confirmed      bool
 }
 
 func newPromptOverlay(display ui.UI) promptOverlay {
 	return promptOverlay{display: display}
 }
 
-func (p *promptOverlay) replace(text string, confirmed bool) {
+func (p *promptOverlay) replace(text, raw, rawClean string, confirmed bool) {
 	p.text = text
+	p.raw = raw
+	p.rawClean = rawClean
+	p.ctlRecorded = false
+	p.ctlRecordedRaw = ""
 	p.active = true
 	p.confirmed = confirmed
 	p.display.SetPrompt(text)
@@ -337,6 +373,10 @@ func (p *promptOverlay) discard() {
 
 func (p *promptOverlay) reset() {
 	p.text = ""
+	p.raw = ""
+	p.rawClean = ""
+	p.ctlRecorded = false
+	p.ctlRecordedRaw = ""
 	p.active = false
 	p.confirmed = false
 }
