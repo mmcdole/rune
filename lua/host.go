@@ -84,6 +84,15 @@ type Host interface {
 	LogWrite(text string)                 // appends one line; no-op when inactive
 	LogStatus() (string, bool)            // active log path, if any
 
+	// Profile snapshots: one JSON file each under <state dir>/profiles.
+	// Go owns names, atomic writes and listing; what a snapshot holds
+	// and how it is checked on load is Lua policy (lua/core/profile.lua).
+	// Every call checks the name and fails for one that is not allowed.
+	ProfileSave(name, rawJSON string) error
+	ProfileLoad(name string) (rawJSON string, found bool, err error)
+	ProfileList() ([]string, error) // valid names on disk, sorted
+	ProfileDelete(name string) (removed bool, err error)
+
 	// HTTP: perform req off the session goroutine and deliver the
 	// outcome back on it via Engine.OnHTTPResult with the same id.
 	// Engine assigns ids that never repeat across /reload, and the id ->

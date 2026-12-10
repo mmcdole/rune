@@ -2,11 +2,13 @@ package lua
 
 import (
 	"errors"
+	"sort"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mmcdole/rune/input"
+	"github.com/mmcdole/rune/paths"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -59,6 +61,11 @@ type MockHost struct {
 
 	// Durable store capture (see Host.StoreSet); raw JSON values
 	StoreData map[string]string
+
+	// Profile snapshot files (see Host.ProfileSave): name -> raw JSON.
+	// ProfileErr, when set, fails every Profile* call.
+	Profiles   map[string]string
+	ProfileErr error
 
 	// GMCP capture (see Host.GMCPSend)
 	GMCPSends      []struct{ Package, Data string }
@@ -289,6 +296,63 @@ func (m *MockHost) LogStatus() (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.LogPath, m.LogActive
+}
+
+func (m *MockHost) ProfileSave(name, rawJSON string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ProfileErr != nil {
+		return m.ProfileErr
+	}
+	if err := paths.CheckProfileName(name); err != nil {
+		return err
+	}
+	if m.Profiles == nil {
+		m.Profiles = make(map[string]string)
+	}
+	m.Profiles[name] = rawJSON
+	return nil
+}
+
+func (m *MockHost) ProfileLoad(name string) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ProfileErr != nil {
+		return "", false, m.ProfileErr
+	}
+	if err := paths.CheckProfileName(name); err != nil {
+		return "", false, err
+	}
+	raw, ok := m.Profiles[name]
+	return raw, ok, nil
+}
+
+func (m *MockHost) ProfileList() ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ProfileErr != nil {
+		return nil, m.ProfileErr
+	}
+	names := make([]string, 0, len(m.Profiles))
+	for name := range m.Profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func (m *MockHost) ProfileDelete(name string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ProfileErr != nil {
+		return false, m.ProfileErr
+	}
+	if err := paths.CheckProfileName(name); err != nil {
+		return false, err
+	}
+	_, ok := m.Profiles[name]
+	delete(m.Profiles, name)
+	return ok, nil
 }
 
 func (m *MockHost) HTTPRequest(id int, req HTTPRequest) {

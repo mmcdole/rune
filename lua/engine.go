@@ -322,6 +322,7 @@ func (e *Engine) registerAPIs() {
 	e.registerInputFuncs()
 	e.registerStoreFuncs()
 	e.registerLogFuncs()
+	e.registerProfileFuncs()
 	e.registerGMCPFuncs()
 	e.registerHTTPFuncs()
 }
