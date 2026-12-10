@@ -110,6 +110,7 @@ export default defineConfig({
           label: 'Reference',
           items: [
             { label: 'Slash commands', slug: 'reference/slash-commands' },
+            { label: 'Remote control', slug: 'reference/control' },
             { label: 'Protocols', slug: 'reference/protocols' },
           ],
         },

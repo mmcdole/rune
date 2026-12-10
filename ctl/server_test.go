@@ -5,6 +5,7 @@ package ctl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -35,7 +36,7 @@ func newFakeBackend(name string, readOnly bool) *fakeBackend {
 			ReadOnly:  readOnly,
 			Prompt:    "100hp> ",
 		},
-		buf: NewOutputBuffer(100),
+		buf: NewOutputBuffer(200),
 	}
 }
 
@@ -50,6 +51,9 @@ func (f *fakeBackend) Status(ctx context.Context) (Status, error) {
 func (f *fakeBackend) Send(ctx context.Context, req SendRequest) (SendResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.status.ReadOnly {
+		return SendResponse{}, ErrReadOnly
+	}
 	if f.sendErr != nil {
 		return SendResponse{}, f.sendErr
 	}
@@ -99,13 +103,11 @@ func TestServerSocketPermissionsLifecycleAndStaleVsLive(t *testing.T) {
 	stateDir := shortStateDir(t)
 	backend := newFakeBackend("prod", false)
 
-	srv, err := Listen(stateDir, "prod", backend, false)
+	srv, err := Listen(stateDir, "prod", backend)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv.Start(ctx)
+	srv.Start()
 
 	// Verify directory permissions 0700 and socket permissions 0600.
 	dirInfo, err := os.Stat(SocketDir(stateDir))
@@ -115,7 +117,7 @@ func TestServerSocketPermissionsLifecycleAndStaleVsLive(t *testing.T) {
 	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
 		t.Errorf("ctl dir perm = %o, want 700", perm)
 	}
-	sockInfo, err := os.Stat(srv.Path())
+	sockInfo, err := os.Stat(srv.path)
 	if err != nil {
 		t.Fatalf("stat socket: %v", err)
 	}
@@ -124,7 +126,7 @@ func TestServerSocketPermissionsLifecycleAndStaleVsLive(t *testing.T) {
 	}
 
 	// Live duplicate must fail with ErrSocketInUse without touching the live socket.
-	if _, err := Listen(stateDir, "prod", backend, false); !errors.Is(err, ErrSocketInUse) {
+	if _, err := Listen(stateDir, "prod", backend); !errors.Is(err, ErrSocketInUse) {
 		t.Fatalf("duplicate Listen error = %v, want ErrSocketInUse", err)
 	}
 
@@ -133,6 +135,7 @@ func TestServerSocketPermissionsLifecycleAndStaleVsLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClientForName: %v", err)
 	}
+	ctx := context.Background()
 	st, err := client.Status(ctx)
 	if err != nil {
 		t.Fatalf("Status on original server after duplicate attempt: %v", err)
@@ -145,7 +148,7 @@ func TestServerSocketPermissionsLifecycleAndStaleVsLive(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if _, err := os.Stat(srv.Path()); !os.IsNotExist(err) {
+	if _, err := os.Stat(srv.path); !os.IsNotExist(err) {
 		t.Fatalf("socket still exists after Close: %v", err)
 	}
 
@@ -162,12 +165,12 @@ func TestServerSocketPermissionsLifecycleAndStaleVsLive(t *testing.T) {
 	rawLn.Close()
 
 	// Listen should detect the stale socket, remove it, and bind cleanly.
-	srv2, err := Listen(stateDir, "prod", backend, false)
+	srv2, err := Listen(stateDir, "prod", backend)
 	if err != nil {
 		t.Fatalf("Listen over stale socket: %v", err)
 	}
 	defer srv2.Close()
-	srv2.Start(ctx)
+	srv2.Start()
 
 	if _, err := client.Status(ctx); err != nil {
 		t.Fatalf("Status after replacing stale socket: %v", err)
@@ -184,10 +187,9 @@ func TestServerRejectsNonSocketPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Listen(stateDir, "bad", newFakeBackend("bad", false), false); err == nil {
+	if _, err := Listen(stateDir, "bad", newFakeBackend("bad", false)); err == nil {
 		t.Fatal("Listen succeeded over regular file, want error")
 	}
-	// File must not have been deleted.
 	if _, err := os.Stat(regularFile); err != nil {
 		t.Fatalf("regular file was unexpectedly removed: %v", err)
 	}
@@ -199,15 +201,14 @@ func TestServerEndpointsAndClient(t *testing.T) {
 	backend.appendLine("Welcome!", "\x1b[32mWelcome!\x1b[0m")
 	backend.appendLine("You stand in a clearing.", "You stand in a clearing.")
 
-	srv, err := Listen(stateDir, "mud", backend, false)
+	srv, err := Listen(stateDir, "mud", backend)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv.Start(ctx)
+	srv.Start()
 	defer srv.Close()
 
+	ctx := context.Background()
 	client, err := NewClientForName(stateDir, "mud")
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +245,13 @@ func TestServerEndpointsAndClient(t *testing.T) {
 		t.Fatalf("newline Send error = %v, want 400 APIError", err)
 	}
 
+	// POST /send oversized body -> 413 Request Entity Too Large
+	oversized := strings.Repeat("x", maxSendBodyBytes+1024)
+	_, err = client.Send(ctx, SendRequest{Lines: []string{oversized}})
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized Send error = %v, want 413 APIError", err)
+	}
+
 	// POST /send when backend returns ErrNotConnected -> 409
 	backend.mu.Lock()
 	backend.sendErr = ErrNotConnected
@@ -252,12 +260,21 @@ func TestServerEndpointsAndClient(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusConflict {
 		t.Fatalf("disconnected Send error = %v, want 409 APIError", err)
 	}
+
+	// POST /send when backend returns context.DeadlineExceeded (e.g. Lua watchdog) -> 504
+	backend.mu.Lock()
+	backend.sendErr = fmt.Errorf("input line 1: %w", context.DeadlineExceeded)
+	backend.mu.Unlock()
+	_, err = client.Send(ctx, SendRequest{Lines: []string{"loop"}})
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("watchdog Send error = %v, want 504 APIError", err)
+	}
 	backend.mu.Lock()
 	backend.sendErr = nil
 	backend.mu.Unlock()
 
 	// GET /output snapshot
-	entries, err := client.Output(ctx, OutputQuery{Since: 1})
+	entries, err := client.Output(ctx, OutputQuery{HasSince: true, Since: 1})
 	if err != nil {
 		t.Fatalf("Output: %v", err)
 	}
@@ -276,7 +293,7 @@ func TestServerEndpointsAndClient(t *testing.T) {
 	received := make(chan Entry, 8)
 	followErr := make(chan error, 1)
 	go func() {
-		followErr <- client.Follow(followCtx, OutputQuery{Since: 3}, func(e Entry) error {
+		followErr <- client.Follow(followCtx, OutputQuery{HasSince: true, Since: 3}, func(e Entry) error {
 			received <- e
 			if e.Seq == 6 {
 				followCancel()
@@ -323,7 +340,7 @@ func TestServerEndpointsAndClient(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		backend.mu.Lock()
-		n := backend.buf.SubscriberCount()
+		n := backend.buf.subscriberCount()
 		backend.mu.Unlock()
 		if n == 0 {
 			break
@@ -331,25 +348,65 @@ func TestServerEndpointsAndClient(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	backend.mu.Lock()
-	if n := backend.buf.SubscriberCount(); n != 0 {
-		t.Errorf("SubscriberCount = %d after Follow disconnect, want 0", n)
+	if n := backend.buf.subscriberCount(); n != 0 {
+		t.Errorf("subscriberCount = %d after Follow disconnect, want 0", n)
 	}
 	backend.mu.Unlock()
+}
+
+func TestServerOutputSinceZeroReturnsAllBuffered(t *testing.T) {
+	stateDir := shortStateDir(t)
+	backend := newFakeBackend("many", false)
+	for i := 1; i <= 75; i++ {
+		line := fmt.Sprintf("line %d", i)
+		backend.appendLine(line, line)
+	}
+
+	srv, err := Listen(stateDir, "many", backend)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	client, err := NewClientForName(stateDir, "many")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Default (neither last nor since) returns DefaultTailLimit (50).
+	defEntries, err := client.Output(ctx, OutputQuery{})
+	if err != nil {
+		t.Fatalf("default Output: %v", err)
+	}
+	if len(defEntries) != DefaultTailLimit {
+		t.Fatalf("default Output len = %d, want %d", len(defEntries), DefaultTailLimit)
+	}
+
+	// Explicit since=0 (HasSince=true, HasLast=false) returns all 75 entries.
+	allEntries, err := client.Output(ctx, OutputQuery{HasSince: true, Since: 0})
+	if err != nil {
+		t.Fatalf("since=0 Output: %v", err)
+	}
+	if len(allEntries) != 75 || allEntries[0].Seq != 1 || allEntries[74].Seq != 75 {
+		t.Fatalf("since=0 Output len=%d first=%d last=%d, want 75 [1..75]",
+			len(allEntries), allEntries[0].Seq, allEntries[len(allEntries)-1].Seq)
+	}
 }
 
 func TestServerReadOnlyRejectsSend(t *testing.T) {
 	stateDir := shortStateDir(t)
 	backend := newFakeBackend("ro", true)
 
-	srv, err := Listen(stateDir, "ro", backend, true)
+	srv, err := Listen(stateDir, "ro", backend)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv.Start(ctx)
+	srv.Start()
 	defer srv.Close()
 
+	ctx := context.Background()
 	client, err := NewClientForName(stateDir, "ro")
 	if err != nil {
 		t.Fatal(err)
@@ -375,8 +432,7 @@ func TestServerReadOnlyRejectsSend(t *testing.T) {
 
 func TestListSkipsStaleAndSortsByName(t *testing.T) {
 	stateDir := shortStateDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := context.Background()
 
 	// Empty / non-existent dir returns empty list without error.
 	empty, err := List(ctx, stateDir)
@@ -384,18 +440,18 @@ func TestListSkipsStaleAndSortsByName(t *testing.T) {
 		t.Fatalf("List(missing dir) = (%v, %v), want ([], nil)", empty, err)
 	}
 
-	srvB, err := Listen(stateDir, "zeta", newFakeBackend("zeta", true), true)
+	srvB, err := Listen(stateDir, "zeta", newFakeBackend("zeta", true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	srvB.Start(ctx)
+	srvB.Start()
 	defer srvB.Close()
 
-	srvA, err := Listen(stateDir, "alpha", newFakeBackend("alpha", false), false)
+	srvA, err := Listen(stateDir, "alpha", newFakeBackend("alpha", false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	srvA.Start(ctx)
+	srvA.Start()
 	defer srvA.Close()
 
 	// Add a stale socket that List should silently skip.

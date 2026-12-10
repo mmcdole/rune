@@ -101,8 +101,11 @@ type Session struct {
 	update         updatePolicy
 
 	// Local IPC control socket (opt-in via Config.ControlName)
-	ctlBuf    *ctl.OutputBuffer
-	ctlServer *ctl.Server
+	ctlBuf          *ctl.OutputBuffer
+	ctlServer       *ctl.Server
+	ctlPromptDelay  time.Duration    // settle delay before recording unconfirmed prompts
+	ctlPromptTimer  *time.Timer      // active when an unconfirmed prompt awaits settle
+	ctlPromptTimerC <-chan time.Time // nil when disarmed
 }
 
 // internalEvent is a typed message produced by Session-owned asynchronous or
@@ -150,6 +153,7 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 		cancelBackgroundWork: cancelBackgroundWork,
 		config:               cfg,
 		prompt:               newPromptOverlay(uiInstance),
+		ctlPromptDelay:       defaultControlPromptDelay,
 	}
 	if cfg.ControlName != "" {
 		s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
@@ -186,13 +190,16 @@ func (s *Session) Run(ctx context.Context) error {
 		s.ui.Quit()
 	}()
 
+	eventLoopDone := make(chan struct{})
+
 	// Bind the opt-in control socket before starting the TUI so invalid names
 	// or live duplicate sessions fail immediately without grabbing the terminal.
 	if s.config.ControlName != "" {
-		if s.ctlBuf == nil {
-			s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
-		}
-		srv, err := ctl.Listen(s.config.StateDir, s.config.ControlName, ctlBackend{s: s, ctx: ctx}, s.config.ControlReadOnly)
+		srv, err := ctl.Listen(s.config.StateDir, s.config.ControlName, ctlBackend{
+			s:        s,
+			ctx:      ctx,
+			loopDone: eventLoopDone,
+		})
 		if err != nil {
 			return err
 		}
@@ -200,10 +207,9 @@ func (s *Session) Run(ctx context.Context) error {
 	}
 
 	if err := s.startup(); err != nil {
-		s.ui.Print(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
+		s.printLocal(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
 	}
 
-	eventLoopDone := make(chan struct{})
 	go func() {
 		defer func() {
 			if s.ctlBuf != nil {
@@ -215,7 +221,7 @@ func (s *Session) Run(ctx context.Context) error {
 	}()
 
 	if s.ctlServer != nil {
-		s.ctlServer.Start(ctx)
+		s.ctlServer.Start()
 	}
 
 	err := s.ui.Run()
@@ -226,10 +232,6 @@ func (s *Session) Run(ctx context.Context) error {
 	// by the engine watchdog, so this cannot block indefinitely.
 	cancel()
 	<-eventLoopDone
-	if s.ctlServer != nil {
-		_ = s.ctlServer.Close()
-		s.ctlServer = nil
-	}
 
 	return err
 }
@@ -245,7 +247,7 @@ func (s *Session) startup() error {
 // boot loads the VM state.
 func (s *Session) boot() error {
 	if s.storeLoadErr != nil {
-		s.ui.Print(text.Red("[System] " + s.storeLoadErr.Error()))
+		s.printLocal(text.Red("[System] " + s.storeLoadErr.Error()))
 		s.storeLoadErr = nil
 	}
 	if err := s.engine.Init(); err != nil {
@@ -282,7 +284,7 @@ func (s *Session) boot() error {
 		target := s.config.ConnectTarget
 		s.config.ConnectTarget = ""
 		if err := s.engine.ExecuteInputLine(input.Line{Text: "/connect " + target, Mode: input.ModeCommand}, false); err != nil {
-			s.ui.Print(text.Red("[Error] " + err.Error()))
+			s.printLocal(text.Red("[Error] " + err.Error()))
 		}
 	}
 	return nil
@@ -297,8 +299,8 @@ func (s *Session) loadUserScript() {
 		if err := s.engine.DoFile(initPath); err != nil {
 			// Printed directly (not via the "error" hook) so it is visible even
 			// when the failed script broke the hook system.
-			s.ui.Print(text.Red(fmt.Sprintf("[Script Error] init.lua: %v", err)))
-			s.ui.Print(text.Red("  the rest of the client loaded normally - fix the script and /reload"))
+			s.printLocal(text.Red(fmt.Sprintf("[Script Error] init.lua: %v", err)))
+			s.printLocal(text.Red("  the rest of the client loaded normally - fix the script and /reload"))
 		}
 	}
 }
@@ -321,7 +323,7 @@ func (s *Session) applyPendingReload() {
 	defer s.flushPresentation()
 	s.reloadPending = false
 	if err := s.boot(); err != nil {
-		s.ui.Print(text.Red(fmt.Sprintf("Reload Failed: %v", err)))
+		s.printLocal(text.Red(fmt.Sprintf("Reload Failed: %v", err)))
 	} else {
 		s.engine.NotifyReloaded()
 	}
@@ -337,6 +339,7 @@ func (s *Session) applyPendingReload() {
 func (s *Session) processEvents(ctx context.Context) {
 	barTicker := time.NewTicker(250 * time.Millisecond)
 	defer barTicker.Stop()
+	defer s.stopControlPromptTimer()
 	for {
 		s.applyPendingReload()
 
@@ -356,6 +359,8 @@ func (s *Session) processEvents(ctx context.Context) {
 			s.handleInbound(inbound)
 		case evt := <-s.timerEvents:
 			s.handleTimer(evt)
+		case <-s.ctlPromptTimerC:
+			s.handleControlPromptSettle()
 		case <-barTicker.C:
 			s.handleBarTick()
 		case event := <-s.ui.Events():

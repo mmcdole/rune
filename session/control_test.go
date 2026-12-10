@@ -29,11 +29,14 @@ func shortControlStateDir(t *testing.T) string {
 
 // startControlSession boots and runs a real Session event loop with a live Unix
 // control socket, waiting until the socket answers GET /status.
-func startControlSession(t *testing.T, cfg Config) (*Session, *mockNetwork, *mockUI, *ctl.Client, func()) {
+func startControlSession(t *testing.T, cfg Config, configure func(*Session)) (*Session, *mockNetwork, *mockUI, *ctl.Client, func()) {
 	t.Helper()
 	netMock := newMockNetwork()
 	uiMock := newMockUI()
 	s := New(netMock, uiMock, cfg)
+	if configure != nil {
+		configure(s)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -113,12 +116,25 @@ func waitForStatus(t *testing.T, client *ctl.Client, check func(ctl.Status) bool
 	}
 }
 
+func waitForOutput(t *testing.T, client *ctl.Client, q ctl.OutputQuery, check func([]ctl.Entry) bool) []ctl.Entry {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		entries, err := client.Output(context.Background(), q)
+		if err == nil && check(entries) {
+			return entries
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for output condition (last: %+v, err: %v)", entries, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestControlEndToEnd(t *testing.T) {
 	cfgDir := t.TempDir()
 	stateDir := shortControlStateDir(t)
 
-	// Install an alias, a gag trigger, and a session log via init.lua so we can
-	// verify normal vs raw send, pre-gag capture, and log behavior end-to-end.
 	logFile := filepath.Join(stateDir, "session.log")
 	initLua := `
 rune.alias.exact("k", "kill goblin")
@@ -133,7 +149,7 @@ rune.log.start([[` + logFile + `]])
 		ConfigDir:   cfgDir,
 		StateDir:    stateDir,
 		ControlName: "e2e",
-	})
+	}, nil)
 	ctx := context.Background()
 
 	// Initially disconnected.
@@ -193,7 +209,7 @@ rune.log.start([[` + logFile + `]])
 		t.Fatalf("gagged line unexpectedly appeared in UI: %v", printed)
 	}
 
-	entries, err := client.Output(ctx, ctl.OutputQuery{Since: sendResp.Seq})
+	entries, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: sendResp.Seq})
 	if err != nil {
 		t.Fatalf("Output: %v", err)
 	}
@@ -232,7 +248,7 @@ rune.log.start([[` + logFile + `]])
 	if printed := uiMock.drainPrinted(); contains(printed, "hunter2") {
 		t.Fatalf("password leaked to UI: %v", printed)
 	}
-	afterPass, err := client.Output(ctx, ctl.OutputQuery{Since: seqBeforePass})
+	afterPass, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: seqBeforePass})
 	if err != nil {
 		t.Fatalf("Output after pass: %v", err)
 	}
@@ -248,7 +264,7 @@ rune.log.start([[` + logFile + `]])
 	gotFollow := make(chan ctl.Entry, 4)
 	followDone := make(chan error, 1)
 	go func() {
-		followDone <- client.Follow(followCtx, ctl.OutputQuery{Since: passResp.Seq}, func(e ctl.Entry) error {
+		followDone <- client.Follow(followCtx, ctl.OutputQuery{HasSince: true, Since: passResp.Seq}, func(e ctl.Entry) error {
 			gotFollow <- e
 			if e.Text == "Stream line 2" {
 				followCancel()
@@ -257,7 +273,6 @@ rune.log.start([[` + logFile + `]])
 		})
 	}()
 
-	// Allow Follow request to subscribe, then push live lines.
 	time.Sleep(50 * time.Millisecond)
 	pushServerWire(netMock, []byte("Stream line 1\r\nStream line 2\r\n"))
 
@@ -277,7 +292,6 @@ rune.log.start([[` + logFile + `]])
 		t.Fatal("Follow did not exit on cancel")
 	}
 
-	// Shut down session and verify socket is unlinked and log didn't leak password.
 	stop()
 
 	sockPath, _ := ctl.SocketPath(stateDir, "e2e")
@@ -297,6 +311,259 @@ rune.log.start([[` + logFile + `]])
 	}
 }
 
+func TestControlLocalOutputAndSendSeqCursor(t *testing.T) {
+	cfgDir := t.TempDir()
+	stateDir := shortControlStateDir(t)
+	initLua := `
+rune.command.add("echo42", function()
+    rune.echo("answer: 42")
+end)
+rune.command.add("saylocal", function(args)
+    rune.echo("local: " .. args)
+end)
+`
+	if err := os.WriteFile(filepath.Join(cfgDir, "init.lua"), []byte(initLua), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, _, client, _ := startControlSession(t, Config{
+		ConfigDir:   cfgDir,
+		StateDir:    stateDir,
+		ControlName: "local",
+	}, nil)
+	ctx := context.Background()
+
+	// Single-line command producing synchronous local output: returned seq must
+	// let `tail --since <seq>` observe the KindLocal output while excluding the
+	// echoed KindSend itself.
+	resp, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"/echo42"}})
+	if err != nil {
+		t.Fatalf("Send /echo42: %v", err)
+	}
+	entries, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: resp.Seq})
+	if err != nil {
+		t.Fatalf("Output: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Kind != ctl.KindLocal || entries[0].Text != "answer: 42" {
+		t.Fatalf("Output after /echo42 = %+v, want single local entry 'answer: 42'", entries)
+	}
+
+	// Multi-line send: returned seq precedes line 1 execution so output from
+	// BOTH lines is returned by `--since <seq>`.
+	resp, err = client.Send(ctx, ctl.SendRequest{Lines: []string{"/saylocal one", "/saylocal two"}})
+	if err != nil {
+		t.Fatalf("Send multi-line: %v", err)
+	}
+	entries, err = client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: resp.Seq})
+	if err != nil {
+		t.Fatalf("Output after multi-line: %v", err)
+	}
+	var locals []string
+	for _, e := range entries {
+		if e.Kind == ctl.KindLocal {
+			locals = append(locals, e.Text)
+		}
+	}
+	if len(locals) != 2 || locals[0] != "local: one" || locals[1] != "local: two" {
+		t.Fatalf("multi-line local outputs = %v (all: %+v), want [local: one, local: two]", locals, entries)
+	}
+}
+
+func TestControlPromptSettleAndDeduplication(t *testing.T) {
+	stateDir := shortControlStateDir(t)
+	_, netMock, _, client, _ := startControlSession(t, Config{
+		ConfigDir:   t.TempDir(),
+		StateDir:    stateDir,
+		ControlName: "prompt",
+	}, func(s *Session) {
+		s.ctlPromptDelay = 40 * time.Millisecond
+	})
+	ctx := context.Background()
+
+	if _, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"/connect mud.example.com:4000"}}); err != nil {
+		t.Fatal(err)
+	}
+	st := waitForStatus(t, client, func(s ctl.Status) bool { return s.Connected })
+	baseSeq := st.Seq
+
+	// 1) TCP-split normal line ("Hello " followed 5ms later by "world\r\n") must
+	// NOT emit a bogus KindPrompt fragment.
+	pushServerWire(netMock, []byte("Hello "))
+	time.Sleep(5 * time.Millisecond)
+	pushServerWire(netMock, []byte("world\r\n"))
+
+	entries := waitForOutput(t, client, ctl.OutputQuery{HasSince: true, Since: baseSeq}, func(es []ctl.Entry) bool {
+		return len(es) >= 1
+	})
+	if len(entries) != 1 || entries[0].Kind != ctl.KindLine || entries[0].Text != "Hello world" {
+		t.Fatalf("TCP-split line entries = %+v, want single KindLine 'Hello world'", entries)
+	}
+	seqAfterLine := entries[0].Seq
+
+	// 2) Unconfirmed prompt ("HP> ") settles after delay and emits once.
+	pushServerWire(netMock, []byte("HP> "))
+	entries = waitForOutput(t, client, ctl.OutputQuery{HasSince: true, Since: seqAfterLine}, func(es []ctl.Entry) bool {
+		return len(es) >= 1
+	})
+	if len(entries) != 1 || entries[0].Kind != ctl.KindPrompt || entries[0].Text != "HP> " {
+		t.Fatalf("settled prompt entries = %+v, want single KindPrompt 'HP> '", entries)
+	}
+
+	// 3) GA arriving for that already-settled identical prompt must NOT duplicate it.
+	pushServerWire(netMock, []byte{bIAC, bGA})
+	time.Sleep(60 * time.Millisecond)
+	entries, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: seqAfterLine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("GA after settled prompt duplicated entry: %+v", entries)
+	}
+	seqAfterSettled := entries[0].Seq
+
+	// 4) Non-GA prompt followed immediately by a send (before settle delay) is
+	// flushed into ctlBuf before the send rather than lost.
+	pushServerWire(netMock, []byte("Name: "))
+	waitForStatus(t, client, func(s ctl.Status) bool { return s.Prompt == "Name: " })
+	if _, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"alice"}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: seqAfterSettled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) < 2 || entries[0].Kind != ctl.KindPrompt || entries[0].Text != "Name: " || entries[1].Kind != ctl.KindSend {
+		t.Fatalf("prompt before immediate send = %+v, want [prompt 'Name: ', send 'alice']", entries)
+	}
+}
+
+func TestControlSanitizesOSCAndControls(t *testing.T) {
+	stateDir := shortControlStateDir(t)
+	_, netMock, _, client, _ := startControlSession(t, Config{
+		ConfigDir:   t.TempDir(),
+		StateDir:    stateDir,
+		ControlName: "san",
+	}, nil)
+	ctx := context.Background()
+
+	if _, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"/connect mud.example.com:4000"}}); err != nil {
+		t.Fatal(err)
+	}
+	st := waitForStatus(t, client, func(s ctl.Status) bool { return s.Connected })
+	baseSeq := st.Seq
+
+	// Send line and prompt containing OSC-52 clipboard sequence, BEL, clear-screen CSI,
+	// and a legitimate SGR color code.
+	maliciousLine := "\x1b]52;c;cHduZWQ=\a\x1b[2J\x1b[32mSafe\x1b[0m\x07\r\n"
+	maliciousPrompt := "\x1b]52;c;YmFk\a\x1b[31mPrompt>\x1b[0m\x07\xff\xf9"
+	pushServerWire(netMock, []byte(maliciousLine+maliciousPrompt))
+
+	st = waitForStatus(t, client, func(s ctl.Status) bool { return s.Prompt != "" })
+	if st.Prompt != "Prompt>" {
+		t.Fatalf("Status.Prompt = %q, want %q", st.Prompt, "Prompt>")
+	}
+
+	entries, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: baseSeq})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("entries = %+v, want 2", entries)
+	}
+	if entries[0].Text != "Safe" || entries[0].Raw != "\x1b[32mSafe\x1b[0m" {
+		t.Errorf("sanitized line = %+v, want text='Safe' raw='\\x1b[32mSafe\\x1b[0m'", entries[0])
+	}
+	if entries[1].Text != "Prompt>" || entries[1].Raw != "\x1b[31mPrompt>\x1b[0m" {
+		t.Errorf("sanitized prompt = %+v, want text='Prompt>' raw='\\x1b[31mPrompt>\\x1b[0m'", entries[1])
+	}
+}
+
+func TestControlWatchdogTimeoutReturns504(t *testing.T) {
+	cfgDir := t.TempDir()
+	stateDir := shortControlStateDir(t)
+	initLua := `
+rune.command.add("hang", function()
+    -- Even when pcall catches the watchdog interrupt, finish() must still
+    -- surface context.DeadlineExceeded as HTTP 504. Calling a host function
+    -- keeps the loop interruptible under both Lunar and LuaJIT watchdogs.
+    pcall(function()
+        while true do rune._strip_ansi("x") end
+    end)
+end)
+`
+	if err := os.WriteFile(filepath.Join(cfgDir, "init.lua"), []byte(initLua), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, _, client, _ := startControlSession(t, Config{
+		ConfigDir:   cfgDir,
+		StateDir:    stateDir,
+		ControlName: "wdog",
+	}, func(s *Session) {
+		s.engine.CallTimeout = 50 * time.Millisecond
+	})
+
+	_, err := client.Send(context.Background(), ctl.SendRequest{Lines: []string{"/hang"}})
+	var apiErr *ctl.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("watchdog Send error = %v, want 504 APIError", err)
+	}
+}
+
+func TestControlQuitDeliversHTTPReplyCleanly(t *testing.T) {
+	stateDir := shortControlStateDir(t)
+	_, _, _, client, _ := startControlSession(t, Config{
+		ConfigDir:   t.TempDir(),
+		StateDir:    stateDir,
+		ControlName: "quit",
+	}, nil)
+
+	resp, err := client.Send(context.Background(), ctl.SendRequest{Lines: []string{"/quit"}})
+	if err != nil {
+		t.Fatalf("Send /quit failed: %v", err)
+	}
+	if resp.Seq == 0 {
+		t.Errorf("Send /quit seq = 0, want > 0")
+	}
+}
+
+func TestControlFollowCancelRaceDoesNotLeakSubscriber(t *testing.T) {
+	// 1) Unit check: a pre-cancelled ctlFollowReq must bail before subscribing.
+	sUnit, _, _ := bootTestSession(t, Config{ConfigDir: t.TempDir(), ControlName: "unit"})
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	reply := make(chan ctlFollowReply, 1)
+	sUnit.handleControlFollow(ctlFollowReq{ctx: canceledCtx, reply: reply})
+	res := <-reply
+	if res.id != 0 {
+		t.Fatalf("cancelled ctlFollowReq subscribed with id = %d, want 0", res.id)
+	}
+	if _, ok := <-res.stream; ok {
+		t.Fatal("cancelled ctlFollowReq stream not closed")
+	}
+
+	// 2) Live race check: hammer Follow with immediate cancellations and ensure
+	// the session stays healthy and shuts down cleanly without leaks or races.
+	stateDir := shortControlStateDir(t)
+	_, _, _, client, _ := startControlSession(t, Config{
+		ConfigDir:   t.TempDir(),
+		StateDir:    stateDir,
+		ControlName: "race",
+	}, nil)
+
+	for i := 0; i < 25; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(i%5)*time.Millisecond)
+		_ = client.Follow(ctx, ctl.OutputQuery{HasLast: true, Last: 0}, func(e ctl.Entry) error {
+			return nil
+		})
+		cancel()
+	}
+
+	if _, err := client.Status(context.Background()); err != nil {
+		t.Fatalf("Status after follow cancel storm: %v", err)
+	}
+}
+
 func TestControlReadOnlyMode(t *testing.T) {
 	stateDir := shortControlStateDir(t)
 	_, netMock, uiMock, client, _ := startControlSession(t, Config{
@@ -304,7 +571,7 @@ func TestControlReadOnlyMode(t *testing.T) {
 		StateDir:        stateDir,
 		ControlName:     "ro",
 		ControlReadOnly: true,
-	})
+	}, nil)
 	ctx := context.Background()
 
 	st, err := client.Status(ctx)
@@ -334,9 +601,8 @@ func TestControlDuplicateLiveNameFailsBeforeUI(t *testing.T) {
 		ConfigDir:   t.TempDir(),
 		StateDir:    stateDir,
 		ControlName: "dup",
-	})
+	}, nil)
 
-	// Second session with the same control name must fail immediately.
 	s2 := New(newMockNetwork(), newMockUI(), Config{
 		ConfigDir:   t.TempDir(),
 		StateDir:    stateDir,

@@ -3,10 +3,15 @@
 package ctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -15,7 +20,7 @@ import (
 // permissions (dir 0700, socket 0600), rejects live duplicates, replaces stale
 // sockets, and binds the Unix listener. Call Start to begin serving and Close
 // to stop and unlink the socket.
-func Listen(stateDir, name string, backend Backend, readOnly bool) (*Server, error) {
+func Listen(stateDir, name string, backend Backend) (*Server, error) {
 	sockPath, err := SocketPath(stateDir, name)
 	if err != nil {
 		return nil, err
@@ -51,6 +56,9 @@ func Listen(stateDir, name string, backend Backend, readOnly bool) (*Server, err
 
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return nil, fmt.Errorf("%w: %q (%s)", ErrSocketInUse, name, sockPath)
+		}
 		return nil, fmt.Errorf("listen on control socket %s: %w", sockPath, err)
 	}
 	if uln, ok := ln.(*net.UnixListener); ok {
@@ -62,10 +70,61 @@ func Listen(stateDir, name string, backend Backend, readOnly bool) (*Server, err
 	}
 
 	return &Server{
-		path:     sockPath,
-		name:     name,
-		readOnly: readOnly,
-		backend:  backend,
-		ln:       ln,
+		path:    sockPath,
+		backend: backend,
+		ln:      ln,
 	}, nil
+}
+
+// NewClient creates a Client that talks HTTP over the Unix domain socket at
+// socketPath. Keep-alives are disabled so one-shot CLI calls and List probes
+// never leak idle file descriptors or transport goroutines.
+func NewClient(socketPath string) *Client {
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socketPath)
+		},
+		ResponseHeaderTimeout: 30 * time.Second,
+		DisableCompression:    true,
+		DisableKeepAlives:     true,
+	}
+	return &Client{
+		httpClient: &http.Client{Transport: transport},
+	}
+}
+
+// List scans <stateDir>/ctl/*.sock, queries live instances, and returns their
+// Status sorted by name. Unresponsive (stale) sockets are skipped.
+func List(ctx context.Context, stateDir string) ([]Status, error) {
+	dir := SocketDir(stateDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []Status{}, nil
+		}
+		return nil, err
+	}
+
+	results := make([]Status, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".sock") {
+			continue
+		}
+		sockPath := filepath.Join(dir, name)
+		client := NewClient(sockPath)
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		st, err := client.Status(probeCtx)
+		cancel()
+		if err != nil {
+			continue
+		}
+		results = append(results, st)
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].Name < results[j].Name
+	})
+	return results, nil
 }

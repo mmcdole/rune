@@ -31,9 +31,9 @@ func NewOutputBuffer(capacity int) *OutputBuffer {
 	}
 }
 
-// SetSubscriberBufferSize sets the channel buffer size used for subsequent
+// setSubscriberBufferSize sets the channel buffer size used for subsequent
 // Subscribe calls. Non-positive values restore DefaultSubscriberBuffer.
-func (b *OutputBuffer) SetSubscriberBufferSize(size int) {
+func (b *OutputBuffer) setSubscriberBufferSize(size int) {
 	if size <= 0 {
 		size = DefaultSubscriberBuffer
 	}
@@ -46,8 +46,8 @@ func (b *OutputBuffer) CurrentSeq() uint64 {
 	return b.seq
 }
 
-// SubscriberCount returns the number of currently active follow subscribers.
-func (b *OutputBuffer) SubscriberCount() int {
+// subscriberCount returns the number of currently active follow subscribers.
+func (b *OutputBuffer) subscriberCount() int {
 	return len(b.subs)
 }
 
@@ -96,21 +96,16 @@ func (b *OutputBuffer) Query(q OutputQuery) []Entry {
 
 	capN := len(b.entries)
 	start := 0
-	if q.Since > 0 {
-		// Entries are strictly increasing in Seq; advance past Seq <= q.Since.
-		for start < b.count {
-			e := b.entries[(b.head+start)%capN]
-			if e.Seq > q.Since {
-				break
-			}
-			start++
+	oldestSeq := b.seq - uint64(b.count) + 1
+	if q.Since >= oldestSeq {
+		delta := q.Since - oldestSeq + 1
+		if delta >= uint64(b.count) {
+			return []Entry{}
 		}
+		start = int(delta)
 	}
 
 	matched := b.count - start
-	if matched <= 0 {
-		return []Entry{}
-	}
 
 	if q.HasLast && matched > q.Last {
 		start += matched - q.Last

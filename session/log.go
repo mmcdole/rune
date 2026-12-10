@@ -59,7 +59,7 @@ func (s *Session) logWrite(line string) {
 	if _, err := s.logFile.WriteString(line + "\n"); err != nil {
 		path := s.logPath
 		s.logStop()
-		s.ui.Print(text.Red(fmt.Sprintf("[Log] write to %s failed (%v) - logging stopped", path, err)))
+		s.printLocal(text.Red(fmt.Sprintf("[Log] write to %s failed (%v) - logging stopped", path, err)))
 	}
 }
 

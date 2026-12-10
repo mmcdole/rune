@@ -29,7 +29,7 @@ func (h luaHost) GMCPActive() bool                { return h.s.gmcpActive() }
 // Print sanitizes display egress because scripts routinely re-print captured
 // server text (issue #69); rune.style output is SGR and passes through untouched.
 func (h luaHost) Print(msg string) {
-	h.s.ui.Print(text.SanitizeDisplay(msg))
+	h.s.printLocal(msg)
 }
 
 // PaneWrite sanitizes like Print: pane content is often trigger-captured server text.

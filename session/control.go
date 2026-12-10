@@ -14,16 +14,14 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
+const defaultControlPromptDelay = 50 * time.Millisecond
+
 // Control socket internal events. HTTP handler goroutines post these typed
 // requests onto Session.internalEvents and await the buffered reply channel so
 // all Session and Lua state reads/mutations stay serialized on the event loop.
 
-type ctlStatusReply struct {
-	status ctl.Status
-}
-
 type ctlStatusReq struct {
-	reply chan ctlStatusReply
+	reply chan ctl.Status
 }
 
 func (ctlStatusReq) isInternalEvent() {}
@@ -40,13 +38,9 @@ type ctlSendReq struct {
 
 func (ctlSendReq) isInternalEvent() {}
 
-type ctlOutputReply struct {
-	entries []ctl.Entry
-}
-
 type ctlOutputReq struct {
 	query ctl.OutputQuery
-	reply chan ctlOutputReply
+	reply chan []ctl.Entry
 }
 
 func (ctlOutputReq) isInternalEvent() {}
@@ -58,6 +52,7 @@ type ctlFollowReply struct {
 }
 
 type ctlFollowReq struct {
+	ctx   context.Context
 	query ctl.OutputQuery
 	reply chan ctlFollowReply
 }
@@ -73,71 +68,62 @@ func (ctlUnsubscribe) isInternalEvent() {}
 // ctlBackend adapts *Session to ctl.Backend without exporting IPC methods on
 // Session.
 type ctlBackend struct {
-	s   *Session
-	ctx context.Context
+	s        *Session
+	ctx      context.Context
+	loopDone <-chan struct{}
 }
 
 var _ ctl.Backend = ctlBackend{}
 
-func (b ctlBackend) post(reqCtx context.Context, ev internalEvent) error {
-	if b.ctx.Err() != nil {
-		return ctl.ErrSessionClosed
+// call posts a typed request onto Session.internalEvents and awaits its single
+// buffered reply. Awaiting loopDone (rather than sessionCtx) lets an in-flight
+// handler such as /quit cancel sessionCtx while still finishing and delivering
+// its reply before processEvents exits.
+func call[T any](reqCtx, sessionCtx context.Context, loopDone <-chan struct{}, events chan<- internalEvent, makeReq func(chan T) internalEvent) (T, chan T, error) {
+	var zero T
+	if sessionCtx.Err() != nil {
+		return zero, nil, ctl.ErrSessionClosed
 	}
 	if reqCtx.Err() != nil {
-		return reqCtx.Err()
+		return zero, nil, reqCtx.Err()
 	}
+	reply := make(chan T, 1)
 	select {
-	case b.s.internalEvents <- ev:
-		return nil
-	case <-b.ctx.Done():
-		return ctl.ErrSessionClosed
-	case <-reqCtx.Done():
-		return reqCtx.Err()
-	}
-}
-
-func awaitReply[T any](reqCtx, sessionCtx context.Context, reply <-chan T) (T, error) {
-	var zero T
-	// Check reply first so a command that stops the session (e.g. /quit)
-	// still delivers its response if already ready.
-	select {
-	case res := <-reply:
-		return res, nil
-	default:
-	}
-	select {
-	case res := <-reply:
-		return res, nil
+	case events <- makeReq(reply):
 	case <-sessionCtx.Done():
+		return zero, nil, ctl.ErrSessionClosed
+	case <-loopDone:
+		return zero, nil, ctl.ErrSessionClosed
+	case <-reqCtx.Done():
+		return zero, nil, reqCtx.Err()
+	}
+
+	select {
+	case res := <-reply:
+		return res, reply, nil
+	case <-loopDone:
 		select {
 		case res := <-reply:
-			return res, nil
+			return res, reply, nil
 		default:
-			return zero, ctl.ErrSessionClosed
+			return zero, reply, ctl.ErrSessionClosed
 		}
 	case <-reqCtx.Done():
-		return zero, reqCtx.Err()
+		return zero, reply, reqCtx.Err()
 	}
 }
 
 func (b ctlBackend) Status(ctx context.Context) (ctl.Status, error) {
-	reply := make(chan ctlStatusReply, 1)
-	if err := b.post(ctx, ctlStatusReq{reply: reply}); err != nil {
-		return ctl.Status{}, err
-	}
-	res, err := awaitReply(ctx, b.ctx, reply)
-	if err != nil {
-		return ctl.Status{}, err
-	}
-	return res.status, nil
+	st, _, err := call(ctx, b.ctx, b.loopDone, b.s.internalEvents, func(ch chan ctl.Status) internalEvent {
+		return ctlStatusReq{reply: ch}
+	})
+	return st, err
 }
 
 func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResponse, error) {
-	reply := make(chan ctlSendReply, 1)
-	if err := b.post(ctx, ctlSendReq{req: req, reply: reply}); err != nil {
-		return ctl.SendResponse{}, err
-	}
-	res, err := awaitReply(ctx, b.ctx, reply)
+	res, _, err := call(ctx, b.ctx, b.loopDone, b.s.internalEvents, func(ch chan ctlSendReply) internalEvent {
+		return ctlSendReq{req: req, reply: ch}
+	})
 	if err != nil {
 		return ctl.SendResponse{}, err
 	}
@@ -145,24 +131,30 @@ func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResp
 }
 
 func (b ctlBackend) Output(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, error) {
-	reply := make(chan ctlOutputReply, 1)
-	if err := b.post(ctx, ctlOutputReq{query: q, reply: reply}); err != nil {
-		return nil, err
-	}
-	res, err := awaitReply(ctx, b.ctx, reply)
-	if err != nil {
-		return nil, err
-	}
-	return res.entries, nil
+	entries, _, err := call(ctx, b.ctx, b.loopDone, b.s.internalEvents, func(ch chan []ctl.Entry) internalEvent {
+		return ctlOutputReq{query: q, reply: ch}
+	})
+	return entries, err
 }
 
 func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, <-chan ctl.Entry, func(), error) {
-	reply := make(chan ctlFollowReply, 1)
-	if err := b.post(ctx, ctlFollowReq{query: q, reply: reply}); err != nil {
-		return nil, nil, nil, err
-	}
-	res, err := awaitReply(ctx, b.ctx, reply)
+	res, reply, err := call(ctx, b.ctx, b.loopDone, b.s.internalEvents, func(ch chan ctlFollowReply) internalEvent {
+		return ctlFollowReq{ctx: ctx, query: q, reply: ch}
+	})
 	if err != nil {
+		if reply != nil {
+			// If the request was already enqueued and subscribed just as ctx
+			// cancelled, drain its reply and unsubscribe so no subscriber leaks.
+			go func() {
+				select {
+				case late := <-reply:
+					if late.id != 0 {
+						b.s.postInternalEvent(b.ctx, ctlUnsubscribe{id: late.id})
+					}
+				case <-b.ctx.Done():
+				}
+			}()
+		}
 		return nil, nil, nil, err
 	}
 	var once sync.Once
@@ -180,17 +172,15 @@ func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry,
 // Session event-loop handlers for control socket requests.
 
 func (s *Session) handleControlStatus(req ctlStatusReq) {
-	req.reply <- ctlStatusReply{
-		status: ctl.Status{
-			Name:      s.config.ControlName,
-			PID:       os.Getpid(),
-			Connected: s.clientState.Connected,
-			Address:   s.clientState.Address,
-			TLS:       s.clientState.Connected && network.IsTLSAddress(s.clientState.Address),
-			ReadOnly:  s.config.ControlReadOnly,
-			Prompt:    s.currentPrompt(),
-			Seq:       s.controlSeq(),
-		},
+	req.reply <- ctl.Status{
+		Name:      s.config.ControlName,
+		PID:       os.Getpid(),
+		Connected: s.clientState.Connected,
+		Address:   s.clientState.Address,
+		TLS:       s.clientState.Connected && network.IsTLSAddress(s.clientState.Address),
+		ReadOnly:  s.config.ControlReadOnly,
+		Prompt:    s.currentPrompt(),
+		Seq:       s.controlSeq(),
 	}
 }
 
@@ -209,10 +199,12 @@ func (s *Session) handleControlSend(req ctlSendReq) {
 			req.reply <- ctlSendReply{err: ctl.ErrNotConnected}
 			return
 		}
-		s.finishPartialLine()
 		for _, line := range req.req.Lines {
 			hidden := !s.protocol.LocalEchoEnabled()
 			if err := s.send(line); err != nil {
+				if !s.clientState.Connected || err.Error() == "not connected" {
+					err = ctl.ErrNotConnected
+				}
 				req.reply <- ctlSendReply{err: err}
 				return
 			}
@@ -235,11 +227,8 @@ func (s *Session) handleControlSend(req ctlSendReq) {
 
 	finish := s.engine.BeginExecution()
 	var executionErr error
-	defer func() {
-		if err := finish(executionErr); err != nil {
-			s.ui.Print(text.Red("[Error] " + err.Error()))
-		}
-	}()
+	cursorSeq := s.controlSeq()
+	cursorCaptured := false
 
 	for index, authored := range req.req.Lines {
 		if s.backgroundCtx.Err() != nil {
@@ -262,29 +251,42 @@ func (s *Session) handleControlSend(req ctlSendReq) {
 		if !hidden {
 			s.echoControlSend(line.Text)
 		}
+		// Capture the cursor right before the first line executes so callers
+		// using --since <seq> see synchronous local output (e.g. /lua) and
+		// async server output without seeing the echoed send itself.
+		if !cursorCaptured {
+			cursorSeq = s.controlSeq()
+			cursorCaptured = true
+		}
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
 			executionErr = fmt.Errorf("input line %d: %w", index+1, err)
 			break
 		}
 	}
 
+	if err := finish(executionErr); err != nil {
+		s.printLocal(text.Red("[Error] " + err.Error()))
+		if executionErr == nil {
+			executionErr = err
+		}
+	}
 	if executionErr != nil {
 		req.reply <- ctlSendReply{err: executionErr}
 		return
 	}
-	req.reply <- ctlSendReply{resp: ctl.SendResponse{Seq: s.controlSeq()}}
+	req.reply <- ctlSendReply{resp: ctl.SendResponse{Seq: cursorSeq}}
 }
 
 func (s *Session) handleControlOutput(req ctlOutputReq) {
 	if s.ctlBuf == nil {
-		req.reply <- ctlOutputReply{entries: []ctl.Entry{}}
+		req.reply <- []ctl.Entry{}
 		return
 	}
-	req.reply <- ctlOutputReply{entries: s.ctlBuf.Query(req.query)}
+	req.reply <- s.ctlBuf.Query(req.query)
 }
 
 func (s *Session) handleControlFollow(req ctlFollowReq) {
-	if s.ctlBuf == nil {
+	if s.ctlBuf == nil || req.ctx.Err() != nil {
 		ch := make(chan ctl.Entry)
 		close(ch)
 		req.reply <- ctlFollowReply{backlog: []ctl.Entry{}, stream: ch}
@@ -300,18 +302,57 @@ func (s *Session) handleControlUnsubscribe(ev ctlUnsubscribe) {
 	}
 }
 
+// printLocal sanitizes msg, prints it to the main output window, and records it
+// in the IPC ring buffer as local output.
+func (s *Session) printLocal(msg string) {
+	safe := text.SanitizeDisplay(msg)
+	s.ui.Print(safe)
+	s.recordControlEntry(ctl.KindLocal, safe)
+}
+
 func (s *Session) echoControlSend(line string) {
 	visible := text.VisualizeTerminalControls(line, true)
 	s.ui.Print(text.SanitizeDisplay(text.Green("[ipc] >>> " + visible)))
-	s.logWrite("[ipc] >>> " + text.StripANSI(visible))
-	s.recordControlEntry(ctl.KindSend, text.StripANSI(line), line)
+	s.logWrite("[ipc] >>> " + visible)
+	s.recordControlEntry(ctl.KindSend, line)
 }
 
-func (s *Session) recordControlEntry(kind, clean, raw string) {
+func (s *Session) recordControlEntry(kind, raw string) {
 	if s.ctlBuf == nil {
 		return
 	}
-	s.ctlBuf.Append(kind, clean, raw, time.Now())
+	safeRaw := text.SanitizeDisplay(raw)
+	s.ctlBuf.Append(kind, text.StripANSI(safeRaw), safeRaw, time.Now())
+}
+
+func (s *Session) armControlPromptTimer() {
+	if s.ctlBuf == nil {
+		return
+	}
+	s.stopControlPromptTimer()
+	delay := s.ctlPromptDelay
+	if delay <= 0 {
+		delay = defaultControlPromptDelay
+	}
+	s.ctlPromptTimer = time.NewTimer(delay)
+	s.ctlPromptTimerC = s.ctlPromptTimer.C
+}
+
+func (s *Session) stopControlPromptTimer() {
+	if s.ctlPromptTimer != nil {
+		s.ctlPromptTimer.Stop()
+		s.ctlPromptTimer = nil
+	}
+	s.ctlPromptTimerC = nil
+}
+
+func (s *Session) handleControlPromptSettle() {
+	s.stopControlPromptTimer()
+	if s.prompt.active && !s.prompt.confirmed && !s.prompt.ctlRecorded {
+		s.recordControlEntry(ctl.KindPrompt, s.prompt.raw)
+		s.prompt.ctlRecorded = true
+		s.prompt.ctlRecordedRaw = s.prompt.raw
+	}
 }
 
 func (s *Session) controlSeq() uint64 {

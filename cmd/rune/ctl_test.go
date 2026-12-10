@@ -105,14 +105,12 @@ func shortCLIStateDir(t *testing.T) string {
 func startTestCtlServer(t *testing.T, stateDir, name string, readOnly bool) (*cliTestBackend, *ctl.Server) {
 	t.Helper()
 	b := newCLITestBackend(name, readOnly)
-	srv, err := ctl.Listen(stateDir, name, b, readOnly)
+	srv, err := ctl.Listen(stateDir, name, b)
 	if err != nil {
 		t.Fatalf("ctl.Listen(%q): %v", name, err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	srv.Start(ctx)
+	srv.Start()
 	t.Cleanup(func() {
-		cancel()
 		srv.Close()
 	})
 	return b, srv
@@ -251,6 +249,17 @@ func TestCtlSendPositionalStdinAndFlags(t *testing.T) {
 		t.Fatalf("dash sent = %+v", sent)
 	}
 
+	// Positional arg with CR/LF and trailing newline normalizes cleanly.
+	out.Reset()
+	errBuf.Reset()
+	if code := runCtlContext(context.Background(), []string{"--state-dir", stateDir, "-s", "prod", "send", "first\r\nsecond\r\n"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("send multiline arg code = %d, stderr = %s", code, errBuf.String())
+	}
+	sent = backend.drainSent()
+	if len(sent) != 1 || len(sent[0].Lines) != 2 || sent[0].Lines[0] != "first" || sent[0].Lines[1] != "second" {
+		t.Fatalf("normalized positional arg sent = %+v, want [first second]", sent)
+	}
+
 	// Empty stdin returns error exit 1.
 	out.Reset()
 	errBuf.Reset()
@@ -303,6 +312,20 @@ func TestCtlTailSnapshotANSIJSONAndFollowEPIPE(t *testing.T) {
 	var e ctl.Entry
 	if err := json.Unmarshal([]byte(jsonLines[0]), &e); err != nil || e.Seq != 2 || e.Text != "Line 2" {
 		t.Errorf("first NDJSON entry = (%+v, %v)", e, err)
+	}
+
+	// tail --since 0 returns all retained entries even when > DefaultTailLimit (50).
+	for i := 4; i <= 60; i++ {
+		backend.appendLine("Line", "Line")
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := runCtlContext(context.Background(), []string{"--state-dir", stateDir, "-s", "prod", "tail", "--since", "0"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("tail --since 0 code = %d, stderr = %s", code, errBuf.String())
+	}
+	allLines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(allLines) != 60 {
+		t.Fatalf("tail --since 0 returned %d lines, want 60", len(allLines))
 	}
 
 	// EPIPE on stdout during follow exits cleanly with code 0 and empty stderr.

@@ -26,11 +26,9 @@ type Backend interface {
 
 // Server serves the control HTTP+JSON API over a Unix domain socket.
 type Server struct {
-	path     string
-	name     string
-	readOnly bool
-	backend  Backend
-	ln       net.Listener
+	path    string
+	backend Backend
+	ln      net.Listener
 
 	mu        sync.Mutex
 	httpSrv   *http.Server
@@ -39,15 +37,10 @@ type Server struct {
 	serveDone chan struct{}
 }
 
-// Path returns the filesystem path of the bound control socket.
-func (s *Server) Path() string { return s.path }
-
-// Name returns the validated control socket name.
-func (s *Server) Name() string { return s.name }
-
-// Start begins serving HTTP requests in a background goroutine using ctx as
-// the BaseContext for all incoming requests.
-func (s *Server) Start(ctx context.Context) {
+// Start begins serving HTTP requests in a background goroutine. Request
+// contexts are decoupled from the session's background context so commands that
+// trigger shutdown (such as /quit) can finish writing their HTTP reply cleanly.
+func (s *Server) Start() {
 	s.mu.Lock()
 	if s.closed || s.started {
 		s.mu.Unlock()
@@ -57,11 +50,8 @@ func (s *Server) Start(ctx context.Context) {
 	done := make(chan struct{})
 	s.serveDone = done
 	httpSrv := &http.Server{
-		Handler:           NewHandler(s.backend, s.readOnly),
+		Handler:           newHandler(s.backend),
 		ReadHeaderTimeout: 5 * time.Second,
-		BaseContext: func(net.Listener) context.Context {
-			return ctx
-		},
 	}
 	s.httpSrv = httpSrv
 	s.mu.Unlock()
@@ -89,7 +79,12 @@ func (s *Server) Close() error {
 
 	var err error
 	if httpSrv != nil {
-		err = httpSrv.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		err = httpSrv.Shutdown(shutdownCtx)
+		cancel()
+		if err != nil {
+			_ = httpSrv.Close()
+		}
 	} else if ln != nil {
 		err = ln.Close()
 	}
@@ -99,10 +94,9 @@ func (s *Server) Close() error {
 	return err
 }
 
-// NewHandler builds the HTTP handler for the control API.
-func NewHandler(backend Backend, readOnly bool) http.Handler {
+func newHandler(backend Backend) http.Handler {
 	mux := http.NewServeMux()
-	h := &handler{backend: backend, readOnly: readOnly}
+	h := &handler{backend: backend}
 	mux.HandleFunc("/status", h.handleStatus)
 	mux.HandleFunc("/send", h.handleSend)
 	mux.HandleFunc("/output", h.handleOutput)
@@ -110,8 +104,7 @@ func NewHandler(backend Backend, readOnly bool) http.Handler {
 }
 
 type handler struct {
-	backend  Backend
-	readOnly bool
+	backend Backend
 }
 
 func (h *handler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +115,7 @@ func (h *handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := h.backend.Status(r.Context())
 	if err != nil {
-		writeBackendError(w, err)
+		writeBackendError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
@@ -134,19 +127,27 @@ func (h *handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if h.readOnly {
-		writeError(w, http.StatusForbidden, ErrReadOnly.Error())
-		return
-	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxSendBodyBytes)
 
 	var req SendRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxSendBodyBytes))
+	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 		return
 	}
 	// Reject trailing non-whitespace tokens after the JSON object.
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid JSON body: unexpected trailing data")
 		return
 	}
@@ -163,7 +164,7 @@ func (h *handler) handleSend(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.backend.Send(r.Context(), req)
 	if err != nil {
-		writeBackendError(w, err)
+		writeBackendError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -185,7 +186,7 @@ func (h *handler) handleOutput(w http.ResponseWriter, r *http.Request) {
 	if !follow {
 		entries, err := h.backend.Output(r.Context(), q)
 		if err != nil {
-			writeBackendError(w, err)
+			writeBackendError(w, r, err)
 			return
 		}
 		if entries == nil {
@@ -197,7 +198,7 @@ func (h *handler) handleOutput(w http.ResponseWriter, r *http.Request) {
 
 	backlog, stream, unsub, err := h.backend.Follow(r.Context(), q)
 	if err != nil {
-		writeBackendError(w, err)
+		writeBackendError(w, r, err)
 		return
 	}
 	if unsub != nil {
@@ -264,6 +265,7 @@ func parseOutputQuery(r *http.Request) (OutputQuery, bool, error) {
 			return q, false, fmt.Errorf("invalid since parameter %q", sinceStr)
 		}
 		q.Since = since
+		q.HasSince = true
 	}
 
 	lastStr := values.Get("last")
@@ -274,7 +276,7 @@ func parseOutputQuery(r *http.Request) (OutputQuery, bool, error) {
 		}
 		q.Last = n
 		q.HasLast = true
-	} else if sinceStr == "" {
+	} else if !q.HasSince {
 		q.Last = DefaultTailLimit
 		q.HasLast = true
 	}
@@ -282,7 +284,11 @@ func parseOutputQuery(r *http.Request) (OutputQuery, bool, error) {
 	return q, follow, nil
 }
 
-func writeBackendError(w http.ResponseWriter, err error) {
+func writeBackendError(w http.ResponseWriter, r *http.Request, err error) {
+	// Only suppress writing a response when the HTTP client itself went away.
+	if r.Context().Err() != nil {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrReadOnly):
 		writeError(w, http.StatusForbidden, err.Error())
@@ -292,9 +298,8 @@ func writeBackendError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrSessionClosed):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		// Client went away or timed out.
-		return
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())
 	}

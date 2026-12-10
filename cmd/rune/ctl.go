@@ -20,6 +20,13 @@ import (
 
 const maxStdinLineBytes = 1 << 20 // 1 MiB
 
+type usageError struct {
+	err error
+}
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
 func runCtl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ignoreSIGPIPE()
 
@@ -57,15 +64,16 @@ func runCtlContext(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	verb := rest[0]
 	verbArgs := rest[1:]
 
+	var err error
 	switch verb {
 	case "list", "ls":
-		return runCtlList(ctx, stateDir, verbArgs, stdout, stderr)
+		err = runCtlList(ctx, stateDir, verbArgs, stdout)
 	case "status":
-		return runCtlStatus(ctx, sessionName, stateDir, verbArgs, stdout, stderr)
+		err = runCtlStatus(ctx, sessionName, stateDir, verbArgs, stdout)
 	case "send":
-		return runCtlSend(ctx, sessionName, stateDir, verbArgs, stdin, stdout, stderr)
+		err = runCtlSend(ctx, sessionName, stateDir, verbArgs, stdin, stdout)
 	case "tail":
-		return runCtlTail(ctx, sessionName, stateDir, verbArgs, stdout, stderr)
+		err = runCtlTail(ctx, sessionName, stateDir, verbArgs, stdout)
 	case "help":
 		fmt.Fprint(stdout, ctlUsageText(paths.StateDir(stateDir)))
 		return 0
@@ -74,9 +82,31 @@ func runCtlContext(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprint(stderr, ctlUsageText(paths.StateDir(stateDir)))
 		return 2
 	}
+
+	if err == nil || isBrokenPipe(err) {
+		return 0
+	}
+	var ue usageError
+	if errors.As(err, &ue) {
+		fmt.Fprintf(stderr, "rune ctl %s: %v\n", verb, ue.err)
+		return 2
+	}
+	fmt.Fprintf(stderr, "rune ctl %s: %v\n", verb, err)
+	return 1
 }
 
-func runCtlList(ctx context.Context, stateDir string, args []string, stdout, stderr io.Writer) int {
+func openCtlClient(stateDir, name string) (*ctl.Client, error) {
+	if name == "" {
+		return nil, usageError{errors.New("-s <name> is required")}
+	}
+	client, err := ctl.NewClientForName(paths.StateDir(stateDir), name)
+	if err != nil {
+		return nil, usageError{err}
+	}
+	return client, nil
+}
+
+func runCtlList(ctx context.Context, stateDir string, args []string, stdout io.Writer) error {
 	var asJSON bool
 	fs := flag.NewFlagSet("rune ctl list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -86,40 +116,24 @@ func runCtlList(ctx context.Context, stateDir string, args []string, stdout, std
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, ctlListUsageText())
-			return 0
+			return nil
 		}
-		fmt.Fprintf(stderr, "rune ctl list: %v\n", err)
-		return 2
+		return usageError{err}
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "rune ctl list: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
-		return 2
+		return usageError{fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))}
 	}
 
-	resolvedStateDir := paths.StateDir(stateDir)
-	statuses, err := ctl.List(ctx, resolvedStateDir)
+	statuses, err := ctl.List(ctx, paths.StateDir(stateDir))
 	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl list: %v\n", err)
-		return 1
+		return err
 	}
-
 	if asJSON {
-		if err := json.NewEncoder(stdout).Encode(statuses); err != nil {
-			if isBrokenPipe(err) {
-				return 0
-			}
-			fmt.Fprintf(stderr, "rune ctl list: %v\n", err)
-			return 1
-		}
-		return 0
+		return json.NewEncoder(stdout).Encode(statuses)
 	}
-
 	if len(statuses) == 0 {
-		if _, err := fmt.Fprintln(stdout, "No active control sockets."); err != nil && !isBrokenPipe(err) {
-			fmt.Fprintf(stderr, "rune ctl list: %v\n", err)
-			return 1
-		}
-		return 0
+		_, err := fmt.Fprintln(stdout, "No active control sockets.")
+		return err
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -132,17 +146,10 @@ func runCtlList(ctx context.Context, stateDir string, args []string, stdout, std
 		fmt.Fprintf(tw, "%s\t%d\t%t\t%s\t%t\t%t\n",
 			st.Name, st.PID, st.Connected, addr, st.TLS, st.ReadOnly)
 	}
-	if err := tw.Flush(); err != nil {
-		if isBrokenPipe(err) {
-			return 0
-		}
-		fmt.Fprintf(stderr, "rune ctl list: %v\n", err)
-		return 1
-	}
-	return 0
+	return tw.Flush()
 }
 
-func runCtlStatus(ctx context.Context, sessionName, stateDir string, args []string, stdout, stderr io.Writer) int {
+func runCtlStatus(ctx context.Context, sessionName, stateDir string, args []string, stdout io.Writer) error {
 	var asJSON bool
 	fs := flag.NewFlagSet("rune ctl status", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -153,40 +160,24 @@ func runCtlStatus(ctx context.Context, sessionName, stateDir string, args []stri
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, ctlStatusUsageText())
-			return 0
+			return nil
 		}
-		fmt.Fprintf(stderr, "rune ctl status: %v\n", err)
-		return 2
+		return usageError{err}
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "rune ctl status: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
-		return 2
-	}
-	if sessionName == "" {
-		fmt.Fprintln(stderr, "rune ctl status: -s <name> is required")
-		return 2
+		return usageError{fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))}
 	}
 
-	client, err := ctl.NewClientForName(paths.StateDir(stateDir), sessionName)
+	client, err := openCtlClient(stateDir, sessionName)
 	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl status: %v\n", err)
-		return 2
+		return err
 	}
 	st, err := client.Status(ctx)
 	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl status: %v\n", err)
-		return 1
+		return err
 	}
-
 	if asJSON {
-		if err := json.NewEncoder(stdout).Encode(st); err != nil {
-			if isBrokenPipe(err) {
-				return 0
-			}
-			fmt.Fprintf(stderr, "rune ctl status: %v\n", err)
-			return 1
-		}
-		return 0
+		return json.NewEncoder(stdout).Encode(st)
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -198,17 +189,10 @@ func runCtlStatus(ctx context.Context, sessionName, stateDir string, args []stri
 	fmt.Fprintf(tw, "readonly:\t%t\n", st.ReadOnly)
 	fmt.Fprintf(tw, "prompt:\t%s\n", st.Prompt)
 	fmt.Fprintf(tw, "seq:\t%d\n", st.Seq)
-	if err := tw.Flush(); err != nil {
-		if isBrokenPipe(err) {
-			return 0
-		}
-		fmt.Fprintf(stderr, "rune ctl status: %v\n", err)
-		return 1
-	}
-	return 0
+	return tw.Flush()
 }
 
-func runCtlSend(ctx context.Context, sessionName, stateDir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runCtlSend(ctx context.Context, sessionName, stateDir string, args []string, stdin io.Reader, stdout io.Writer) error {
 	var raw bool
 	var asJSON bool
 	fs := flag.NewFlagSet("rune ctl send", flag.ContinueOnError)
@@ -221,55 +205,31 @@ func runCtlSend(ctx context.Context, sessionName, stateDir string, args []string
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, ctlSendUsageText())
-			return 0
+			return nil
 		}
-		fmt.Fprintf(stderr, "rune ctl send: %v\n", err)
-		return 2
-	}
-	if sessionName == "" {
-		fmt.Fprintln(stderr, "rune ctl send: -s <name> is required")
-		return 2
+		return usageError{err}
 	}
 
+	client, err := openCtlClient(stateDir, sessionName)
+	if err != nil {
+		return err
+	}
 	lines, err := collectSendLines(fs.Args(), stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl send: %v\n", err)
-		return 1
-	}
-
-	client, err := ctl.NewClientForName(paths.StateDir(stateDir), sessionName)
-	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl send: %v\n", err)
-		return 2
+		return err
 	}
 	resp, err := client.Send(ctx, ctl.SendRequest{
 		Lines: lines,
 		Raw:   raw,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl send: %v\n", err)
-		return 1
+		return err
 	}
-
 	if asJSON {
-		if err := json.NewEncoder(stdout).Encode(resp); err != nil {
-			if isBrokenPipe(err) {
-				return 0
-			}
-			fmt.Fprintf(stderr, "rune ctl send: %v\n", err)
-			return 1
-		}
-		return 0
+		return json.NewEncoder(stdout).Encode(resp)
 	}
-
-	if _, err := fmt.Fprintf(stdout, "%d\n", resp.Seq); err != nil {
-		if isBrokenPipe(err) {
-			return 0
-		}
-		fmt.Fprintf(stderr, "rune ctl send: %v\n", err)
-		return 1
-	}
-	return 0
+	_, err = fmt.Fprintf(stdout, "%d\n", resp.Seq)
+	return err
 }
 
 func collectSendLines(posArgs []string, stdin io.Reader) ([]string, error) {
@@ -290,14 +250,13 @@ func collectSendLines(posArgs []string, stdin io.Reader) ([]string, error) {
 	}
 
 	joined := strings.Join(posArgs, " ")
-	parts := strings.Split(joined, "\n")
-	for i := range parts {
-		parts[i] = strings.TrimSuffix(parts[i], "\r")
-	}
-	return parts, nil
+	joined = strings.ReplaceAll(joined, "\r\n", "\n")
+	joined = strings.ReplaceAll(joined, "\r", "\n")
+	joined = strings.TrimSuffix(joined, "\n")
+	return strings.Split(joined, "\n"), nil
 }
 
-func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string, stdout, stderr io.Writer) int {
+func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string, stdout io.Writer) error {
 	var lastN int
 	var since uint64
 	var follow bool
@@ -318,22 +277,20 @@ func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, ctlTailUsageText())
-			return 0
+			return nil
 		}
-		fmt.Fprintf(stderr, "rune ctl tail: %v\n", err)
-		return 2
+		return usageError{err}
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "rune ctl tail: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
-		return 2
-	}
-	if sessionName == "" {
-		fmt.Fprintln(stderr, "rune ctl tail: -s <name> is required")
-		return 2
+		return usageError{fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))}
 	}
 	if lastN < 0 {
-		fmt.Fprintf(stderr, "rune ctl tail: -n must be >= 0 (got %d)\n", lastN)
-		return 2
+		return usageError{fmt.Errorf("-n must be >= 0 (got %d)", lastN)}
+	}
+
+	client, err := openCtlClient(stateDir, sessionName)
+	if err != nil {
+		return err
 	}
 
 	var hasN, hasSince bool
@@ -346,19 +303,13 @@ func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string
 		}
 	})
 
-	q := ctl.OutputQuery{Since: since}
+	q := ctl.OutputQuery{Since: since, HasSince: hasSince}
 	if hasN {
 		q.HasLast = true
 		q.Last = lastN
 	} else if !hasSince {
 		q.HasLast = true
 		q.Last = ctl.DefaultTailLimit
-	}
-
-	client, err := ctl.NewClientForName(paths.StateDir(stateDir), sessionName)
-	if err != nil {
-		fmt.Fprintf(stderr, "rune ctl tail: %v\n", err)
-		return 2
 	}
 
 	enc := json.NewEncoder(stdout)
@@ -377,27 +328,21 @@ func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string
 	if !follow {
 		entries, err := client.Output(ctx, q)
 		if err != nil {
-			fmt.Fprintf(stderr, "rune ctl tail: %v\n", err)
-			return 1
+			return err
 		}
 		for _, entry := range entries {
 			if err := writeEntry(entry); err != nil {
-				if isBrokenPipe(err) {
-					return 0
-				}
-				fmt.Fprintf(stderr, "rune ctl tail: %v\n", err)
-				return 1
+				return err
 			}
 		}
-		return 0
+		return nil
 	}
 
 	err = client.Follow(ctx, q, writeEntry)
-	if err == nil || isBrokenPipe(err) || (ctx.Err() != nil && errors.Is(err, context.Canceled)) {
-		return 0
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil
 	}
-	fmt.Fprintf(stderr, "rune ctl tail: %v\n", err)
-	return 1
+	return err
 }
 
 func ctlUsageText(defaultStateDir string) string {

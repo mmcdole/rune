@@ -44,6 +44,10 @@ func TestOutputBufferWrapAroundAndQuery(t *testing.T) {
 	since5 := buf.Query(OutputQuery{Since: 5})
 	wantSeqs(t, "since=5", since5, []uint64{6, 7, 8})
 
+	// Since 0 (explicit) returns all retained 4..8.
+	since0 := buf.Query(OutputQuery{HasSince: true, Since: 0})
+	wantSeqs(t, "since=0", since0, []uint64{4, 5, 6, 7, 8})
+
 	// Since 2 (older than retained window) returns all retained 4..8.
 	since2 := buf.Query(OutputQuery{Since: 2})
 	wantSeqs(t, "since=2", since2, []uint64{4, 5, 6, 7, 8})
@@ -59,7 +63,7 @@ func TestOutputBufferWrapAroundAndQuery(t *testing.T) {
 
 func TestOutputBufferSubscribeFanOutAndSlowEviction(t *testing.T) {
 	buf := NewOutputBuffer(10)
-	buf.SetSubscriberBufferSize(2)
+	buf.setSubscriberBufferSize(2)
 	now := time.Now()
 
 	buf.Append(KindLine, "before", "before", now)
@@ -68,8 +72,8 @@ func TestOutputBufferSubscribeFanOutAndSlowEviction(t *testing.T) {
 	wantSeqs(t, "fast backlog", backlog, []uint64{1})
 
 	_, slowID, slowCh := buf.Subscribe(OutputQuery{HasLast: true, Last: 0})
-	if buf.SubscriberCount() != 2 {
-		t.Fatalf("SubscriberCount = %d, want 2", buf.SubscriberCount())
+	if buf.subscriberCount() != 2 {
+		t.Fatalf("subscriberCount = %d, want 2", buf.subscriberCount())
 	}
 
 	// Append 3 entries while reading only from fastCh: slowCh has capacity 2 so
@@ -83,8 +87,8 @@ func TestOutputBufferSubscribeFanOutAndSlowEviction(t *testing.T) {
 		}
 	}
 
-	if buf.SubscriberCount() != 1 {
-		t.Fatalf("SubscriberCount after slow eviction = %d, want 1", buf.SubscriberCount())
+	if buf.subscriberCount() != 1 {
+		t.Fatalf("subscriberCount after slow eviction = %d, want 1", buf.subscriberCount())
 	}
 
 	// slowCh received the first 2 buffered entries and was then closed.
@@ -107,8 +111,8 @@ func TestOutputBufferSubscribeFanOutAndSlowEviction(t *testing.T) {
 	}
 
 	buf.Unsubscribe(fastID)
-	if buf.SubscriberCount() != 0 {
-		t.Fatalf("SubscriberCount after unsubscribe = %d, want 0", buf.SubscriberCount())
+	if buf.subscriberCount() != 0 {
+		t.Fatalf("subscriberCount after unsubscribe = %d, want 0", buf.subscriberCount())
 	}
 	if _, ok := <-fastCh; ok {
 		t.Fatal("fastCh not closed after Unsubscribe")
@@ -121,8 +125,8 @@ func TestOutputBufferCloseAll(t *testing.T) {
 	_, _, ch2 := buf.Subscribe(OutputQuery{})
 
 	buf.CloseAll()
-	if buf.SubscriberCount() != 0 {
-		t.Fatalf("SubscriberCount after CloseAll = %d, want 0", buf.SubscriberCount())
+	if buf.subscriberCount() != 0 {
+		t.Fatalf("subscriberCount after CloseAll = %d, want 0", buf.subscriberCount())
 	}
 	if _, ok := <-ch1; ok {
 		t.Error("ch1 not closed")

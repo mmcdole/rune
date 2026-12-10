@@ -16,6 +16,7 @@ const (
 	KindLine   = "line"
 	KindPrompt = "prompt"
 	KindSend   = "send"
+	KindLocal  = "local"
 )
 
 // Buffer and query defaults.
@@ -74,8 +75,11 @@ type OutputQuery struct {
 	// replays no buffered entries.
 	Last    int
 	HasLast bool
-	// Since filters buffered entries to those with Seq > Since.
-	Since uint64
+	// Since filters buffered entries to those with Seq > Since. HasSince
+	// distinguishes an explicit since=0 (return all retained entries) from
+	// an omitted since parameter (fall back to DefaultTailLimit).
+	Since    uint64
+	HasSince bool
 }
 
 // ErrorResponse is the JSON error payload returned by the control HTTP server.
