@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"time"
 
 	"github.com/mmcdole/rune/input"
@@ -100,6 +101,23 @@ func (h luaHost) LogStart(path string) (string, error) { return h.s.logStart(pat
 func (h luaHost) LogStop() bool                        { return h.s.logStop() }
 func (h luaHost) LogWrite(line string)                 { h.s.logWrite(line) }
 func (h luaHost) LogStatus() (string, bool)            { return h.s.logStatus() }
+
+// Profile snapshots
+
+func (h luaHost) ProfileSave(name, rawJSON string) error  { return h.s.profileSave(name, rawJSON) }
+func (h luaHost) ProfileList() ([]string, error)          { return h.s.profileList() }
+func (h luaHost) ProfileDelete(name string) (bool, error) { return h.s.profileDelete(name) }
+
+func (h luaHost) ProfileLoad(name string) (string, bool, error) {
+	raw, err := h.s.profileLoad(name)
+	if errors.Is(err, errNoProfile) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return raw, true, nil
+}
 
 // HTTP
 

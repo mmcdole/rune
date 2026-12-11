@@ -9,29 +9,30 @@
 --   rune.profile.reset()       -- zero counters without changing running state
 --   rune.profile.is_running()  -- true while profiling is active
 --   rune.profile.stats()       -- snapshot table (all times in seconds)
---   rune.profile.save(name)    -- keep the current stats() as a named snapshot
---   rune.profile.saved()       -- the saved snapshots' summaries, oldest first
---   rune.profile.load(name)    -- a saved snapshot, or nil
---   rune.profile.drop(name)    -- forget a snapshot ("all": every one)
+--   rune.profile.save(name)    -- write the current stats() as snapshot name
+--   rune.profile.load(name)    -- a saved snapshot, or nil and an error
+--   rune.profile.list()        -- the saved snapshots' summaries, oldest first
+--   rune.profile.delete(name)  -- delete a snapshot (true if there was one)
 --   rune.profile.compare(a, b) -- snapshot a against b (nil: the current run)
 --
 -- Commands:
 --   /profile [on|off|start|stop|reset|report [N] [self|total|max|calls]]
---   /profile save <name> | list | compare <a> [b] [N|all] | drop <name|all>
+--   /profile save <name> | list | compare <a> [b] [N|all] | delete <name>
 --
 -- Notes:
 --   While stopped, rune._guarded_call, rune.hooks._call, and
 --   rune.bars._render_all run untouched. Starting swaps them internally and
 --   persists an active flag in rune.session so /reload automatically starts
---   a fresh run until stopped. Saved snapshots live in rune.session too
---   (JSON, one key each plus an index), so they survive /reload but not exit.
+--   a fresh run until stopped. Saved snapshots are files, one per name, at
+--   <state_dir>/profiles/<name>.json (rune._profile: Go checks names and
+--   writes atomically), so they outlive the session; compare and list read
+--   them from there.
 
 local clock = rune._clock
 local gray, cyan, yellow = rune.style.gray, rune.style.cyan, rune.style.yellow
 
 local SESSION_KEY = "_profile_active"
-local SAVED_INDEX = "_profile_saved"      -- JSON array of snapshot names
-local SAVED_PREFIX = "_profile_saved:"    -- .. name -> JSON snapshot
+local FORMAT = 1   -- the snapshot file layout; load refuses any other
 
 local running = false
 local started_at, stopped_at
@@ -423,30 +424,13 @@ end
 
 -- Saved snapshots
 
-local function saved_names()
-    local text = rune.session.get(SAVED_INDEX)
-    local names = text and rune.json.decode(text)
-    return type(names) == "table" and names or {}
-end
-
-local function set_saved_names(names)
-    if #names == 0 then
-        rune.session.delete(SAVED_INDEX)
-    else
-        rune.session.set(SAVED_INDEX, rune.json.encode(rune.json.array(names)))
-    end
-end
-
-local function valid_name(name)
-    return type(name) == "string" and name:match("^[%w_%.%-]+$") ~= nil
-        and not name:match("^%d+$") and name:lower() ~= "all"
-end
-
--- Keep the current stats() under name (replacing a snapshot of that name).
--- Returns true, or nil and an error.
+-- Write the current stats() as snapshot name, replacing a snapshot of that
+-- name. Names are lowercase letters, digits, _ . - starting with a letter
+-- or digit, at most 64 characters, not a number, "all" or a name Windows
+-- reserves. Returns true, or nil and an error.
 function rune.profile.save(name)
-    if not valid_name(name) then
-        return nil, "snapshot name must be letters, digits, _ . - (not a number or \"all\")"
+    if type(name) ~= "string" then
+        return nil, "snapshot name must be a string"
     end
     if started_at == nil then
         return nil, "nothing to save: no profile run"
@@ -466,9 +450,10 @@ function rune.profile.save(name)
         }
     end
     local snap = {
-        name = name,
+        format = FORMAT,
         saved_at = os.time(),
         engine = tostring(rune.engine),
+        rune_version = tostring(rune.version),
         elapsed = s.elapsed,
         lua_time = s.lua_time,
         overhead = s.overhead,
@@ -482,44 +467,76 @@ function rune.profile.save(name)
     if not text then
         return nil, err
     end
-    rune.session.set(SAVED_PREFIX .. name, text)
-    local names = saved_names()
-    for i = #names, 1, -1 do
-        if names[i] == name then
-            table.remove(names, i)
+    return rune._profile.save(name, text)
+end
+
+local function is_num(v)
+    return type(v) == "number"
+end
+
+-- True if snap has every field compare and list read, with the right types
+local function well_formed(snap)
+    if not (is_num(snap.saved_at) and is_num(snap.elapsed) and is_num(snap.lua_time)
+            and is_num(snap.lines) and type(snap.entries) == "table") then
+        return false
+    end
+    for _, e in ipairs(snap.entries) do
+        if type(e) ~= "table" or type(e.key) ~= "string" or type(e.kind) ~= "string"
+            or type(e.label) ~= "string" or not is_num(e.calls) or e.calls <= 0
+            or not is_num(e.self_time) or not is_num(e.total_time) or not is_num(e.max_time) then
+            return false
         end
     end
-    names[#names + 1] = name
-    set_saved_names(names)
     return true
 end
 
--- A saved snapshot (the save-time stats() fields plus name, saved_at and
--- engine; entries carry key, kind, name, label, calls, self_time,
--- total_time, max_time), or nil.
+-- A saved snapshot: the save-time stats() fields plus name (from the file
+-- name), saved_at, engine, rune_version and format; entries carry key,
+-- kind, name, label, calls, self_time, total_time, max_time. Returns nil
+-- and an error for a missing, corrupt or unsupported snapshot.
 function rune.profile.load(name)
-    local text = type(name) == "string" and rune.session.get(SAVED_PREFIX .. name)
-    if not text then
-        return nil
+    if type(name) ~= "string" then
+        return nil, "snapshot name must be a string"
     end
-    local snap = rune.json.decode(text)
+    local text, err = rune._profile.load(name)
+    if text == nil then
+        return nil, err
+    end
+    if text == false then
+        return nil, "no saved snapshot \"" .. name .. "\""
+    end
+    local snap, derr = rune.json.decode(text)
     if type(snap) ~= "table" then
-        return nil
+        return nil, "snapshot \"" .. name .. "\" is not valid JSON" .. (derr and (": " .. derr) or "")
     end
+    if snap.format ~= FORMAT then
+        return nil, "snapshot \"" .. name .. "\" has unsupported format " .. tostring(snap.format)
+    end
+    if not well_formed(snap) then
+        return nil, "snapshot \"" .. name .. "\" is malformed"
+    end
+    snap.name = name
     return snap
 end
 
--- The saved snapshots, oldest first: name, saved_at, engine, elapsed,
--- lua_time, lines and the number of entries.
-function rune.profile.saved()
+-- The saved snapshots that load, sorted by saved_at then name: name,
+-- saved_at, engine, rune_version, elapsed, lua_time, lines and the number
+-- of entries. Files that don't load are left out. Returns nil and an error
+-- if the profiles directory can't be read.
+function rune.profile.list()
+    local names, err = rune._profile.list()
+    if not names then
+        return nil, err
+    end
     local list = {}
-    for _, name in ipairs(saved_names()) do
+    for _, name in ipairs(names) do
         local snap = rune.profile.load(name)
         if snap then
             list[#list + 1] = {
                 name = name,
                 saved_at = snap.saved_at,
                 engine = snap.engine,
+                rune_version = snap.rune_version,
                 elapsed = snap.elapsed,
                 lua_time = snap.lua_time,
                 lines = snap.lines,
@@ -527,23 +544,22 @@ function rune.profile.saved()
             }
         end
     end
+    table.sort(list, function(x, y)
+        if x.saved_at ~= y.saved_at then
+            return x.saved_at < y.saved_at
+        end
+        return x.name < y.name
+    end)
     return list
 end
 
--- Forget a snapshot, or every one with "all". Returns the number dropped.
-function rune.profile.drop(name)
-    local names = saved_names()
-    local keep, dropped = {}, 0
-    for _, n in ipairs(names) do
-        if name == "all" or n == name then
-            rune.session.delete(SAVED_PREFIX .. n)
-            dropped = dropped + 1
-        else
-            keep[#keep + 1] = n
-        end
+-- Delete a snapshot's file. Returns true if there was one, false if not,
+-- or nil and an error.
+function rune.profile.delete(name)
+    if type(name) ~= "string" then
+        return nil, "snapshot name must be a string"
     end
-    set_saved_names(keep)
-    return dropped
+    return rune._profile.delete(name)
 end
 
 local function run_summary(snap, name)
@@ -567,15 +583,16 @@ end
 -- Returns { before = summary, after = summary, rows = rows }, or nil and an
 -- error.
 function rune.profile.compare(a, b)
-    local A = rune.profile.load(a)
+    local A, err = rune.profile.load(a)
     if not A then
-        return nil, "no saved snapshot \"" .. tostring(a) .. "\""
+        return nil, err
     end
     local B, bname
     if b ~= nil then
-        B, bname = rune.profile.load(b), b
+        B, err = rune.profile.load(b)
+        bname = b
         if not B then
-            return nil, "no saved snapshot \"" .. tostring(b) .. "\""
+            return nil, err
         end
     else
         if started_at == nil then
@@ -732,18 +749,22 @@ local function print_report(limit, sort_name)
 end
 
 local function print_saved()
-    local list = rune.profile.saved()
+    local list, err = rune.profile.list()
+    if not list then
+        rune.echo(yellow("[Profile]") .. " " .. err)
+        return
+    end
     if #list == 0 then
         rune.echo(cyan("[Profile]") .. " no saved snapshots " .. gray("(/profile save <name>)"))
         return
     end
     rune.echo(cyan("[Profile]") .. " saved snapshots")
-    rune.echo(gray(string.format("  %-16s %-8s %8s %8s %9s %8s %-7s",
+    rune.echo(gray(string.format("  %-16s %-16s %8s %8s %9s %8s %-7s",
         "name", "saved", "run", "lines", "Lua ms/s", "entries", "engine")))
     for _, r in ipairs(list) do
         local ms = r.elapsed > 0 and (r.lua_time / r.elapsed * 1000) or 0
-        rune.echo(string.format("  %-16s %-8s %8s %8d %9.1f %8d %-7s",
-            truncate(r.name, 16), os.date("%H:%M", r.saved_at), format_duration(r.elapsed),
+        rune.echo(string.format("  %-16s %-16s %8s %8d %9.1f %8d %-7s",
+            truncate(r.name, 16), os.date("%Y-%m-%d %H:%M", r.saved_at), format_duration(r.elapsed),
             r.lines, ms, r.entries, tostring(r.engine)))
     end
 end
@@ -801,12 +822,12 @@ local function print_compare(a, b, limit)
 end
 
 local USAGE = "usage: /profile on|off|report [N] [self|total|max|calls]|reset|" ..
-    "save <name>|list|compare <a> [b] [N|all]|drop <name|all>"
+    "save <name>|list|compare <a> [b] [N|all]|delete <name>"
 
 rune.command.add("profile", function(args)
     local parts = {}
     for token in (args or ""):gmatch("%S+") do
-        parts[#parts + 1] = token   -- snapshot names keep their case
+        parts[#parts + 1] = token   -- names as typed: an uppercase one is refused, not folded
     end
     local sub = parts[1] and parts[1]:lower()
 
@@ -857,7 +878,7 @@ rune.command.add("profile", function(args)
             rune.echo(yellow("[Profile]") .. " usage: /profile save <name>")
             return
         end
-        local replaced = rune.profile.load(name) ~= nil
+        local replaced = type(rune._profile.load(name)) == "string"
         local ok, err = rune.profile.save(name)
         if ok then
             rune.echo(cyan("[Profile]") .. " saved " .. name .. (replaced and " (replaced)" or ""))
@@ -886,22 +907,19 @@ rune.command.add("profile", function(args)
             return
         end
         print_compare(names[1], names[2], limit)
-    elseif sub == "drop" then
+    elseif sub == "delete" then
         local name = parts[2]
         if not name or parts[3] then
-            rune.echo(yellow("[Profile]") .. " usage: /profile drop <name|all>")
+            rune.echo(yellow("[Profile]") .. " usage: /profile delete <name>")
             return
         end
-        if name:lower() == "all" then
-            name = "all"
-        end
-        local n = rune.profile.drop(name)
-        if n == 0 and name == "all" then
-            rune.echo(yellow("[Profile]") .. " no saved snapshots")
-        elseif n == 0 then
-            rune.echo(yellow("[Profile]") .. " no saved snapshot \"" .. name .. "\"")
+        local removed, err = rune.profile.delete(name)
+        if removed == nil then
+            rune.echo(yellow("[Profile]") .. " " .. err)
+        elseif removed then
+            rune.echo(cyan("[Profile]") .. " deleted " .. name)
         else
-            rune.echo(cyan("[Profile]") .. " dropped " .. (name == "all" and (n .. (n == 1 and " snapshot" or " snapshots")) or name))
+            rune.echo(yellow("[Profile]") .. " no saved snapshot \"" .. name .. "\"")
         end
     else
         rune.echo(yellow("[Profile]") .. " " .. USAGE)

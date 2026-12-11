@@ -15,10 +15,10 @@ rune.profile.reset()       -- zero counters without changing running state
 rune.profile.is_running()  -- true while profiling is active
 rune.profile.stats()       -- snapshot of totals and per-entry timings (all times in seconds)
 
-rune.profile.save(name)    -- keep the current stats() as a named snapshot
-rune.profile.saved()       -- summaries of the saved snapshots, oldest first
-rune.profile.load(name)    -- a saved snapshot, or nil
-rune.profile.drop(name)    -- forget a snapshot ("all": every one); number dropped
+rune.profile.save(name)    -- write the current stats() as snapshot name
+rune.profile.load(name)    -- a saved snapshot, or nil and an error
+rune.profile.list()        -- summaries of the saved snapshots, oldest first
+rune.profile.delete(name)  -- delete a snapshot; true if there was one
 rune.profile.compare(a, b) -- snapshot a against snapshot b, or the current run
 ```
 
@@ -35,10 +35,10 @@ until you stop it.
 /profile off | stop                       -- stop and freeze counters
 /profile report [N] [self|total|max|calls] -- print top N entries (default 20, by self time)
 /profile reset                            -- zero counters
-/profile save <name>                      -- keep the current counters as a named snapshot
-/profile list                             -- the saved snapshots
+/profile save <name>                      -- write the current counters as a named snapshot
+/profile list                             -- the saved snapshots, with the date each was saved
 /profile compare <a> [b] [N|all]          -- snapshot a against b (default: the current run)
-/profile drop <name|all>                  -- forget saved snapshots
+/profile delete <name>                    -- delete a saved snapshot
 ```
 
 `/profile report` prints the active engine (`lunar` or `luajit`), elapsed time,
@@ -94,11 +94,19 @@ only one run shows as `new` or `gone`. Entries are matched the way the
 report merges them, so a named entry matches across `/reload` and
 re-registration.
 
-Snapshots are kept in `rune.session` (as JSON): they survive `/reload` but
-not exiting Rune, and nothing is written to disk. Names use letters, digits,
-`_`, `.`, and `-` and keep their case (`Base` and `base` are two
-snapshots); a bare number and `all` (in any case) are reserved.
-Saving under an existing name replaces that snapshot.
+Snapshots are files, one per name, at `<state_dir>/profiles/<name>.json`
+(see `rune.state_dir`), so they outlive the session: compare a run with one
+saved last week without loading anything first. The directory is created
+`0700` and each file `0600`, and files are written atomically. Saving under
+an existing name replaces that snapshot. Delete one with
+`/profile delete <name>`; files you remove or rename by hand are picked up,
+since a snapshot's name is its file name.
+
+Names are lowercase letters, digits, `_`, `.`, and `-`, start with a letter
+or digit, and are at most 64 characters. A bare number and `all` are
+reserved (`/profile compare` reads them as its row limit), as are the
+device names Windows reserves (`con`, `nul`, `prn`, `aux`, `com1`-`com9`,
+`lpt1`-`lpt9`, with or without an extension).
 
 ## rune.profile.stats
 
@@ -146,37 +154,43 @@ definition location.
 rune.profile.save(name) -> true | nil, err
 ```
 
-Keeps the current `stats()` (running or stopped) under `name`, replacing a
-snapshot of that name. Fails if no run has started since the last
-`reset()`, or for an invalid name.
-
-## rune.profile.saved
-
-```lua
-rune.profile.saved() -> array
-```
-
-One record per saved snapshot, oldest first: `name`, `saved_at` (`os.time()`),
-`engine`, `elapsed`, `lua_time`, `lines`, and `entries` (the number of entries).
+Writes the current `stats()` (running or stopped) to
+`<state_dir>/profiles/<name>.json`, replacing a snapshot of that name. Fails
+if no run has started since the last `reset()`, for an invalid name, or if
+the file can't be written.
 
 ## rune.profile.load
 
 ```lua
-rune.profile.load(name) -> table | nil
+rune.profile.load(name) -> table | nil, err
 ```
 
-The saved snapshot: the `stats()` totals at save time plus `name`,
-`saved_at`, and `engine`. Its `entries` carry `key`, `kind`, `name`,
-`label`, `calls`, `self_time`, `total_time`, and `max_time`.
+The saved snapshot: the `stats()` totals at save time plus `name` (from the
+file name), `saved_at` (`os.time()`), `engine`, `rune_version`, and `format`.
+Its `entries` carry `key`, `kind`, `name`, `label`, `calls`, `self_time`,
+`total_time`, and `max_time`. Returns `nil` and an error when there is no
+such snapshot, or when its file is not valid JSON, has a format this
+version of Rune doesn't read, or is missing fields.
 
-## rune.profile.drop
+## rune.profile.list
 
 ```lua
-rune.profile.drop(name) -> number
+rune.profile.list() -> array | nil, err
 ```
 
-Forgets the snapshot `name`, or every snapshot with `"all"`. Returns how many
-were dropped.
+One record per saved snapshot, sorted by `saved_at` then `name`: `name`,
+`saved_at`, `engine`, `rune_version`, `elapsed`, `lua_time`, `lines`, and
+`entries` (the number of entries). Files that `load` refuses are left out.
+Returns `nil` and an error if the profiles directory can't be read.
+
+## rune.profile.delete
+
+```lua
+rune.profile.delete(name) -> boolean | nil, err
+```
+
+Deletes the snapshot's file. Returns `true` if there was one and `false` if
+not, or `nil` and an error for an invalid name or a failed delete.
 
 ## rune.profile.compare
 
@@ -185,7 +199,8 @@ rune.profile.compare(a, b) -> table | nil, err
 ```
 
 Compares saved snapshot `a` with snapshot `b`, or with the current run when
-`b` is `nil`. Returns `before` and `after` summaries (`name`, `engine`,
+`b` is `nil`; both are read from disk. Fails with `load`'s error when either
+can't be read. Returns `before` and `after` summaries (`name`, `engine`,
 `elapsed`, `lines`, `lua_ms_per_sec`) and `rows`, sorted by the absolute
 change. Each row has:
 

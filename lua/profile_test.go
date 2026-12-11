@@ -1,6 +1,10 @@
 package lua
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -8,6 +12,7 @@ import (
 
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/text"
+	"github.com/mmcdole/rune/version"
 )
 
 func registerTestClockAdvance(engine *Engine, host *MockHost) {
@@ -590,7 +595,7 @@ func reloadCore(t *testing.T, engine *Engine) {
 	}
 }
 
-func TestProfileSaveCompareDropAcrossReload(t *testing.T) {
+func TestProfileSaveCompareDeleteAcrossReload(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	registerTestClockAdvance(engine, host)
@@ -598,13 +603,24 @@ func TestProfileSaveCompareDropAcrossReload(t *testing.T) {
 	assertLua(t, engine, `
 		local ok, err = rune.profile.save("early")
 		assert(ok == nil and err:find("no profile run"), "save before any run must fail: " .. tostring(err))
-		for _, bad in ipairs({ "all", "All", "ALL", "12", "a b", "" }) do
-			assert(rune.profile.save(bad) == nil, "name must be rejected: " .. bad)
-		end
 
 		rune.trigger.contains("tick", function() testclock.advance_ms(2) end, { name = "ticker" })
 		rune.trigger.contains("old", function() testclock.advance_ms(1.5) end, { name = "oldie" })
 		rune.profile.start()
+
+		for _, bad in ipairs({ "all", "All", "ALL", "Base", "12", "a b", "", ".hidden", "-x",
+				"con", "nul.txt", "lpt9", string.rep("a", 65) }) do
+			local ok, err = rune.profile.save(bad)
+			assert(ok == nil and type(err) == "string", "name must be rejected: " .. bad)
+		end
+		for _, nonstr in ipairs({ 123, true, {} }) do
+			local ok, err = rune.profile.save(nonstr)
+			assert(ok == nil and err == "snapshot name must be a string", "non-string must return nil, err: " .. tostring(err))
+		end
+		local ok_nil, err_nil = rune.profile.save(nil)
+		assert(ok_nil == nil and err_nil == "snapshot name must be a string", "nil must return nil, err: " .. tostring(err_nil))
+		assert(rune.profile.save(string.rep("a", 64)), "64 characters is the limit")
+		assert(rune.profile.delete(string.rep("a", 64)) == true)
 	`)
 	engine.OnOutput(text.NewLine("tick"))
 	engine.OnOutput(text.NewLine("tick"))
@@ -622,11 +638,29 @@ func TestProfileSaveCompareDropAcrossReload(t *testing.T) {
 		rune.profile.stop()
 	`)
 
-	// Snapshots survive /reload; named entries match across it by identity.
+	// The file carries format, engine and rune_version; the name is the
+	// file's, not a field.
+	var saved map[string]any
+	if err := json.Unmarshal([]byte(host.Profiles["before"]), &saved); err != nil {
+		t.Fatalf("snapshot file is not JSON: %v", err)
+	}
+	if saved["format"] != float64(1) || saved["engine"] == nil || saved["rune_version"] != version.Number {
+		t.Errorf("snapshot file fields: format=%v engine=%v rune_version=%v",
+			saved["format"], saved["engine"], saved["rune_version"])
+	}
+	if _, has := saved["name"]; has {
+		t.Error("snapshot file must not store its name")
+	}
+
+	// Snapshots are files: they survive /reload, and nothing is kept in
+	// rune.session for them.
 	reloadCore(t, engine)
 	registerTestClockAdvance(engine, host)
 	assertLua(t, engine, `
-		assert(rune.profile.load("before"), "snapshot must survive /reload")
+		local snap = assert(rune.profile.load("before"), "snapshot must survive /reload")
+		assert(snap.name == "before" and snap.format == 1)
+		assert(rune.session.get("_profile_saved") == nil and rune.session.get("_profile_saved:before") == nil,
+			"no session copy of snapshots")
 		rune.trigger.contains("tick", function() testclock.advance_ms(3) end, { name = "ticker" })
 		rune.trigger.contains("new", function() testclock.advance_ms(4) end, { name = "newbie" })
 		rune.profile.start()
@@ -655,23 +689,79 @@ func TestProfileSaveCompareDropAcrossReload(t *testing.T) {
 		assert(n and n.before_mean == nil and n.delta_pct == nil and math.abs(n.delta - 0.004) < 1e-9, "newbie new")
 		assert(c.rows[1] == n and c.rows[2] == o and c.rows[3] == t, "rows sorted by size of change")
 
-		-- list order, replace moves to the end, drop
-		local list = rune.profile.saved()
-		assert(#list == 2 and list[1].name == "before" and list[2].name == "after")
-		assert(list[1].lines == 3 and list[1].entries >= 2)
-		assert(rune.profile.save("before"))
-		list = rune.profile.saved()
-		assert(list[1].name == "after" and list[2].name == "before", "replaced snapshot moves last")
-		assert(rune.profile.drop("nope") == 0)
-		assert(rune.profile.drop("after") == 1 and rune.profile.load("after") == nil)
-		assert(rune.profile.drop("all") == 1 and #rune.profile.saved() == 0)
-		assert(rune.session.get("_profile_saved") == nil, "empty index must be removed")
-		local ok, err = rune.profile.compare("after")
-		assert(ok == nil and err:find("no saved snapshot"), tostring(err))
+		local list = assert(rune.profile.list())
+		assert(#list == 2, "two snapshots listed")
+		for _, r in ipairs(list) do
+			if r.name == "before" then assert(r.lines == 3 and r.entries >= 2 and r.rune_version == rune.version) end
+		end
+
+		-- delete: one name at a time
+		assert(rune.profile.delete("nope") == false)
+		assert(rune.profile.delete("after") == true)
+		local gone, err = rune.profile.load("after")
+		assert(gone == nil and err:find("no saved snapshot"), tostring(err))
+		assert(#rune.profile.list() == 1)
+		local ok, derr = rune.profile.delete("All")
+		assert(ok == nil and type(derr) == "string", "delete checks the name")
+		local cok, cerr = rune.profile.compare("after")
+		assert(cok == nil and cerr:find("no saved snapshot"), tostring(cerr))
 	`)
 }
 
-func TestProfileSaveListCompareDropCommands(t *testing.T) {
+func TestProfileLoadRefusesBadFilesAndListSkipsThem(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	good := func(savedAt int) string {
+		return fmt.Sprintf(`{"format":1,"saved_at":%d,"engine":"lunar","rune_version":"x",`+
+			`"elapsed":10,"lua_time":0.01,"lines":5,"entries":[{"key":"k","kind":"trigger",`+
+			`"label":"Trigger \"t\"","calls":2,"self_time":0.004,"total_time":0.004,"max_time":0.003}]}`, savedAt)
+	}
+	host.Profiles = map[string]string{
+		"zeta":     good(100),
+		"alpha":    good(200),
+		"beta":     good(100),
+		"corrupt":  `{"format":1,`,
+		"future":   `{"format":2,"saved_at":1,"elapsed":1,"lua_time":0,"lines":0,"entries":[]}`,
+		"noformat": `{"saved_at":1,"elapsed":1,"lua_time":0,"lines":0,"entries":[]}`,
+		"badentry": `{"format":1,"saved_at":1,"elapsed":1,"lua_time":0,"lines":0,"entries":[{"key":"k"}]}`,
+		"notable":  `[1,2]`,
+	}
+
+	assertLua(t, engine, `
+		local function refused(name, want)
+			local snap, err = rune.profile.load(name)
+			assert(snap == nil and err and err:find(want, 1, true),
+				name .. ": " .. tostring(err))
+		end
+		refused("corrupt", 'snapshot "corrupt" is not valid JSON')
+		refused("future", 'snapshot "future" has unsupported format 2')
+		refused("noformat", "unsupported format nil")
+		refused("badentry", 'snapshot "badentry" is malformed')
+		refused("notable", "unsupported format nil")
+		refused("missing", 'no saved snapshot "missing"')
+
+		-- list keeps only the files that load, by saved_at, then name
+		local list = assert(rune.profile.list())
+		local names = {}
+		for i, r in ipairs(list) do names[i] = r.name end
+		assert(table.concat(names, ",") == "beta,zeta,alpha", table.concat(names, ","))
+
+		-- compare reports why a snapshot can't be used
+		local c, err = rune.profile.compare("future", "beta")
+		assert(c == nil and err:find("unsupported format"), tostring(err))
+	`)
+
+	host.ProfileErr = errors.New("disk on fire")
+	assertLua(t, engine, `
+		local list, err = rune.profile.list()
+		assert(list == nil and err == "disk on fire", tostring(err))
+		local snap, lerr = rune.profile.load("beta")
+		assert(snap == nil and lerr == "disk on fire", tostring(lerr))
+	`)
+}
+
+func TestProfileSaveListCompareDeleteCommands(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	registerTestClockAdvance(engine, host)
@@ -688,16 +778,19 @@ func TestProfileSaveListCompareDropCommands(t *testing.T) {
 	host.DrainPrintCalls()
 	dispatchTestCommand(engine, "/profile save Base")
 	dispatchTestCommand(engine, "/profile save base")
-	dispatchTestCommand(engine, "/profile save Base")
-	dispatchTestCommand(engine, "/profile save All")
+	dispatchTestCommand(engine, "/profile save base")
+	dispatchTestCommand(engine, "/profile save all")
 	dispatchTestCommand(engine, "/profile save 1.0")
 	dispatchTestCommand(engine, "/profile list")
 	saveOut := text.StripANSI(strings.Join(host.DrainPrintCalls(), "\n"))
+	if !regexp.MustCompile(`base\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}`).MatchString(saveOut) {
+		t.Errorf("/profile list must show the save date:\n%s", saveOut)
+	}
 
 	// oldie is gone from the current run after the reset
 	dispatchTestCommand(engine, "/profile reset")
 	engine.OnOutput(text.NewLine("tick"))
-	dispatchTestCommand(engine, "/profile compare Base 5")
+	dispatchTestCommand(engine, "/profile compare base 5")
 	compareOut := text.StripANSI(strings.Join(host.DrainPrintCalls(), "\n"))
 	if strings.Contains(compareOut, "new") || strings.Contains(compareOut, "-100%") {
 		t.Errorf("ticker is in both runs and oldie must show as gone:\n%s", compareOut)
@@ -716,22 +809,59 @@ func TestProfileSaveListCompareDropCommands(t *testing.T) {
 	dispatchTestCommand(engine, "/profile compare 1.0")
 	dispatchTestCommand(engine, "/profile compare base 0")
 	dispatchTestCommand(engine, "/profile compare missing")
-	dispatchTestCommand(engine, "/profile drop ALL")
-	dispatchTestCommand(engine, "/profile drop all")
+	dispatchTestCommand(engine, "/profile delete missing")
+	dispatchTestCommand(engine, "/profile delete Base")
+	dispatchTestCommand(engine, "/profile delete")
+	dispatchTestCommand(engine, "/profile delete base")
+	dispatchTestCommand(engine, "/profile delete 1.0")
 	dispatchTestCommand(engine, "/profile list")
 	printed := saveOut + "\n" + compareOut + "\n" + text.StripANSI(strings.Join(host.DrainPrintCalls(), "\n"))
 	for _, want := range []string{
-		"saved Base", "saved base", "saved Base (replaced)", "not a number or \"all\"", "saved 1.0",
-		"saved snapshots", "compare Base -> current", "chg %", "ticker", "gone",
+		"must be lowercase letters", "saved base", "saved base (replaced)", "must not be a number or \"all\"",
+		"saved 1.0", "saved snapshots", "compare base -> current", "chg %", "ticker", "gone",
 		"compare 1.0 -> current", "usage: /profile compare",
-		"no saved snapshot \"missing\"", "dropped 3 snapshots", "no saved snapshots",
+		"no saved snapshot \"missing\"", "usage: /profile delete <name>",
+		"deleted base", "deleted 1.0", "no saved snapshots",
 	} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("output missing %q:\n%s", want, printed)
 		}
 	}
-	if strings.Contains(printed, "saved base (replaced)") {
-		t.Errorf("Base and base are different snapshots:\n%s", printed)
+	if len(host.Profiles) != 0 {
+		t.Errorf("every snapshot was deleted, files left: %v", host.Profiles)
 	}
 	t.Log("\n" + printed)
+}
+
+func TestCheckProfileName(t *testing.T) {
+	ok := []string{"base", "a", "0start", "run-2", "v1.2_x", "con2", "nul_", "comx", strings.Repeat("a", ProfileNameMax)}
+	for _, name := range ok {
+		if err := CheckProfileName(name); err != nil {
+			t.Errorf("%q: unexpected error %v", name, err)
+		}
+	}
+	bad := map[string]string{
+		"":                                    "empty",
+		strings.Repeat("a", ProfileNameMax+1): "longer than",
+		"Base":                                "lowercase",
+		".hidden":                             "start with",
+		"-x":                                  "start with",
+		"_x":                                  "start with",
+		"..":                                  "start with",
+		"a b":                                 "lowercase",
+		"a/b":                                 "lowercase",
+		`a\b`:                                 "lowercase",
+		"all":                                 `"all"`,
+		"12":                                  "number",
+		"con":                                 "reserved on Windows",
+		"nul.txt":                             "reserved on Windows",
+		"com1":                                "reserved on Windows",
+		"lpt9.x.y":                            "reserved on Windows",
+	}
+	for name, want := range bad {
+		err := CheckProfileName(name)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want an error containing %q", name, err, want)
+		}
+	}
 }
