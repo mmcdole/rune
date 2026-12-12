@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -39,7 +40,7 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	if cancel || (i.isOverlay() && matchesKey(msg, 'c', tea.ModCtrl)) {
 		switch i.mode {
 		case modePickerModal, modePickerInline:
-			i.closePicker(false, "")
+			i.cancelPicker()
 		case modeSearch:
 			i.closeSearch(false)
 		case modeDraftEditor:
@@ -71,15 +72,11 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 			i.pasteIntoDraft("\n")
 			return
 		case "input.submit":
-			if i.mode == modePickerInline {
-				// Enter accepts the highlighted completion before submitting.
-				i.acceptPicker()
-			}
 			i.submitInput()
 			return
 		case "input.open_editor":
 			i.closePickerIfOpen()
-			i.notify(ui.OpenEditorMsg{Text: i.value()})
+			i.postInput(ui.OpenEditorMsg{Text: i.value()})
 			return
 		case "input.toggle_mode":
 			i.toggleSubmissionMode()
@@ -236,14 +233,16 @@ func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
 		return
 
 	case matchesKey(msg, tea.KeyTab, 0):
-		if item, ok := i.picker.selectedItem(); ok {
-			i.setValue(item.Value + " ")
-			// Report the completed text before the selection fires so
-			// the session's input state is fresh inside the callback.
-			i.reportDraftChange(draftTextChanged)
-			i.closePicker(true, item.Value)
-		} else {
-			i.closePicker(false, "")
+		result := i.pickerResult()
+		if !result.Accepted {
+			i.cancelPicker()
+			return
+		}
+		text := input.NormalizeDraftText(result.Value + " ")
+		edit := ui.InputChangedMsg{Text: text, Cursor: utf8.RuneCountInString(text), Rev: i.rev}
+		if i.postInput(edit, result) {
+			i.setValue(text)
+			i.hidePicker()
 		}
 		return
 
@@ -378,7 +377,13 @@ func (i *inputField) submitInput() {
 	}
 	// Hand off the text and its following draft together. If Session cannot
 	// accept them, leave the draft editor untouched so the user can try again.
-	if i.host == nil || !i.host.submit(ui.InputSubmittedMsg{Submission: submission, NextDraft: nextDraft, Rev: i.rev}) {
+	msg := ui.InputSubmittedMsg{Submission: submission, NextDraft: nextDraft, Rev: i.rev}
+	if i.mode == modePickerInline {
+		if !i.postInput(i.pickerResult(), msg) {
+			return
+		}
+		i.hidePicker()
+	} else if !i.postInput(msg) {
 		return
 	}
 	i.historyRecall = false
@@ -406,7 +411,7 @@ func (i *inputField) pasteIntoDraft(text string) {
 		// InputChangedMsg is deliberately emitted before the callback so
 		// Lua observes the newly pasted draft when cancellation runs.
 		if wasInline {
-			i.closePicker(false, "")
+			i.cancelPicker()
 		}
 		return
 	}
@@ -422,7 +427,7 @@ func (i *inputField) pasteIntoDraft(text string) {
 func (i *inputField) syncInlineFilter() {
 	val := i.value()
 	if val == "" || (i.pickerDismiss && strings.ContainsRune(val, ' ')) {
-		i.closePicker(false, "")
+		i.cancelPicker()
 		return
 	}
 	i.picker.filter(val)
@@ -443,7 +448,7 @@ func (i *inputField) dispatchBind(key string) bool {
 	if key == "" || !i.keys.Has(key) {
 		return false
 	}
-	i.notify(ui.ExecuteBindMsg(key))
+	i.postInput(ui.ExecuteBindMsg(key))
 	return true
 }
 

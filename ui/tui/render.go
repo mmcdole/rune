@@ -40,7 +40,7 @@ func (m *model) renderIfDue() tea.Cmd {
 		m.render()
 		m.dirty = false
 	}
-	reported := m.reportState() && m.reportDraft() && m.reportScrollState()
+	reported := m.reportState() && m.reportDraft() && m.reportCancellations() && m.reportScrollState()
 	if m.renderInterval <= 0 || (!rendered && reported) {
 		return nil
 	}
