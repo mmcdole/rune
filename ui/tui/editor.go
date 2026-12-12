@@ -74,7 +74,7 @@ func (e *editor) value() string {
 }
 
 func (e *editor) set(text string, cursor int) {
-	e.text = []rune(input.NormalizeDraftText(text))
+	e.text = input.DraftRunes(text)
 	e.invalidate()
 	e.setCursor(cursor)
 	e.goalCol = -1
@@ -92,7 +92,7 @@ func (e *editor) cursorEnd() {
 }
 
 func (e *editor) insert(text string) {
-	runes := []rune(input.NormalizeDraftText(text))
+	runes := input.DraftRunes(text)
 	if len(runes) == 0 {
 		return
 	}

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"time"
 
 	"github.com/mmcdole/rune/input"
@@ -49,8 +50,8 @@ func (h luaHost) ShowPicker(opts ui.PickerOptions)         { h.s.ui.ShowPicker(o
 func (h luaHost) ShowSearch(opts ui.SearchOptions)         { h.s.ui.ShowSearch(opts) }
 func (h luaHost) ClipboardSet(value string)                { h.s.ui.SetClipboard(value) }
 func (h luaHost) InputGet() string                         { return h.s.currentInput }
-func (h luaHost) InputSet(value string)                    { h.s.setInput(value) }
-func (h luaHost) InputSetSubmission(sub input.Submission)  { h.s.setInputSubmission(sub) }
+func (h luaHost) InputSet(value string)                    { h.s.setInput(value, nil) }
+func (h luaHost) InputSetSubmission(sub input.Submission)  { h.s.setInput(sub.Text, &sub.Mode) }
 func (h luaHost) InputGetCursor() int                      { return h.s.currentCursor }
 func (h luaHost) InputSetCursor(pos int)                   { h.s.setInputCursor(pos) }
 func (h luaHost) OpenEditor(initial string) (string, bool) { return h.s.ui.OpenEditor(initial) }
@@ -80,7 +81,7 @@ func (h luaHost) Reload() {
 // History
 
 func (h luaHost) HistoryEntries() []input.Submission {
-	return h.s.historyEntries
+	return slices.Clip(h.s.historyEntries)
 }
 
 // HistoryAdd records text-only rune.history.add entries as ordinary commands.

@@ -13,8 +13,13 @@ the layout and define commands, aliases, triggers, key bindings, and bars.
 
 ### Example
 
-- **Go** provides a generic "Picker" UI component that can display a list and filter it.
-- **Lua** decides that `Ctrl+R` opens that picker, populates it with command history, and defines what happens when an item is selected.
+- **Lua** binds `Ctrl+R` to the picker, passes a history snapshot as its item
+  source, and restores the selected entry and navigation state.
+- **Go** builds the picker rows directly from that snapshot and filters them
+  for display. Script-defined pickers can supply a Lua table of items.
+
+The snapshot shares history storage. Adding and trimming history leave existing
+entries intact, so a selection still refers to the row the user saw.
 
 Trigger matching splits the same way. Go tests a line against every trigger
 pattern in one call (`rune._regex.matcher`); Lua owns which triggers exist,
@@ -475,13 +480,13 @@ Draft edits flow one way per owner:
 
 - User edits travel UI → Session; Session mirrors the text/cursor and notifies
   `input_changed` observers.
-- Script edits update Session's mirror and queue a UI update. The Lua primitive
-  then notifies observers synchronously if the text changed. Older typing
-  already queued behind the script callback carries an older revision and is
-  ignored.
-- External-editor results use the same script-edit path, with notification
-  explicit in the Session event handler. Submission carries its following draft
-  atomically, so it needs no separate UI change event.
+- Session applies script edits, history recalls and external-editor results
+  through one path. It updates the draft, cursor and revision, queues the UI
+  update, then notifies observers synchronously if the text changed. A history
+  recall can restore the mode even when the text is unchanged. Session ignores
+  queued typing from older revisions.
+- Submission carries its following draft atomically, so it needs no separate
+  UI change event.
 
 Script draft edits normalize CRLF and CR to LF using the same rule as the
 rune-based draft editor. Observers can edit the draft again; nested callbacks execute

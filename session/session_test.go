@@ -434,7 +434,7 @@ func TestSetInputSubmissionForwardsExplicitMode(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	want := input.Verbatim("café;still data")
 
-	s.setInputSubmission(want)
+	luaHost{s}.InputSetSubmission(want)
 
 	if len(uiMock.submissions) != 1 || uiMock.submissions[0] != want {
 		t.Fatalf("explicit input updates = %+v, want [%+v]", uiMock.submissions, want)
@@ -519,6 +519,99 @@ func TestNamedEditorAppliesOnlySuccessfulResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScriptDraftChangesNotifyBeforeReturning(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+  local seen = {}
+  rune.hooks.on("input_changed", function(text)
+   assert(rune.input.get() == text)
+   seen[#seen + 1] = text
+  end)
+  rune.input.set("first")
+  assert(#seen == 1 and seen[1] == "first")
+  rune.input.set("first")
+  assert(#seen == 1, "unchanged text notified twice")
+  rune.input.set("second")
+  assert(#seen == 2 and seen[2] == "second")
+ `)
+	if s.currentInput != "second" {
+		t.Fatalf("draft = %q", s.currentInput)
+	}
+}
+
+func TestDraftObserverCanEditDraftSynchronously(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+  local seen = {}
+  rune.hooks.on("input_changed", function(text)
+   seen[#seen + 1] = text
+   if text == "first" then rune.input.set("second") end
+  end)
+  rune.input.set("first")
+  assert(table.concat(seen, "|") == "first|second")
+  assert(rune.input.get() == "second")
+ `)
+	if s.currentInput != "second" {
+		t.Fatalf("draft = %q", s.currentInput)
+	}
+}
+
+func TestScriptDraftObserversSeeCanonicalText(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+  local seen
+  rune.hooks.on("input_changed", function(text) seen = text end)
+  rune.input.set("one\r\ntwo\rthree")
+  assert(seen == "one\ntwo\nthree")
+  assert(rune.input.get() == seen)
+ `)
+	if s.currentInput != "one\ntwo\nthree" {
+		t.Fatalf("draft = %q", s.currentInput)
+	}
+}
+
+func TestCompletionUsesDraftAfterEarlierHookEditsIt(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	userInput(s, "goblin kitten kitchen")
+	assertSessionLua(t, s.engine, `
+		rune.hooks.on("input_changed", function(text)
+			if text == "go" then rune.input.set("ki") end
+		end, {priority = 10})
+		rune.input.set("go")
+	`)
+	// The outer event still says "go" when completion runs. Both Tab
+	// presses must use the matches for the replacement draft.
+	for _, want := range []string{"kitchen ", "kitten "} {
+		s.engine.HandleKeyBind("tab")
+		if s.currentInput != want || s.currentCursor != len(want) {
+			t.Fatalf("after Tab: %q at %d, want %q at %d", s.currentInput, s.currentCursor, want, len(want))
+		}
+	}
+}
+
+func TestSameTextRestoreAndEditorStillApplyDraft(t *testing.T) {
+	s, _, display := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+		changes = {}
+		rune.hooks.on("input_changed", function(text)
+			changes[#changes + 1] = text
+		end)
+		rune.input.set("café\r\nlook")
+		rune.input.set_cursor(0)
+		rune._input.restore("café\rlook", "verbatim")
+		assert(#changes == 1 and changes[1] == "café\nlook")
+	`)
+	want := input.Verbatim("café\nlook")
+	if len(display.submissions) != 1 || display.submissions[0] != want || s.currentCursor != len(want.Text) || s.inputRev != 3 {
+		t.Fatalf("restore = %+v, cursor %d revision %d", display.submissions, s.currentCursor, s.inputRev)
+	}
+	display.openEditorFn = func(string) (string, bool) { return "café\r\nlook", true }
+	s.handleUIEvent(ui.OpenEditorMsg{})
+	display.openEditorFn = func(string) (string, bool) { return "new\rdraft", true }
+	s.handleUIEvent(ui.OpenEditorMsg{})
+	assertSessionLua(t, s.engine, `assert(#changes == 2 and changes[2] == "new\ndraft")`)
 }
 
 func TestAppliedDraftSupersedesQueuedTypingWithoutNotifyingAgain(t *testing.T) {

@@ -381,11 +381,7 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 		s.submit(event)
 	case ui.OpenEditorMsg:
 		if result, ok := s.ui.OpenEditor(event.Text); ok {
-			before := s.currentInput
-			s.setInput(result)
-			if s.currentInput != before {
-				s.engine.NotifyDraftChanged(s.currentInput)
-			}
+			s.setInput(result, nil)
 		}
 	case ui.ExecuteBindMsg:
 		s.engine.HandleKeyBind(string(event))
@@ -457,22 +453,23 @@ func (s *Session) handleBarTick() {
 	s.barsDirty = true
 }
 
-func (s *Session) setInput(text string) {
+// setInput applies an ordinary edit unless history supplies an explicit mode.
+// Even equal text can reset the cursor or change the mode.
+func (s *Session) setInput(text string, mode *input.SubmissionMode) {
 	text = input.NormalizeDraftText(text)
+	changed := text != s.currentInput
 	s.inputRev++
-	s.ui.SetInput(text, s.inputRev)
 	s.currentInput = text
 	s.currentCursor = len(text)
-}
-
-// setInputSubmission restores interpretation as well as text, including
-// one-line verbatim drafts that would otherwise look like ordinary commands.
-func (s *Session) setInputSubmission(submission input.Submission) {
-	submission.Text = input.NormalizeDraftText(submission.Text)
-	s.inputRev++
-	s.ui.SetInputSubmission(submission, s.inputRev)
-	s.currentInput = submission.Text
-	s.currentCursor = len(submission.Text)
+	if mode == nil {
+		s.ui.SetInput(text, s.inputRev)
+	} else {
+		s.ui.SetInputSubmission(input.Submission{Text: text, Mode: *mode}, s.inputRev)
+	}
+	// An observer can replace the draft again before this call returns.
+	if changed {
+		s.engine.NotifyDraftChanged(text)
+	}
 }
 
 // setInputCursor clamps a UTF-8 byte offset from Lua and forwards the

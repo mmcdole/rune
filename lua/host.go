@@ -41,6 +41,8 @@ type Host interface {
 	// Input primitives
 	// Cursor positions are zero-based UTF-8 byte offsets.
 	InputGet() string
+	// Both setters apply the normalized draft before synchronously notifying
+	// input_changed observers. A mode-only change does not fire the hook.
 	InputSet(text string)
 	InputSetSubmission(submission input.Submission)
 	InputGetCursor() int
@@ -64,8 +66,8 @@ type Host interface {
 	Reload()
 
 	// History
-	// HistoryEntries returns the recorded submissions, oldest first.
-	// The returned slice is read-only and valid only for the duration of the call.
+	// HistoryEntries returns a read-only snapshot, oldest first. Callers may
+	// retain it. Adding or trimming history must leave earlier snapshots intact.
 	HistoryEntries() []input.Submission
 	HistoryAdd(cmd string)
 
