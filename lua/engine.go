@@ -46,10 +46,6 @@ type Engine struct {
 	// to the defaults.
 	config engineConfig
 
-	// Re-applied after every Init so reloads keep them visible.
-	configDir string
-	stateDir  string
-
 	// Watchdog
 	CallTimeout time.Duration // Time budget per Lua entry; see defaultCallTimeout
 	inLua       bool          // True while inside a guarded Lua call (re-entrancy)
@@ -75,9 +71,8 @@ type Engine struct {
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-// NewEngine creates an Engine with a Host interface. All module and
-// type declarations happen here, once; Init (re)creates the VM and the
-// backend re-installs them.
+// NewEngine registers the built-in modules and types. Session adds its
+// directories before Init builds the VM from these declarations.
 func NewEngine(host Host) *Engine {
 	e := &Engine{
 		host:         host,
@@ -106,12 +101,6 @@ func (e *Engine) Init() error {
 	e.config = defaultConfig()
 	e.coreBrokenReported = false
 
-	if e.configDir != "" {
-		e.vm.SetModuleField("rune", "config_dir", e.configDir)
-	}
-	if e.stateDir != "" {
-		e.vm.SetModuleField("rune", "state_dir", e.stateDir)
-	}
 	return nil
 }
 
@@ -121,20 +110,13 @@ func (e *Engine) Close() {
 	e.vm.Close()
 }
 
-// SetConfigDir exposes the config directory to scripts as
-// rune.config_dir. Set as data, not generated source, so arbitrary
-// path characters cannot break or inject code.
-func (e *Engine) SetConfigDir(dir string) {
-	e.configDir = dir
-	e.vm.SetModuleField("rune", "config_dir", dir)
-}
-
-// SetStateDir exposes the state directory (logs and other files Rune
-// writes while running) to scripts as rune.state_dir, set as data like
-// rune.config_dir.
-func (e *Engine) SetStateDir(dir string) {
-	e.stateDir = dir
-	e.vm.SetModuleField("rune", "state_dir", dir)
+// RegisterDirectories declares the session's paths once before the first Init.
+// Like rune.version, these fields are restored whenever the VM is rebuilt.
+func (e *Engine) RegisterDirectories(configDir, stateDir string) {
+	e.vm.RegisterModule("rune", nil, map[string]any{
+		"config_dir": configDir,
+		"state_dir":  stateDir,
+	})
 }
 
 // ---------------------------------------------------------------------------

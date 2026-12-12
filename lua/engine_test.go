@@ -11,6 +11,22 @@ import (
 	"github.com/mmcdole/rune/version"
 )
 
+func TestRegisteredDirectoriesSurviveInit(t *testing.T) {
+	engine := NewEngine(NewMockHost())
+	defer engine.Close()
+	engine.RegisterDirectories(`config's "directory"`, `C:\state dir`)
+	for range 2 {
+		if err := engine.Init(); err != nil {
+			t.Fatal(err)
+		}
+		assertLua(t, engine, `
+			assert(rune.config_dir == [[config's "directory"]])
+			assert(rune.state_dir == [[C:\state dir]])
+			rune.config_dir, rune.state_dir = nil, "changed"
+		`)
+	}
+}
+
 // Every embedded core file is in coreOrder exactly once, and every listed
 // file exists, so a new file cannot be silently skipped at boot.
 func TestCoreOrderMatchesEmbeddedFiles(t *testing.T) {
@@ -311,4 +327,34 @@ func TestTimeReadsHostClock(t *testing.T) {
 	assertLua(t, engine, `_G.start = rune.time(); assert(start == 1700000000, tostring(start))`)
 	host.Advance(1500 * time.Millisecond)
 	assertLua(t, engine, `assert(rune.time() - start == 1.5, tostring(rune.time() - start))`)
+}
+
+func TestNotificationForwardsAllArguments(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		local function record(...)
+			table.insert(seen, {n = select("#", ...), ...})
+			return false
+		end
+		rune.hooks.on("probe", record)
+		rune.hooks.on("probe", record)
+	`)
+	for _, profile := range []bool{false, true} {
+		if profile {
+			assertLua(t, engine, `rune.profile.start()`)
+		}
+		assertLua(t, engine, `seen = {}`)
+		engine.notify("probe")
+		engine.notify("probe", "first", nil, false, nil)
+		assertLua(t, engine, `
+			assert(#seen == 4)
+			for i = 1, 2 do
+				assert(seen[i].n == 0)
+				local args = seen[i+2]
+				assert(args.n == 4 and args[1] == "first" and args[2] == nil)
+				assert(args[3] == false and args[4] == nil)
+			end
+		`)
+	}
 }

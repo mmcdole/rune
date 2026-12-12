@@ -285,7 +285,9 @@ func (s *Session) handleControlUnsubscribe(ev ctlUnsubscribe) {
 func (s *Session) printLocal(msg string) {
 	safe := text.SanitizeDisplay(msg)
 	s.ui.Print(safe)
-	s.recordControlEntry(ctl.KindLocal, safe)
+	if s.ctlBuf != nil {
+		s.appendSafeControlEntry(ctl.KindLocal, safe)
+	}
 }
 
 func (s *Session) echoControlSend(line string) {
@@ -296,11 +298,13 @@ func (s *Session) echoControlSend(line string) {
 }
 
 func (s *Session) recordControlEntry(kind, raw string) {
-	if s.ctlBuf == nil {
-		return
+	if s.ctlBuf != nil {
+		s.appendSafeControlEntry(kind, text.SanitizeDisplay(raw))
 	}
-	safeRaw := text.SanitizeDisplay(raw)
-	s.ctlBuf.Append(kind, text.StripANSI(safeRaw), safeRaw, time.Now())
+}
+
+func (s *Session) appendSafeControlEntry(kind, safe string) {
+	s.ctlBuf.Append(kind, text.StripANSI(safe), safe, time.Now())
 }
 
 func (s *Session) armControlPromptTimer() {

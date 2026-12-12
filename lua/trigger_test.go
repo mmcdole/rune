@@ -350,3 +350,51 @@ func TestTriggerRewriteChaining(t *testing.T) {
 		},
 	})
 }
+
+// The priority-100 trigger pass should leave a line intact unless an action
+// rewrites it. Later hooks can then reuse its already stripped text.
+func TestTriggerPassPreservesUnchangedLines(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		kept = 0
+		for _, event in ipairs({"output", "prompt"}) do
+			local before
+			rune.hooks.on(event, function(line) before = line end, {priority = 10})
+			rune.hooks.on(event, function(line)
+				if line == before and line:clean() == "HP>" then kept = kept + 1 end
+			end, {priority = 150})
+		end
+	`)
+	line := text.NewLine("\x1b[32mHP>\x1b[0m")
+	engine.OnOutput(line)
+	engine.OnPrompt(line, false)
+	assertLua(t, engine, `
+		rune.trigger.exact("miss", function() end)
+		rune.trigger.exact("HP>", function() end, {on = "prompt"})
+	`)
+	engine.OnOutput(line)
+	engine.OnPrompt(line, true)
+	assertLua(t, engine, `assert(kept == 4, "unchanged lines retained: " .. kept)`)
+}
+
+func TestSimulatedTriggerOutput(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		rune.trigger.exact("change", function() return "intermediate" end, {priority = 10})
+		rune.trigger.exact("intermediate", function() return "changed" end, {priority = 20})
+		rune.trigger.exact("changed", function() end, {priority = 30})
+		rune.trigger.exact("hide", function() return "changed" end, {gag = true})
+	`)
+	host.DrainPrintCalls()
+	for _, tc := range []struct{ input, want string }{
+		{"plain", "plain"}, {"change", "changed"}, {"hide", "(gagged)"},
+	} {
+		dispatchTestCommand(engine, "/test "+tc.input)
+		got := host.DrainPrintCalls()
+		if len(got) != 2 || got[1] != "[Test Output] "+tc.want {
+			t.Errorf("/test %s printed %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

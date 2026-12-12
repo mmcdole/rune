@@ -7,7 +7,6 @@ import (
 
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/script"
-	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -111,7 +110,7 @@ func (e *Engine) registerInputFuncs() {
 		// rune.history.add: an input hook checks ctx.hidden before calling it.
 		"echo": func(c *script.Call) error {
 			if styled, show := e.OnEcho(c.Str(1)); show {
-				e.host.Print(text.SanitizeDisplay(styled))
+				e.host.Print(styled)
 			}
 			return nil
 		},
