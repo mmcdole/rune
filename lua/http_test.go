@@ -24,14 +24,14 @@ func TestHTTPRequestReachesHost(t *testing.T) {
 		t.Fatalf("expected 1 HTTP call, got %d", len(host.HTTPCalls))
 	}
 	call := host.HTTPCalls[0]
-	if call.Req.Method != "GET" || call.Req.URL != "http://example.com/status" {
-		t.Errorf("unexpected request: %+v", call.Req)
+	if call.Method != "GET" || call.URL != "http://example.com/status" {
+		t.Errorf("unexpected request: %+v", call)
 	}
-	if call.Req.Headers["X-Token"] != "abc" {
-		t.Errorf("header not forwarded: %+v", call.Req.Headers)
+	if call.Headers["X-Token"] != "abc" {
+		t.Errorf("header not forwarded: %+v", call.Headers)
 	}
-	if call.Req.Timeout != 5*time.Second {
-		t.Errorf("timeout not forwarded: %v", call.Req.Timeout)
+	if call.Timeout != 5*time.Second {
+		t.Errorf("timeout not forwarded: %v", call.Timeout)
 	}
 }
 
@@ -52,11 +52,11 @@ func TestHTTPPostBodyAndOptionalOpts(t *testing.T) {
 	if len(host.HTTPCalls) != 2 {
 		t.Fatalf("expected 2 HTTP calls, got %d", len(host.HTTPCalls))
 	}
-	if host.HTTPCalls[0].Req.Method != "POST" || host.HTTPCalls[0].Req.Body != "a=1&b=2" {
-		t.Errorf("unexpected POST: %+v", host.HTTPCalls[0].Req)
+	if host.HTTPCalls[0].Method != "POST" || host.HTTPCalls[0].Body != "a=1&b=2" {
+		t.Errorf("unexpected POST: %+v", host.HTTPCalls[0])
 	}
-	if host.HTTPCalls[1].Req.Method != "GET" {
-		t.Errorf("unexpected GET: %+v", host.HTTPCalls[1].Req)
+	if host.HTTPCalls[1].Method != "GET" {
+		t.Errorf("unexpected GET: %+v", host.HTTPCalls[1])
 	}
 }
 
@@ -76,7 +76,7 @@ func TestHTTPDeliverResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	id := host.HTTPCalls[0].ID
+	id := host.HTTPCalls[0].CallbackID
 	engine.OnHTTPResult(id, &HTTPResponse{
 		Status:  200,
 		Body:    "pong",
@@ -108,7 +108,7 @@ func TestHTTPDeliverError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	engine.OnHTTPResult(host.HTTPCalls[0].ID, nil, "dial tcp: timeout")
+	engine.OnHTTPResult(host.HTTPCalls[0].CallbackID, nil, "dial tcp: timeout")
 
 	err = engine.DoString("assert", `
 		assert(got_resp == nil, "resp should be nil")
@@ -123,8 +123,7 @@ func TestHTTPStaleIDDropped(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
 
-	// A result for an id nothing is waiting on (fire-and-forget, or a
-	// request from before /reload) must be silently ignored.
+	// A result for an id from before /reload must be silently ignored.
 	engine.OnHTTPResult(999, nil, "late failure")
 }
 
@@ -141,7 +140,7 @@ func TestHTTPCallbackErrorReported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	engine.OnHTTPResult(host.HTTPCalls[0].ID, &HTTPResponse{Status: 200}, "")
+	engine.OnHTTPResult(host.HTTPCalls[0].CallbackID, &HTTPResponse{Status: 200}, "")
 
 	found := false
 	for _, p := range host.PrintCalls {
@@ -193,10 +192,10 @@ func TestHTTPJSONRequestAndResponse(t *testing.T) {
 		t.Fatalf("got %d requests", len(host.HTTPCalls))
 	}
 	call := host.HTTPCalls[0]
-	if call.Req.Body != `{"message":"He said \"hello\"\n","tags":[]}` || call.Req.Headers["Content-Type"] != "application/json" {
-		t.Fatalf("unexpected request: %+v", call.Req)
+	if call.Body != `{"message":"He said \"hello\"\n","tags":[]}` || call.Headers["Content-Type"] != "application/json" {
+		t.Fatalf("unexpected request: %+v", call)
 	}
-	engine.OnHTTPResult(call.ID, &HTTPResponse{Status: 200, Body: `{"result":false,"extra":null,"items":[]}`}, "")
+	engine.OnHTTPResult(call.CallbackID, &HTTPResponse{Status: 200, Body: `{"result":false,"extra":null,"items":[]}`}, "")
 	if err := engine.DoString("JSON response", `assert(json_http_done)`); err != nil {
 		t.Fatal(err)
 	}

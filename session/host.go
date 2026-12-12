@@ -120,7 +120,7 @@ func (h luaHost) ProfileLoad(name string) (string, bool, error) {
 
 // HTTP
 
-func (h luaHost) HTTPRequest(id int, req lua.HTTPRequest) { h.s.httpRequest(id, req) }
+func (h luaHost) HTTPRequest(req lua.HTTPRequest) { h.s.httpRequest(req) }
 
 // State notifications
 

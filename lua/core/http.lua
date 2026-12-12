@@ -2,8 +2,8 @@
 -- Asynchronous HTTP requests with callbacks.
 --
 -- Go owns the transport (rune._http): a request runs off the session
--- goroutine, and its outcome comes back through rune.http._deliver under
--- the watchdog like any callback. This file owns the id -> callback map,
+-- goroutine. Only requests with callbacks return through rune.http._deliver
+-- under the watchdog. This file owns the id -> callback map,
 -- so pending callbacks die with the VM on /reload.
 --
 -- API:
@@ -49,6 +49,7 @@ local function start(method, url, body, opts, callback)
         body = body,
         headers = opts.headers,
         timeout = opts.timeout,
+        has_callback = callback ~= nil,
     })
     if callback then
         pending[id] = callback
@@ -76,9 +77,8 @@ function rune.http.post(url, body, opts, callback)
 end
 
 -- INTERNAL: called by Go when a request completes. Exactly one of
--- response/err is set. Unknown ids - callback-less requests, or
--- requests started before a /reload - are dropped. A throwing
--- callback propagates to the engine's error report.
+-- response/err is set. Late results from before /reload are dropped.
+-- A throwing callback propagates to the engine's error report.
 function rune.http._deliver(id, response, err)
     local cb = pending[id]
     if not cb then

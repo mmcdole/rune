@@ -73,7 +73,7 @@ type MockHost struct {
 	GMCPNegotiated bool  // what GMCPActive reports
 
 	// HTTP capture (see Host.HTTPRequest)
-	HTTPCalls []MockHTTPCall
+	HTTPCalls []HTTPRequest
 
 	// Input line state (see Host.InputGet/InputSet); mirrors the real
 	// UI, where InputSet moves the cursor to the end of the text
@@ -83,12 +83,6 @@ type MockHost struct {
 
 	// Command history, oldest first.
 	History []input.Submission
-}
-
-// MockHTTPCall records one Host.HTTPRequest invocation.
-type MockHTTPCall struct {
-	ID  int
-	Req HTTPRequest
 }
 
 func NewMockHost() *MockHost {
@@ -355,10 +349,10 @@ func (m *MockHost) ProfileDelete(name string) (bool, error) {
 	return ok, nil
 }
 
-func (m *MockHost) HTTPRequest(id int, req HTTPRequest) {
+func (m *MockHost) HTTPRequest(req HTTPRequest) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.HTTPCalls = append(m.HTTPCalls, MockHTTPCall{ID: id, Req: req})
+	m.HTTPCalls = append(m.HTTPCalls, req)
 }
 
 func (m *MockHost) InputGet() string {

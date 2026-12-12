@@ -19,20 +19,23 @@ const (
 	httpMaxBodyBytes = 5 << 20
 )
 
-// httpRequest runs req in its own goroutine and returns a typed event, so the
-// Lua callback still executes on the Session goroutine under the watchdog.
+// httpRequest runs req in a worker. Only requests with a callback post a
+// result for Session to deliver to Lua under the watchdog.
 // Session shutdown cancels both the request and any wait to publish its result,
 // then waits for the worker to exit.
-func (s *Session) httpRequest(id int, req lua.HTTPRequest) {
+func (s *Session) httpRequest(req lua.HTTPRequest) {
 	backgroundCtx := s.backgroundCtx
 	s.backgroundWork.Go(func() {
 		resp, err := doHTTPRequest(backgroundCtx, req)
+		if req.CallbackID == 0 {
+			return
+		}
 		errMsg := ""
 		if err != nil {
 			errMsg = err.Error()
 		}
 		s.postInternalEvent(backgroundCtx, httpFinished{
-			callbackID: id,
+			callbackID: req.CallbackID,
 			response:   resp,
 			errorText:  errMsg,
 		})
@@ -67,7 +70,13 @@ func doHTTPRequest(ctx context.Context, req lua.HTTPRequest) (*lua.HTTPResponse,
 	}
 	defer httpResp.Body.Close()
 
-	data, err := io.ReadAll(io.LimitReader(httpResp.Body, httpMaxBodyBytes+1))
+	limited := io.LimitReader(httpResp.Body, httpMaxBodyBytes+1)
+	if req.CallbackID == 0 {
+		// Drain small responses for connection reuse without buffering them.
+		_, err := io.Copy(io.Discard, limited)
+		return nil, err
+	}
+	data, err := io.ReadAll(limited)
 	if err != nil {
 		return nil, err
 	}
