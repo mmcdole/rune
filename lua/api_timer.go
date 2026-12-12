@@ -1,6 +1,8 @@
 package lua
 
 import (
+	"time"
+
 	"github.com/mmcdole/rune/script"
 )
 
@@ -44,5 +46,10 @@ func (e *Engine) registerTimerFuncs() {
 			e.host.TimerCancel(c.Int(1))
 			return nil
 		},
-	}, nil)
+	}, map[string]any{
+		// Lua checks these bounds before replacing a named timer. Go
+		// durations are signed 64-bit nanoseconds. Zero means one-shot.
+		"min_interval":  (10 * time.Millisecond).Seconds(),
+		"seconds_limit": float64(1<<63) / float64(time.Second),
+	})
 }
