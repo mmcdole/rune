@@ -21,8 +21,9 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 	// Store the draft left after Enter. Finish the server prompt before any
 	// draft callback can print output or send another command.
 	draftChanged := s.currentInput != event.NextDraft
-	s.currentInput = event.NextDraft
-	s.currentCursor = len(event.NextDraft)
+	// A picker callback may have replaced the draft since Enter. Keep that
+	// replacement while still executing the original submission.
+	applied := s.applyUIDraft(event.Rev, event.NextDraft, len(event.NextDraft))
 	s.finishPartialLine()
 
 	// Draft notification and all submitted lines share one execution budget.
@@ -33,7 +34,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 			s.printLocal(text.Red("[Error] " + err.Error()))
 		}
 	}()
-	if draftChanged {
+	if applied && draftChanged {
 		s.engine.NotifyDraftChanged(event.NextDraft)
 	}
 

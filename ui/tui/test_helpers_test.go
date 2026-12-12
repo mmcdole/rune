@@ -245,7 +245,8 @@ func newInputHarness() *inputHarness {
 	return h
 }
 
-func (h *inputHarness) notifySession(ev ui.UIEvent) { h.events = append(h.events, ev) }
+func (h *inputHarness) draftChanged(change draftChange) { h.notifySession(h.in.draftEvent(change)) }
+func (h *inputHarness) notifySession(ev ui.UIEvent)     { h.events = append(h.events, ev) }
 func (h *inputHarness) submit(msg ui.InputSubmittedMsg) bool {
 	h.submitted = append(h.submitted, msg.Submission)
 	h.nextDrafts = append(h.nextDrafts, msg.NextDraft)

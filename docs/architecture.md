@@ -120,9 +120,14 @@ and the editable draft that should follow it. Once Session accepts the event,
 the UI applies that same post-submit state locally; Session mirrors it and
 finishes the partial prompt, then calls `input_changed` when the draft text
 changed, before processing the submitted lines. If the queue is full,
-the UI leaves a submission in the draft editor and shows a warning. Other rejected
-events are dropped with a warning. This keeps the UI responsive without
-silently losing typed input.
+the UI leaves a submission in the draft editor and shows a warning.
+
+Window size and search activity are reported immediately when they change.
+If the queue is full, the next render tick retries the latest values without
+forcing a redraw. Submissions, Lua binds, and editor requests first offer
+pending size, search, and draft changes so they cannot overtake those reports.
+The UI also reports pending window and search changes before a fresh draft
+edit, since Lua draft hooks can read both. Scroll state follows the rendered frame.
 
 ## 2.3 The Lua Engine
 
@@ -484,15 +489,21 @@ current entry; expansion and public reads do see explicit script additions.
 
 Draft edits flow one way per owner:
 
-- User edits travel UI → Session; Session mirrors the text/cursor and notifies
-  `input_changed` observers.
+- User edits travel UI → Session. Session mirrors the text and cursor and
+  notifies `input_changed` observers. If the queue fills, the UI remembers
+  whether text or just the cursor changed. It retries from the editor on the
+  next render tick. A text report includes the latest cursor and revision.
+  A Session edit replaces any pending text, while a cursor move leaves
+  pending text intact.
 - Session applies script edits, history recalls and external-editor results
   through one path. It updates the draft, cursor and revision, queues the UI
   update, then notifies observers synchronously if the text changed. A history
-  recall can restore the mode even when the text is unchanged. Session ignores
-  queued typing from older revisions.
-- Submission carries its following draft atomically, so it needs no separate
-  UI change event.
+  recall can restore the mode even when the text is unchanged. A text
+  replacement supersedes older reports. A newer cursor move only overrides
+  the position, using the same rune offset that Session sent to the editor.
+- Submission carries its following draft and the revision the UI had applied.
+  If a picker callback replaced the text after Enter, Session preserves that
+  replacement and still executes the submitted command.
 
 Script draft edits normalize CRLF and CR to LF using the same rule as the
 rune-based draft editor. Observers can edit the draft again; nested callbacks execute

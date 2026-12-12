@@ -653,3 +653,21 @@ func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 		t.Fatalf("third edit built on %q", s.currentInput)
 	}
 }
+
+func TestQueuedTextSurvivesCursorPush(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	s.handleUIEvent(ui.InputChangedMsg{Text: "ab", Cursor: 2})
+	rev := s.inputRev
+	s.setInputCursor(1)
+	// Both edits were queued before the editor saw the cursor move. Clamp
+	// each independently, even when the first edit temporarily empties it.
+	s.handleUIEvent(ui.InputChangedMsg{Text: "", Cursor: 0, Rev: rev})
+	s.handleUIEvent(ui.InputChangedMsg{Text: "界b", Cursor: 2, Rev: rev})
+	if s.currentInput != "界b" || s.currentCursor != len("界") {
+		t.Fatalf("got %q cursor %d", s.currentInput, s.currentCursor)
+	}
+	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 2, Rev: rev})
+	if s.currentCursor != len("界") {
+		t.Fatal("stale cursor replaced the script cursor")
+	}
+}

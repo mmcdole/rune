@@ -16,11 +16,11 @@ func TestCompoundHistoryExpansionSearchesOnlyEarlierHistory(t *testing.T) {
 	c.connect()
 
 	const previous = "E2E-repeat-previous"
-	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command(previous)}
+	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command(previous), Rev: c.ui.appliedInputRev()}
 	c.mud.expect([]byte(previous+"\r\n"), "initial command")
 
-	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("north;!")}
-	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("E2E-repeat-done")}
+	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("north;!"), Rev: c.ui.appliedInputRev()}
+	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("E2E-repeat-done"), Rev: c.ui.appliedInputRev()}
 	c.mud.expect([]byte("E2E-repeat-done\r\n"), "event loop after compound repeat")
 
 	if got := bytes.Count(c.mud.got, []byte("north\r\n")); got != 1 {
