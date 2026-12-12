@@ -198,11 +198,9 @@ end
 -- Notifications preserve the full argument list, including embedded/trailing
 -- nil values. Handler return values do not affect subsequent notifications.
 local function notify(_, handlers, ...)
-    local nargs = select("#", ...)
-    local args = {...}
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
-            rune._guarded_call(hook_label, entry, entry.action, unpack(args, 1, nargs))
+            rune._guarded_call(hook_label, entry, entry.action, ...)
         end
     end
 end

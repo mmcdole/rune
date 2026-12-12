@@ -27,6 +27,7 @@ type Host interface {
 	GMCPActive() bool
 
 	// UI
+	// Print sanitizes local output after script rewrites, preserving SGR styling.
 	Print(text string)
 	PaneWrite(name, text string)
 	PaneReplace(name, text string)

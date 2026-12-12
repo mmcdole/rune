@@ -163,6 +163,7 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 	s.log = storage.NewLog(cfg.StateDir)
 	s.profiles = storage.NewProfiles(cfg.StateDir)
 	s.engine = lua.NewEngine(luaHost{s})
+	s.engine.RegisterDirectories(cfg.ConfigDir, cfg.StateDir)
 
 	return s
 }
@@ -254,8 +255,6 @@ func (s *Session) boot() error {
 	if err := s.engine.Init(); err != nil {
 		return err
 	}
-	s.engine.SetConfigDir(s.config.ConfigDir)
-	s.engine.SetStateDir(s.config.StateDir)
 	// A rebuilt VM always republishes every snapshot, even one no script
 	// changed, and even if the rest of boot fails.
 	s.bindsDirty = true

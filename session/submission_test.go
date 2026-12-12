@@ -9,10 +9,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/input"
 	runetext "github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
+
+func TestLocalEchoSanitizesHookOutputForDisplayAndControl(t *testing.T) {
+	s, _, display := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+		rune.hooks.on("echo", function()
+			return "\27]52;c;ignored\7\27[2J\27[32mSafe\27[0m\7"
+		end, {priority = 150})
+	`)
+	const want = "\x1b[32mSafe\x1b[0m"
+	for _, enabled := range []bool{false, true} {
+		if enabled {
+			s.ctlBuf = ctl.NewOutputBuffer(4)
+		}
+		assertSessionLua(t, s.engine, `rune.input.echo("look")`)
+		if got := display.drainPrinted(); !slices.Equal(got, []string{want}) {
+			t.Fatalf("control enabled=%v: printed %q, want %q", enabled, got, want)
+		}
+	}
+	got := s.ctlBuf.Query(ctl.OutputQuery{})
+	if len(got) != 1 || got[0].Kind != ctl.KindLocal || got[0].Raw != want || got[0].Text != "Safe" {
+		t.Fatalf("unexpected local output: %+v", got)
+	}
+}
 
 func TestInputRewriteControlsEchoHistoryAndDispatch(t *testing.T) {
 	s, net, uiMock := newTestSession(t)

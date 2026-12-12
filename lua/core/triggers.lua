@@ -380,26 +380,27 @@ end
 
 -- Run one pass over a line. Output lines also advance spans; a prompt update
 -- leaves span state alone, and prompt triggers cannot span. Returns false
--- when gagged, or the final raw line otherwise.
+-- when gagged, a string for a rewrite, or nil to keep the incoming line.
 local function process(on, line, confirmed)
     local is_output = on == "output"
     if is_output and next(open) ~= nil then
         drop_inactive_spans()
     end
 
-    local raw_line = line:raw()
     -- The pass is fixed for this line: a trigger action that adds or removes
     -- triggers must not perturb it (removals are still honored via active()).
     local pass = current_pass(on)
     if not pass.matcher then
-        return raw_line
+        return nil
     end
+    local raw_line = line:raw()
     local clean_line = line:clean()
     local positions, captures = pass.matcher:match(clean_line, raw_line, 1)
     if not positions and (not is_output or next(open) == nil) then
-        return raw_line
+        return nil
     end
 
+    local rewritten
     local gagged = false
     local order, matches_at = visits(pass, 1, positions, captures, is_output)
     local k = 1
@@ -423,8 +424,9 @@ local function process(on, line, confirmed)
                     gagged = true
                 end
                 if replacement ~= nil then
+                    rewritten = replacement
                     line = rune.line.new(replacement)
-                    raw_line = line:raw()
+                    raw_line = replacement
                     clean_line = line:clean()
                 end
             end
@@ -442,7 +444,7 @@ local function process(on, line, confirmed)
     if gagged then
         return false
     end
-    return raw_line
+    return rewritten
 end
 
 -- Defaults
@@ -478,6 +480,7 @@ rune.command.add("test", function(args)
     rune.echo("[Test Input] " .. args)
 
     local result = process("output", rune.line.new(args))
+    if result == nil then result = args end
     if result and result ~= "" then
         rune.echo("[Test Output] " .. result)
     else
