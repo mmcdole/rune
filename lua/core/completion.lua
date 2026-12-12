@@ -109,9 +109,7 @@ local function completion_reset()
     completion_state.expected = nil
 end
 
-local function find_word_at_cursor()
-    local text = rune.input.get()
-    local cursor = rune.input.get_cursor()
+local function find_word_at_cursor(text, cursor)
     if text == "" or cursor <= 0 then
         return 0, 0, ""
     end
@@ -124,7 +122,7 @@ local function find_word_at_cursor()
 end
 
 local function insert_completion(suggestion)
-    local text = completion_state.original or rune.input.get()
+    local text = completion_state.original
     local before = text:sub(1, completion_state.word_start - 1)
     local after = text:sub(completion_state.word_end + 1)
     local space = after == "" and " " or ""
@@ -136,8 +134,8 @@ local function insert_completion(suggestion)
     rune.input.set_cursor(#before + #suggestion + #space)
 end
 
-local function update_matches()
-    local word_start, word_end, prefix = find_word_at_cursor()
+local function update_matches(text)
+    local word_start, word_end, prefix = find_word_at_cursor(text, rune.input.get_cursor())
 
     if #prefix < 2 then
         completion_reset()
@@ -193,7 +191,8 @@ rune.hooks.on("input", function(text, context)
     remember_words(text)
 end, { name = "_completion-input", priority = 200 })
 
--- Smart input_changed hook: data-driven, no flags
+-- An earlier hook may already have replaced the draft. Read the live text
+-- once so the identity check and the match search use the same edit.
 rune.hooks.on("input_changed", function()
     local text = rune.input.get()
 
@@ -212,7 +211,7 @@ rune.hooks.on("input_changed", function()
     -- 3. User typed something: exit cycling, refresh matches
     completion_state.original = nil
     completion_state.expected = nil
-    update_matches()
+    update_matches(text)
 end, { name = "_completion-matches", priority = 100 })
 
 rune.bind("tab", function() cycle(1) end)
