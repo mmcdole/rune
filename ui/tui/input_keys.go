@@ -38,8 +38,10 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	// in every context, including modal pickers and scrollback search.
 	if cancel || (i.isOverlay() && matchesKey(msg, 'c', tea.ModCtrl)) {
 		switch i.mode {
-		case modePickerModal, modePickerInline:
+		case modePickerModal:
 			i.closePicker(false, "")
+		case modePickerInline:
+			i.cancelInline()
 		case modeSearch:
 			i.closeSearch(false)
 		case modeDraftEditor:
@@ -71,9 +73,10 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 			i.pasteIntoDraft("\n")
 			return
 		case "input.submit":
-			if i.mode == modePickerInline {
-				// Enter accepts the highlighted completion before submitting.
-				i.acceptPicker()
+			// In the inline picker, Enter on input that is not yet the
+			// highlighted item completes it and waits: Enter again submits.
+			if i.mode == modePickerInline && i.acceptPicker() {
+				return
 			}
 			i.submitInput()
 			return
@@ -229,10 +232,12 @@ func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
 	switch {
 	case matchesKey(msg, tea.KeyUp, 0):
 		i.picker.selectUp()
+		i.previewInline()
 		return
 
 	case matchesKey(msg, tea.KeyDown, 0):
 		i.picker.selectDown()
+		i.previewInline()
 		return
 
 	case matchesKey(msg, tea.KeyTab, 0):

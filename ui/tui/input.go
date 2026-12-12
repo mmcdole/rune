@@ -368,24 +368,48 @@ func (i *inputField) closePickerIfOpen() {
 	}
 }
 
-func (i *inputField) acceptPicker() {
+// acceptPicker settles the picker with its highlighted item. In inline
+// mode, input naming an item exactly accepts that item, whatever the
+// ranking put first, and any other input is replaced by the item (as Tab
+// does, without the space). It reports whether it replaced the input.
+func (i *inputField) acceptPicker() bool {
 	inline := i.mode == modePickerInline
 	if inline {
-		// Input that already names an item exactly accepts that item,
-		// whatever the ranking put first.
 		i.picker.selectValue(i.value())
 	}
-	if item, ok := i.picker.selectedItem(); ok {
-		if inline && i.value() != item.Value {
-			// Complete the input as Tab does, so the accepted item is
-			// what a following submit sends.
-			i.setValue(item.Value)
-			i.reportChanged()
-		}
-		i.closePicker(true, item.Value)
-	} else {
+	item, ok := i.picker.selectedItem()
+	if !ok {
 		i.closePicker(false, "")
+		return false
 	}
+	replaced := inline && i.value() != item.Value
+	if replaced {
+		i.setValue(item.Value)
+		i.reportChanged()
+	}
+	i.closePicker(true, item.Value)
+	return replaced
+}
+
+// previewInline shows the highlighted inline item in the input, so Enter
+// submits it and typing continues from it. The picker keeps filtering on
+// what was typed, so moving the highlight leaves the list as it is.
+func (i *inputField) previewInline() {
+	if item, ok := i.picker.selectedItem(); ok && i.value() != item.Value {
+		i.setValue(item.Value)
+		i.reportChanged()
+	}
+}
+
+// cancelInline closes the inline picker and puts back what was typed,
+// undoing any preview.
+func (i *inputField) cancelInline() {
+	typed := i.picker.query
+	if typed != "" && i.value() != typed {
+		i.setValue(typed)
+		i.reportChanged()
+	}
+	i.closePicker(false, "")
 }
 
 // closePicker is the single exit path from either picker mode: resets
