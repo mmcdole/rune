@@ -132,6 +132,17 @@ func (p *picker) reset() {
 	p.scrollOff = 0
 }
 
+// selectValue selects the filtered item whose value is v, if any.
+func (p *picker) selectValue(v string) {
+	for idx, item := range p.filtered {
+		if item.Value == v {
+			p.selected = idx
+			p.adjustScroll()
+			return
+		}
+	}
+}
+
 // selectedItem returns the currently selected item.
 func (p *picker) selectedItem() (ui.PickerItem, bool) {
 	if len(p.filtered) == 0 || p.selected < 0 || p.selected >= len(p.filtered) {

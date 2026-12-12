@@ -369,7 +369,19 @@ func (i *inputField) closePickerIfOpen() {
 }
 
 func (i *inputField) acceptPicker() {
+	inline := i.mode == modePickerInline
+	if inline {
+		// Input that already names an item exactly accepts that item,
+		// whatever the ranking put first.
+		i.picker.selectValue(i.value())
+	}
 	if item, ok := i.picker.selectedItem(); ok {
+		if inline && i.value() != item.Value {
+			// Complete the input as Tab does, so the accepted item is
+			// what a following submit sends.
+			i.setValue(item.Value)
+			i.reportChanged()
+		}
 		i.closePicker(true, item.Value)
 	} else {
 		i.closePicker(false, "")

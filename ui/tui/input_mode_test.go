@@ -1549,3 +1549,70 @@ func submitKept(t *testing.T, text string) *inputHarness {
 	}
 	return h
 }
+
+// TestInlinePickerEnterSubmitsHighlightedItem verifies that Enter in the
+// inline picker submits the item it accepts, not the partial text typed to
+// find it, and that input naming an item exactly submits that item even when
+// another is highlighted.
+func TestInlinePickerEnterSubmitsHighlightedItem(t *testing.T) {
+	tests := []struct {
+		name  string
+		typed string
+		setup func(h *inputHarness)
+		want  string
+	}{
+		{name: "partial input completes", typed: "/disc", want: "/disconnect"},
+		{name: "description-only match completes", typed: "/status", want: "/gmcp"},
+		{
+			name:  "exact input beats highlight",
+			typed: "/connect",
+			setup: func(h *inputHarness) {
+				h.in.picker.selected = len(h.in.picker.filtered) - 1
+			},
+			want: "/connect",
+		},
+	}
+	items := append([]ui.PickerItem{
+		{Text: "/gmcp", Description: "GMCP status and debugging", Value: "/gmcp"},
+	}, pickerTestItems...)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newInputHarness()
+			h.in.showPicker(ui.PickerOptions{Items: items, CallbackID: 1, Inline: true, MatchDesc: true})
+			h.in.setText(tt.typed, 0)
+			if tt.setup != nil {
+				tt.setup(h)
+			}
+
+			h.in.handleKey(keyPress(tea.KeyEnter))
+
+			if len(h.submitted) != 1 || h.submitted[0] != input.Command(tt.want) {
+				t.Fatalf("submitted %v, want [%q]", h.submitted, tt.want)
+			}
+			sel := h.pickerSelects()
+			if len(sel) != 1 || !sel[0].Accepted || sel[0].Value != tt.want {
+				t.Fatalf("picker result %+v, want accepted %q", sel, tt.want)
+			}
+		})
+	}
+}
+
+// TestInlinePickerEnterCompletesWithoutReboundSubmit verifies that Enter
+// leaves the accepted item in the input when submit is bound elsewhere.
+func TestInlinePickerEnterCompletesWithoutReboundSubmit(t *testing.T) {
+	h := newInputHarness()
+	h.in.setBindings(input.Bindings{"ctrl+s": {Action: "input.submit", Enabled: true}})
+	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: true})
+	h.in.setText("/disc", 0)
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 0 || h.in.value() != "/disconnect" {
+		t.Fatalf("value %q, submitted %v; want \"/disconnect\" and no submit", h.in.value(), h.submitted)
+	}
+	changes := h.inputChanges()
+	if len(changes) == 0 || changes[len(changes)-1].Text != "/disconnect" {
+		t.Fatalf("completion not reported to Session: %+v", changes)
+	}
+}
