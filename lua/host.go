@@ -40,6 +40,8 @@ type Host interface {
 	// Input primitives
 	// Cursor positions are zero-based UTF-8 byte offsets.
 	InputGet() string
+	// Both setters apply the normalized draft before synchronously notifying
+	// input_changed observers. A mode-only change does not fire the hook.
 	InputSet(text string)
 	InputSetSubmission(submission input.Submission)
 	InputGetCursor() int

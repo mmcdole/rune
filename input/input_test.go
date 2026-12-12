@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestDraftNormalization(t *testing.T) {
+	const raw = "café\r\nnext\r\xff\xff"
+	const want = "café\nnext\n\uFFFD\uFFFD"
+	if got := NormalizeDraftText(raw); got != want {
+		t.Fatalf("draft text = %q, want %q", got, want)
+	}
+	if got := string(DraftRunes(raw)); got != want {
+		t.Fatalf("editor text = %q, want %q", got, want)
+	}
+}
+
 func TestSubmissionPhysicalLines(t *testing.T) {
 	tests := []struct {
 		name       string

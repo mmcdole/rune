@@ -96,9 +96,14 @@ func RequiresDraftEditor(value string) bool {
 // invalid UTF-8 as the rune-based widgets do. Session and UI share this rule
 // so script observers see the same canonical text that the UI will display.
 func NormalizeDraftText(value string) string {
+	return string(DraftRunes(value))
+}
+
+// DraftRunes applies the same normalization directly to the editor's buffer.
+func DraftRunes(value string) []rune {
 	value = strings.ReplaceAll(value, "\r\n", "\n")
 	value = strings.ReplaceAll(value, "\r", "\n")
-	return string([]rune(value))
+	return []rune(value)
 }
 
 // ClampByteCursor clamps pos to text and snaps it to a UTF-8 rune boundary.

@@ -2,8 +2,8 @@ package lua
 
 // Tests for input.lua, history.lua, and completion.lua: history navigation,
 // input pipeline fallback, and tab completion. The MockHost input state stands
-// in for the real input widget. Only simulated user edits notify draft changes
-// manually.
+// in for the real input widget. These tests notify simulated user edits manually.
+// Session tests cover synchronous notifications from script edits.
 
 import (
 	"fmt"
@@ -379,54 +379,6 @@ func TestCompletionMidLineWithMultibyteInput(t *testing.T) {
 	engine.HandleKeyBind("tab")
 	assertInput(t, host, "café goblin now")
 	assertCursor(t, host, len("café goblin"))
-}
-
-func TestScriptDraftChangesNotifyBeforeReturning(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	assertLua(t, engine, `
-  local seen = {}
-  rune.hooks.on("input_changed", function(text)
-   assert(rune.input.get() == text)
-   seen[#seen + 1] = text
-  end)
-  rune.input.set("first")
-  assert(#seen == 1 and seen[1] == "first")
-  rune.input.set("first")
-  assert(#seen == 1, "unchanged text notified twice")
-  rune.input.set("second")
-  assert(#seen == 2 and seen[2] == "second")
- `)
-	assertInput(t, host, "second")
-}
-
-func TestDraftObserverCanEditDraftSynchronously(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	assertLua(t, engine, `
-  local seen = {}
-  rune.hooks.on("input_changed", function(text)
-   seen[#seen + 1] = text
-   if text == "first" then rune.input.set("second") end
-  end)
-  rune.input.set("first")
-  assert(table.concat(seen, "|") == "first|second")
-  assert(rune.input.get() == "second")
- `)
-	assertInput(t, host, "second")
-}
-
-func TestScriptDraftObserversSeeCanonicalText(t *testing.T) {
-	engine, host, cleanup := setupTest(t)
-	defer cleanup()
-	assertLua(t, engine, `
-  local seen
-  rune.hooks.on("input_changed", function(text) seen = text end)
-  rune.input.set("one\r\ntwo\rthree")
-  assert(seen == "one\ntwo\nthree")
-  assert(rune.input.get() == seen)
- `)
-	assertInput(t, host, "one\ntwo\nthree")
 }
 
 // rune._history.find walks history one entry at a time in Go, so Up and Down
