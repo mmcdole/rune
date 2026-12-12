@@ -89,14 +89,14 @@ func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
 			accepted: false,
 		},
 		{
-			name:     "inline enter accepts and submits",
+			name:     "inline enter accepts",
 			inline:   true,
 			key:      keyPress(tea.KeyEnter),
 			accepted: true,
 			value:    "/connect",
 		},
 		{
-			name:     "inline keypad enter accepts and submits",
+			name:     "inline keypad enter accepts",
 			inline:   true,
 			key:      keyPress(tea.KeyKpEnter),
 			accepted: true,
@@ -1548,4 +1548,138 @@ func submitKept(t *testing.T, text string) *inputHarness {
 		t.Fatalf("expected submit of %q, got %v", text, h.submitted)
 	}
 	return h
+}
+
+var inlineTestItems = append([]ui.PickerItem{
+	{Text: "/gmcp", Description: "GMCP status and debugging", Value: "/gmcp"},
+}, pickerTestItems...)
+
+func newInlineHarness(typed string) *inputHarness {
+	h := newInputHarness()
+	h.in.showPicker(ui.PickerOptions{Items: inlineTestItems, CallbackID: 1, Inline: true, MatchDesc: true})
+	h.in.setText(typed, 0)
+	return h
+}
+
+// TestInlinePickerEnterCompletesBeforeSubmitting verifies that Enter on input
+// that is not yet the highlighted item replaces the input with that item and
+// submits nothing; the next Enter submits it.
+func TestInlinePickerEnterCompletesBeforeSubmitting(t *testing.T) {
+	tests := []struct {
+		name  string
+		typed string
+		want  string
+	}{
+		{name: "partial name", typed: "/disc", want: "/disconnect"},
+		{name: "description-only match", typed: "/status", want: "/gmcp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newInlineHarness(tt.typed)
+
+			h.in.handleKey(keyPress(tea.KeyEnter))
+
+			if len(h.submitted) != 0 || h.in.value() != tt.want || h.in.mode != modeNormal {
+				t.Fatalf("value %q, submitted %v, mode %v; want %q, nothing submitted, picker closed",
+					h.in.value(), h.submitted, h.in.mode, tt.want)
+			}
+			sel := h.pickerSelects()
+			if len(sel) != 1 || !sel[0].Accepted || sel[0].Value != tt.want {
+				t.Fatalf("picker result %+v, want accepted %q", sel, tt.want)
+			}
+
+			h.in.handleKey(keyPress(tea.KeyEnter))
+
+			if len(h.submitted) != 1 || h.submitted[0] != input.Command(tt.want) {
+				t.Fatalf("second Enter submitted %v, want [%q]", h.submitted, tt.want)
+			}
+		})
+	}
+}
+
+// TestInlinePickerEnterSubmitsExactInput verifies that input naming an item
+// exactly is submitted at once, even when another item is highlighted.
+func TestInlinePickerEnterSubmitsExactInput(t *testing.T) {
+	h := newInlineHarness("/connect")
+	h.in.picker.selected = len(h.in.picker.filtered) - 1
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 1 || h.submitted[0] != input.Command("/connect") {
+		t.Fatalf("submitted %v, want [\"/connect\"]", h.submitted)
+	}
+}
+
+// TestInlinePickerArrowsPreviewInInput verifies that moving the highlight
+// shows the item in the input without refiltering the list, that Enter then
+// submits it, and that typing continues from it.
+func TestInlinePickerArrowsPreviewInInput(t *testing.T) {
+	h := newInlineHarness("/")
+	listed := len(h.in.picker.filtered)
+
+	h.in.handleKey(keyPress(tea.KeyDown))
+
+	want := h.in.picker.filtered[1].Value
+	if h.in.value() != want || len(h.in.picker.filtered) != listed || h.in.mode != modePickerInline {
+		t.Fatalf("value %q, %d listed, mode %v; want %q, %d listed, picker open",
+			h.in.value(), len(h.in.picker.filtered), h.in.mode, want, listed)
+	}
+	changes := h.inputChanges()
+	if len(changes) == 0 || changes[len(changes)-1].Text != want {
+		t.Fatalf("preview not reported to Session: %+v", changes)
+	}
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 1 || h.submitted[0] != input.Command(want) {
+		t.Fatalf("submitted %v, want [%q]", h.submitted, want)
+	}
+
+	h = newInlineHarness("/")
+	h.in.handleKey(keyPress(tea.KeyDown))
+	want = h.in.value() + "x"
+	h.in.handleKey(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if h.in.value() != want || len(h.submitted) != 0 {
+		t.Fatalf("typing after a preview: value %q, submitted %v; want %q", h.in.value(), h.submitted, want)
+	}
+}
+
+// TestInlinePickerEscapeRestoresTyped verifies that cancelling the inline
+// picker after a preview puts back what was typed.
+func TestInlinePickerEscapeRestoresTyped(t *testing.T) {
+	h := newInlineHarness("/con")
+	h.in.handleKey(keyPress(tea.KeyDown))
+	if h.in.value() == "/con" {
+		t.Fatal("Down did not preview an item")
+	}
+
+	h.in.handleKey(keyPress(tea.KeyEsc))
+
+	if h.in.value() != "/con" || h.in.mode != modeNormal || len(h.submitted) != 0 {
+		t.Fatalf("value %q, mode %v, submitted %v; want \"/con\", picker closed, nothing submitted",
+			h.in.value(), h.in.mode, h.submitted)
+	}
+	sel := h.pickerSelects()
+	if len(sel) != 1 || sel[0].Accepted {
+		t.Fatalf("picker result %+v, want one cancel", sel)
+	}
+}
+
+// TestInlinePickerEnterCompletesWithoutReboundSubmit verifies that Enter
+// leaves the accepted item in the input when submit is bound elsewhere.
+func TestInlinePickerEnterCompletesWithoutReboundSubmit(t *testing.T) {
+	h := newInputHarness()
+	h.in.setBindings(input.Bindings{"ctrl+s": {Action: "input.submit", Enabled: true}})
+	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: true})
+	h.in.setText("/disc", 0)
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 0 || h.in.value() != "/disconnect" {
+		t.Fatalf("value %q, submitted %v; want \"/disconnect\" and no submit", h.in.value(), h.submitted)
+	}
+	changes := h.inputChanges()
+	if len(changes) == 0 || changes[len(changes)-1].Text != "/disconnect" {
+		t.Fatalf("completion not reported to Session: %+v", changes)
+	}
 }
