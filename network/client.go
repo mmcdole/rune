@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,9 @@ import (
 	"sync"
 	"time"
 )
+
+// ErrNotConnected indicates a closed or superseded connection.
+var ErrNotConnected = errors.New("not connected")
 
 // TCPClient owns the active TCP connection and publishes deep-copied event
 // batches that the receiver may retain.
@@ -258,13 +262,13 @@ func (c *TCPClient) enqueue(connectionID uint64, data []byte) error {
 	defer c.mu.Unlock()
 	cx := c.current
 	if cx == nil || cx.connectionID != connectionID {
-		return fmt.Errorf("not connected")
+		return ErrNotConnected
 	}
 	select {
 	case cx.sendQueue <- data:
 		return nil
 	case <-cx.done:
-		return fmt.Errorf("not connected")
+		return ErrNotConnected
 	default:
 		return fmt.Errorf("send buffer full (network stalled?)")
 	}

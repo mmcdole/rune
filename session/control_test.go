@@ -613,3 +613,32 @@ func TestControlDuplicateLiveNameFailsBeforeUI(t *testing.T) {
 		t.Fatalf("duplicate Session.Run error = %v, want ErrSocketInUse", err)
 	}
 }
+
+func TestControlBatchSkipsConsumedLinesAndStopsAfterDispatchFailure(t *testing.T) {
+	s, net, uiMock := newTestSession(t)
+	net.connected = true
+	assertSessionLua(t, s.engine, `
+		rune.hooks.on("input", function(line)
+			if line == "skip" then return false end
+			return line .. "!"
+		end)
+		function rune.input._execute_input_line(line)
+			rune.send_raw(line)
+			error("failure after send")
+		end
+	`)
+	reply := make(chan ctlSendReply, 1)
+	s.handleControlSend(ctlSendReq{req: ctl.SendRequest{Lines: []string{"skip", "first", "later"}}, reply: reply})
+	if err := (<-reply).err; err == nil || !strings.Contains(err.Error(), "input line 2") {
+		t.Fatalf("expected failure on line 2, got %v", err)
+	}
+	if got := net.drainSent(); len(got) != 1 || got[0] != "first!" {
+		t.Fatalf("sent %q", got)
+	}
+	if len(s.historyEntries) != 0 {
+		t.Fatalf("IPC added history: %v", s.historyEntries)
+	}
+	if printed := uiMock.drainPrinted(); !contains(printed, "[ipc] >>> first!") || contains(printed, "[ipc] >>> skip") {
+		t.Fatalf("unexpected echoes %q", printed)
+	}
+}

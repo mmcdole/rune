@@ -126,7 +126,7 @@ implements by default and the LuaJIT backend implements under `-tags luajit`.
 
 - **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) delegating to domain files (`connection.go`, `presentation.go`, `store.go`, `log.go`, `http.go`, `session.go`). Tests substitute a mock Host.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
-- **Submitted lines:** Session owns `submit` in `session/submission.go`. Its loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
+- **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/submission.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
 - **Config publication:** Go owns the typed config schema and defaults. Session compares the UI-facing settings from `Engine.Config()` against what the UI last received at the end of each event, publishing an update only when they differ. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 
@@ -436,17 +436,22 @@ a script edit sends nothing back, since Session already mirrors it. Built-in
 editing actions such as `input.delete_word` run in the UI and need no round
 trip at all.
 
-`Session.submit` is the complete accepted-submission sequence:
+For an accepted keyboard submission, `Session.submit` runs these steps.
 
 1. Mirror the draft left after Enter, then finish the displayed partial prompt.
 2. Notify `input_changed` observers if the draft text changed.
 3. Select physical lines with `Submission.Lines`: multiline Command input skips
    blank lines; Verbatim preserves them; an empty single-line Enter still runs.
-4. For each line, call `ProcessSubmittedLine`: Lua's `_process_submitted_line`
+4. In `runInputLines`, call `ProcessSubmittedLine` for each line. Lua's `_process_submitted_line`
    expands history in Command mode, then runs the input hooks in either mode.
    A string replaces the text; `false` consumes that line. Record surviving
    text for history, echo it, then call `ExecuteInputLine`.
-5. Save the surviving lines as one history entry with the submission's mode.
+5. Save the visible surviving lines as one history entry with the submission's mode.
+
+Normal IPC sends enter the same loop at step 4. They leave the draft and
+history alone, use a distinct IPC echo, and capture the output cursor after
+the first surviving line's echo and before its execution. Both paths suppress
+echo for hidden input. Raw IPC sends bypass the loop and write directly.
 
 `ExecuteInputLine` calls Lua's `_execute_input_line`: Verbatim sends literally,
 a leading slash command runs locally, and other text goes through `rune.send`.

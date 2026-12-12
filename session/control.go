@@ -202,7 +202,7 @@ func (s *Session) handleControlSend(req ctlSendReq) {
 		for _, line := range req.req.Lines {
 			hidden := !s.protocol.LocalEchoEnabled()
 			if err := s.send(line); err != nil {
-				if !s.clientState.Connected || err.Error() == "not connected" {
+				if !s.clientState.Connected || errors.Is(err, network.ErrNotConnected) {
 					err = ctl.ErrNotConnected
 				}
 				req.reply <- ctlSendReply{err: err}
@@ -226,30 +226,12 @@ func (s *Session) handleControlSend(req ctlSendReq) {
 	s.finishPartialLine()
 
 	finish := s.engine.BeginExecution()
-	var executionErr error
 	cursorSeq := s.controlSeq()
 	cursorCaptured := false
 
-	for index, authored := range req.req.Lines {
-		if s.backgroundCtx.Err() != nil {
-			break
-		}
-		hidden := !s.protocol.LocalEchoEnabled()
-		line, keep, err := s.engine.ProcessSubmittedLine(input.Line{Text: authored, Mode: input.ModeCommand}, hidden)
-		if err != nil {
-			err = fmt.Errorf("input line %d: %w", index+1, err)
-			if errors.Is(err, context.DeadlineExceeded) {
-				executionErr = err
-				break
-			}
-			s.engine.NotifyError(err.Error())
-			continue
-		}
-		if !keep {
-			continue
-		}
+	executionErr := s.runInputLines(req.req.Lines, input.ModeCommand, func(line string, hidden bool) {
 		if !hidden {
-			s.echoControlSend(line.Text)
+			s.echoControlSend(line)
 		}
 		// Capture the cursor right before the first line executes so callers
 		// using --since <seq> see synchronous local output (e.g. /lua) and
@@ -258,11 +240,7 @@ func (s *Session) handleControlSend(req ctlSendReq) {
 			cursorSeq = s.controlSeq()
 			cursorCaptured = true
 		}
-		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
-			executionErr = fmt.Errorf("input line %d: %w", index+1, err)
-			break
-		}
-	}
+	})
 
 	if err := finish(executionErr); err != nil {
 		s.printLocal(text.Red("[Error] " + err.Error()))
