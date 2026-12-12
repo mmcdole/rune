@@ -27,13 +27,13 @@ func (e *Engine) OnHTTPResult(id int, resp *HTTPResponse, errMsg string) {
 
 // registerHTTPFuncs registers rune._http.* primitives.
 //
-// Go assigns each request's id and performs it (off the session goroutine),
+// Go assigns callback ids and performs requests off the session goroutine,
 // delivering the outcome through Engine.OnHTTPResult; the Lua http module
 // (http.lua) owns the id -> callback mapping and all argument policy, so
 // callback state lives in exactly one place and dies with the VM on reload.
 func (e *Engine) registerHTTPFuncs() {
 	e.vm.RegisterModule("rune._http", map[string]script.GoFunc{
-		// rune._http.request({method, url, body?, headers?, timeout?}) -> id
+		// rune._http.request({method, url, body?, headers?, timeout?, has_callback})
 		"request": func(c *script.Call) error {
 			opts := c.Table(1)
 
@@ -58,9 +58,12 @@ func (e *Engine) registerHTTPFuncs() {
 				})
 			}
 
-			e.httpNextID++
-			e.host.HTTPRequest(e.httpNextID, req)
-			c.Return(e.httpNextID)
+			if opts.Field("has_callback").Bool() {
+				e.httpNextID++
+				req.CallbackID = e.httpNextID
+			}
+			e.host.HTTPRequest(req)
+			c.Return(req.CallbackID)
 			return nil
 		},
 	}, nil)

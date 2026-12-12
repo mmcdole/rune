@@ -93,12 +93,12 @@ type Host interface {
 	ProfileList() ([]string, error) // valid names on disk, sorted
 	ProfileDelete(name string) (removed bool, err error)
 
-	// HTTP: perform req off the session goroutine and deliver the
-	// outcome back on it via Engine.OnHTTPResult with the same id.
+	// HTTP: perform req off the session goroutine. For a nonzero CallbackID,
+	// deliver the outcome back on it via Engine.OnHTTPResult with that id.
 	// Engine assigns ids that never repeat across /reload, and the id ->
 	// callback mapping is Lua state (lua/core/http.lua), so a late result
 	// from an earlier VM matches no callback and is dropped there.
-	HTTPRequest(id int, req HTTPRequest)
+	HTTPRequest(req HTTPRequest)
 
 	// State
 	// Each notification marks one UI snapshot stale. The host republishes
@@ -112,11 +112,12 @@ type Host interface {
 // HTTPRequest describes one request handed to Host.HTTPRequest.
 // Timeout <= 0 means the host's default.
 type HTTPRequest struct {
-	Method  string
-	URL     string
-	Body    string
-	Headers map[string]string
-	Timeout time.Duration
+	CallbackID int // zero when the caller wants no result
+	Method     string
+	URL        string
+	Body       string
+	Headers    map[string]string
+	Timeout    time.Duration
 }
 
 // HTTPResponse is a completed request's result, delivered back to Lua

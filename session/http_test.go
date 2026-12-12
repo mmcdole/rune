@@ -48,6 +48,39 @@ func TestHTTPRoundTrip(t *testing.T) {
 	`)
 }
 
+func TestHTTPWithoutCallbackSkipsDelivery(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	received := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		received <- string(body)
+		_, _ = w.Write([]byte("unused"))
+	}))
+	defer srv.Close()
+
+	assertSessionLua(t, s.engine, `
+		rune.http.post("`+srv.URL+`", "ping")
+		rune.http.get("unsupported://example/")
+	`)
+	s.backgroundWork.Wait()
+	select {
+	case body := <-received:
+		if body != "ping" {
+			t.Fatalf("request body = %q", body)
+		}
+	default:
+		t.Fatal("POST did not reach the server")
+	}
+	select {
+	case event := <-s.internalEvents:
+		t.Fatalf("unexpected completion without a callback: %T", event)
+	default:
+	}
+}
+
 func TestHTTPRequestFailureReachesCallback(t *testing.T) {
 	s, _, _ := newTestSession(t)
 
