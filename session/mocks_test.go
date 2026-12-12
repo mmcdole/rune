@@ -345,7 +345,7 @@ func cleanupTestSession(t testing.TB, s *Session) {
 		s.backgroundWork.Wait()
 		s.engine.Close()
 		s.timer.Stop()
-		s.logStop()
+		s.log.Stop()
 	})
 }
 

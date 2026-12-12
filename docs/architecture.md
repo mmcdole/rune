@@ -124,7 +124,7 @@ silently losing typed input.
 A wrapper around the scripting seam in `script/`, which the Lunar backend
 implements by default and the LuaJIT backend implements under `-tags luajit`.
 
-- **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) delegating to domain files (`connection.go`, `presentation.go`, `store.go`, `log.go`, `http.go`, `session.go`). Tests substitute a mock Host.
+- **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) that delegates to Session and its storage services. Tests substitute a mock Host.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
 - **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/submission.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
@@ -414,6 +414,7 @@ from before a reload matches no callback in the rebuilt VM.
 - `input/`: Input submission types and cursor conversions
 - `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/core.go`); a file loads after everything it uses at load time.
 - `network/`: TCP and Telnet logic
+- `storage/` owns the active log, profile files, and durable store. Store edits become visible only after atomic replacement succeeds. A failed read or failed corrupt-file backup disables writes until restart. The update cache shares the JSON file writer.
 - `session/`: Main application controller (exposes `lua.Host` via `session/host.go`)
 - `text/`: Line type, ANSI stripper, degraded-path colors
 - `timer/`: Timer scheduling service

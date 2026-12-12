@@ -87,7 +87,7 @@ func TestInputHookEchoesWithInputEcho(t *testing.T) {
 	if len(printed) != 1 || runetext.StripANSI(printed[0]) != "> twice" {
 		t.Fatalf("echo = %q, want one \"> twice\"", printed)
 	}
-	s.logStop()
+	s.log.Stop()
 	data, err := os.ReadFile(logPath)
 	if err != nil {
 		t.Fatal(err)

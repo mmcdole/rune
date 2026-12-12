@@ -27,7 +27,7 @@ func bootSessionWithUpdate(t *testing.T, cfg Config, policy updatePolicy) (*Sess
 		s.backgroundWork.Wait()
 		s.engine.Close()
 		s.timer.Stop()
-		s.logStop()
+		s.log.Stop()
 	})
 	if err := s.startup(); err != nil {
 		t.Fatalf("startup: %v", err)

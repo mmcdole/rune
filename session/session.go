@@ -3,7 +3,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/network"
+	"github.com/mmcdole/rune/storage"
 	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/timer"
 	"github.com/mmcdole/rune/ui"
@@ -92,11 +92,10 @@ type Session struct {
 	activeBatch *eventBatchState
 
 	// Durable state and active log
-	store          map[string]json.RawMessage
-	storePath      string
-	storeLoadErr   error // corrupt/unreadable store.json, reported at boot
-	logFile        *os.File
-	logPath        string
+	store          *storage.Store
+	profiles       *storage.Profiles
+	log            *storage.Log
+	storeLoadErr   error // diagnostic reported once, even across reloads
 	updateCheckRan bool
 	update         updatePolicy
 
@@ -160,8 +159,10 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 	}
 	s.protocol = network.NewProtocol(0, 0)
 
+	s.store, s.storeLoadErr = storage.OpenStore(cfg.ConfigDir)
+	s.log = storage.NewLog(cfg.StateDir)
+	s.profiles = storage.NewProfiles(cfg.StateDir)
 	s.engine = lua.NewEngine(luaHost{s})
-	s.loadStore()
 
 	return s
 }
@@ -186,7 +187,7 @@ func (s *Session) Run(ctx context.Context) error {
 		s.backgroundWork.Wait()
 		s.engine.Close()
 		s.timer.Stop()
-		s.logStop()
+		s.log.Stop()
 		s.ui.Quit()
 	}()
 
