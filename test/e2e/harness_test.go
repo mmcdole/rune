@@ -329,7 +329,7 @@ func newClient(t *testing.T, initLua string) *client {
 // connected, which is causally after both.
 func (c *client) connect() {
 	c.t.Helper()
-	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("/connect " + c.mud.addr())}
+	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("/connect " + c.mud.addr()), Rev: c.ui.appliedInputRev()}
 	c.mud.accept()
 	c.waitFor("the client to report the connection", func() bool {
 		return c.ui.printedContains("Connected to")
@@ -367,7 +367,7 @@ func deadAddr(t *testing.T) string {
 // connectRefused types /connect at an address that refuses the dial.
 func (c *client) connectRefused() {
 	c.t.Helper()
-	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("/connect " + deadAddr(c.t))}
+	c.ui.events <- ui.InputSubmittedMsg{Submission: input.Command("/connect " + deadAddr(c.t)), Rev: c.ui.appliedInputRev()}
 }
 
 // waitFor polls cond until it holds or the deadline passes.

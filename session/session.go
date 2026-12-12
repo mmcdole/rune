@@ -80,7 +80,9 @@ type Session struct {
 	// Input and history
 	currentInput   string // Tracked so Lua can query via rune.input.get()
 	currentCursor  int    // Zero-based UTF-8 byte offset exposed to Lua
-	inputRev       uint64 // Latest draft edit sent to the UI; see ui.InputChangedMsg
+	inputRev       uint64 // last Session edit, including cursor moves
+	inputTextRev   uint64 // last Session text replacement
+	pushedCursor   int    // rune position sent to the editor by setInputCursor
 	historyEntries []input.Submission
 
 	// Inbound text and its display lifecycle.
@@ -399,14 +401,9 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 	case ui.PickerSelectMsg:
 		s.engine.OnPickerResult(event.CallbackID, event.Value, event.Accepted)
 	case ui.InputChangedMsg:
-		// A report from before the UI applied our latest edit describes text
-		// that edit replaces. Keeping it would undo the edit in the mirror.
-		if event.Rev != s.inputRev {
-			return
+		if s.applyUIDraft(event.Rev, event.Text, input.RuneCursorToByte(event.Text, event.Cursor)) {
+			s.engine.NotifyDraftChanged(event.Text)
 		}
-		s.currentInput = event.Text
-		s.currentCursor = input.RuneCursorToByte(event.Text, event.Cursor)
-		s.engine.NotifyDraftChanged(event.Text)
 	case ui.CursorMovedMsg:
 		if event.Rev != s.inputRev {
 			return
@@ -446,12 +443,28 @@ func (s *Session) handleBarTick() {
 	s.barsDirty = true
 }
 
+// applyUIDraft mirrors a UI edit unless Session has since replaced the text.
+// A cursor-only push still applies to the incoming text. Use the same rune
+// position the editor received, even if the byte offset changes.
+func (s *Session) applyUIDraft(rev uint64, text string, cursor int) bool {
+	if rev < s.inputTextRev {
+		return false
+	}
+	if rev < s.inputRev {
+		cursor = input.RuneCursorToByte(text, s.pushedCursor)
+	}
+	s.currentInput = text
+	s.currentCursor = cursor
+	return true
+}
+
 // setInput applies an ordinary edit unless history supplies an explicit mode.
 // Even equal text can reset the cursor or change the mode.
 func (s *Session) setInput(text string, mode *input.SubmissionMode) {
 	text = input.NormalizeDraftText(text)
 	changed := text != s.currentInput
 	s.inputRev++
+	s.inputTextRev = s.inputRev
 	s.currentInput = text
 	s.currentCursor = len(text)
 	if mode == nil {
@@ -471,7 +484,8 @@ func (s *Session) setInputCursor(pos int) {
 	pos = input.ClampByteCursor(s.currentInput, pos)
 	s.currentCursor = pos
 	s.inputRev++
-	s.ui.SetInputCursor(input.ByteCursorToRune(s.currentInput, pos), s.inputRev)
+	s.pushedCursor = input.ByteCursorToRune(s.currentInput, pos)
+	s.ui.SetInputCursor(s.pushedCursor, s.inputRev)
 }
 
 // postInternalEvent returns false instead of stranding a producer after its

@@ -15,6 +15,7 @@ type UIEvent interface {
 type InputSubmittedMsg struct {
 	Submission input.Submission
 	NextDraft  string // editable text after submit; cursor is at its end
+	Rev        uint64 // revision applied by the UI when Enter was pressed
 }
 
 func (InputSubmittedMsg) uiEvent() {}
@@ -60,9 +61,9 @@ func (SearchStateChangedMsg) uiEvent() {}
 
 // InputChangedMsg notifies Session of input content changes. Cursor is a
 // zero-based rune offset from the input widget. Rev, here and in the other
-// draft reports, is the latest Session edit the UI had applied; Session
-// ignores reports made before the UI saw its newest edit, since that edit
-// replaces them.
+// draft reports, is the latest Session edit the UI had applied. A newer
+// text replacement supersedes the whole report. A newer cursor move
+// supersedes only its position.
 type InputChangedMsg struct {
 	Text   string
 	Cursor int

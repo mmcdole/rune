@@ -120,19 +120,26 @@ func TestFullUIEventQueueRejectsSubmissionWithoutLosingDraft(t *testing.T) {
 	}
 }
 
-func TestFullUIEventQueueReportsDroppedOrdinaryEvent(t *testing.T) {
-	events := make(chan ui.UIEvent, 1)
-	events <- ui.InputChangedMsg{Text: "queued", Cursor: 6}
-	m := newModel(events)
-
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = next.(*model)
-
-	if got := m.output.scrollback.len(); got != 1 {
-		t.Fatalf("warning rows = %d, want exactly one", got)
-	}
-	if warning := runetext.StripANSI(m.output.scrollback.at(0)); !strings.Contains(warning, "UI event dropped - engine lagging") {
-		t.Fatalf("warning = %q", warning)
+func TestActionsFollowPendingWindowState(t *testing.T) {
+	for _, action := range []ui.UIEvent{ui.ExecuteBindMsg("tab"), ui.OpenEditorMsg{}, ui.InputSubmittedMsg{}} {
+		events := make(chan ui.UIEvent, 2)
+		m := newModel(events)
+		m.renderInterval = defaultRenderInterval
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+		if len(events) != 2 {
+			t.Fatal("resize waited for render tick")
+		}
+		<-events
+		<-events
+		if !m.postInput(action) || len(events) != 2 {
+			t.Fatalf("expected both resize and %T", action)
+		}
+		first, second := <-events, <-events
+		if first != (ui.WindowSizeChangedMsg{Width: 100, Height: 24}) || second != action {
+			t.Fatalf("got %#v then %#v, want latest resize then %T", first, second, action)
+		}
 	}
 }
 
@@ -383,4 +390,156 @@ func TestPasteToggleSubmitsCommandLines(t *testing.T) {
 		}
 	}
 	t.Fatal("multiline command was not submitted")
+}
+
+func TestDraftReportsEachEditWhenQueueHasRoom(t *testing.T) {
+	events := make(chan ui.UIEvent, 3)
+	m := newModel(events)
+	m.renderInterval = defaultRenderInterval
+	for _, letter := range []string{"a", "b", "c"} {
+		m.Update(tea.PasteMsg{Content: letter})
+	}
+	for i, want := range []string{"a", "ab", "abc"} {
+		if len(events) == 0 {
+			t.Fatalf("missing edit %q", want)
+		}
+		if got := <-events; got != (ui.InputChangedMsg{Text: want, Cursor: i + 1}) {
+			t.Fatalf("got %#v, want %q", got, want)
+		}
+	}
+}
+
+// Fill the queue with a resize and the first edit, leaving "a" in the editor.
+func blockedDraft(t *testing.T) (*model, chan ui.UIEvent) {
+	t.Helper()
+	events := make(chan ui.UIEvent, 2)
+	m := newModel(events)
+	m.renderInterval = defaultRenderInterval
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(tea.PasteMsg{Content: "a"})
+	if len(events) != cap(events) {
+		t.Fatal("expected initial resize and draft report")
+	}
+	return m, events
+}
+
+func TestPendingTextSurvivesCursorMoveBeforeBind(t *testing.T) {
+	m, events := blockedDraft(t)
+	m.Update(tea.PasteMsg{Content: "b"})
+	m.Update(tea.PasteMsg{Content: "界"})
+	m.Update(keyPress(tea.KeyLeft))
+	<-events
+	<-events
+
+	m.postInput(ui.ExecuteBindMsg("tab"))
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want draft and bind", len(events))
+	}
+	edit, bind := <-events, <-events
+	if edit != (ui.InputChangedMsg{Text: "ab界", Cursor: 2}) || bind != ui.ExecuteBindMsg("tab") {
+		t.Fatalf("got %#v then %#v", edit, bind)
+	}
+}
+
+func TestPendingCursorRetriesWithoutText(t *testing.T) {
+	m, events := blockedDraft(t)
+	m.Update(keyPress(tea.KeyLeft))
+	<-events
+	<-events
+	m.Update(printLineMsg("unrelated"))
+	if len(events) != 0 {
+		t.Fatal("output retried cursor before tick")
+	}
+	m.Update(renderTick{})
+	if len(events) != 1 || <-events != (ui.CursorMovedMsg{Cursor: 0}) {
+		t.Fatal("expected only a cursor move")
+	}
+}
+
+func TestSessionEditSupersedesPendingDraft(t *testing.T) {
+	for _, msg := range []tea.Msg{
+		setInputMsg{text: "script", rev: 1},
+		setInputSubmissionMsg{submission: input.Command("history"), rev: 1},
+	} {
+		m, events := blockedDraft(t)
+		m.Update(tea.PasteMsg{Content: "b"})
+		m.Update(msg)
+		<-events
+		<-events
+		m.Update(renderTick{})
+		if len(events) != 0 {
+			t.Fatalf("%T left an obsolete report queued", msg)
+		}
+	}
+}
+
+func TestSessionCursorMovePreservesOnlyPendingText(t *testing.T) {
+	for _, textChanged := range []bool{true, false} {
+		m, events := blockedDraft(t)
+		if textChanged {
+			m.Update(tea.PasteMsg{Content: "b"})
+		} else {
+			m.Update(keyPress(tea.KeyLeft))
+		}
+		m.Update(setInputCursorMsg{pos: 1, rev: 1})
+		<-events
+		<-events
+		m.Update(renderTick{})
+		if textChanged {
+			if len(events) != 1 || <-events != (ui.InputChangedMsg{Text: "ab", Cursor: 1, Rev: 1}) {
+				t.Fatal("missing text with Session cursor and revision")
+			}
+		} else if len(events) != 0 {
+			t.Fatal("replayed a superseded cursor move")
+		}
+	}
+}
+
+func TestSubmitWaitsForPendingDraft(t *testing.T) {
+	m, events := blockedDraft(t)
+	m.Update(tea.PasteMsg{Content: "b"})
+	<-events // room for the edit alone
+	m.Update(keyPress(tea.KeyEnter))
+	if m.input.value() != "ab" {
+		t.Fatal("rejected submission lost the draft")
+	}
+	<-events
+	if len(events) != 1 || <-events != (ui.InputChangedMsg{Text: "ab", Cursor: 2}) {
+		t.Fatal("submission overtook the edit")
+	}
+	m.Update(keyPress(tea.KeyEnter))
+	if m.input.value() != "" || len(events) != 1 || <-events != (ui.InputSubmittedMsg{Submission: input.Command("ab")}) {
+		t.Fatal("retry did not deliver the submission exactly once")
+	}
+}
+
+func TestBlockedDraftRetryDoesNotAllocate(t *testing.T) {
+	m, _ := blockedDraft(t)
+	m.Update(tea.PasteMsg{Content: strings.Repeat("x", 4096)})
+	if allocs := testing.AllocsPerRun(100, func() { m.reportDraft() }); allocs != 0 {
+		t.Fatalf("blocked draft retry allocated %v times", allocs)
+	}
+}
+
+func TestDraftWaitsForSearchClose(t *testing.T) {
+	ch := make(chan ui.UIEvent, 1)
+	m := newModel(ch)
+	m.renderInterval = defaultRenderInterval
+	m.Update(ui.SearchOptions{})
+	if len(ch) != 1 {
+		t.Fatal("search not opened")
+	}
+	m.Update(keyPress(tea.KeyEsc))
+	<-ch
+	m.Update(tea.PasteMsg{Content: "look"})
+	if len(ch) != 1 {
+		t.Fatal("no event")
+	}
+	if got := <-ch; got != ui.SearchStateChangedMsg(false) {
+		t.Errorf("edit overtook search close: %#v", got)
+	}
+	m.Update(renderTick{})
+	if len(ch) != 1 || <-ch != (ui.InputChangedMsg{Text: "look", Cursor: 4}) {
+		t.Fatal("missing draft after search close")
+	}
 }
