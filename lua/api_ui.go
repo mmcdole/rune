@@ -126,8 +126,13 @@ func (e *Engine) registerUIFuncs() {
 			matchDesc := opts.Field("match_description").Truthy()
 			dismissOnSpace := opts.Field("dismiss_on_space").Truthy()
 
-			items := opts.Field("items").Table()
-			if items == nil {
+			source := opts.Field("items")
+			var items []ui.PickerItem
+			if provider, ok := source.Payload().(pickerSource); ok {
+				items = provider.pickerItems()
+			} else if table := source.Table(); table != nil {
+				items = parsePickerItems(table)
+			} else {
 				return c.Errorf("picker: items must be a table")
 			}
 
@@ -135,7 +140,7 @@ func (e *Engine) registerUIFuncs() {
 			callbackID := e.pickerNextID
 			e.host.ShowPicker(ui.PickerOptions{
 				Title:          title,
-				Items:          parsePickerItems(items),
+				Items:          items,
 				CallbackID:     callbackID,
 				Inline:         inline,
 				MatchDesc:      matchDesc,
@@ -222,6 +227,12 @@ func (e *Engine) registerPaneFuncs() {
 		"scroll_to_top":    e.paneScroll("scroll_to_top", ui.PaneScrollToTop, false),
 		"scroll_to_bottom": e.paneScroll("scroll_to_bottom", ui.PaneScrollToBottom, false),
 	}, nil)
+}
+
+// pickerSource lets Go-backed snapshots supply rows without a round trip
+// through Lua tables. Script-defined pickers still supply a table.
+type pickerSource interface {
+	pickerItems() []ui.PickerItem
 }
 
 // parsePickerItems parses a script table into []ui.PickerItem.

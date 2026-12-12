@@ -574,3 +574,19 @@ func assertHistory(t *testing.T, host *MockHost, want ...string) {
 		}
 	}
 }
+
+func TestBangSearchesPhysicalLines(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	host.History = []input.Submission{
+		input.Command("kill old"),
+		input.Command("kill first\r\n  kill second  \rkill staged;!k\nlook"),
+		input.Command("say kill"),
+		input.Verbatim("kill verbatim"),
+	}
+	line, keep := processTestLine(engine, input.Line{Text: "!kill;!;!look", Mode: input.ModeCommand})
+	if !keep || line.Text != "  kill second  ;say kill;look" {
+		t.Fatalf("expanded to %q, keep=%v", line.Text, keep)
+	}
+}

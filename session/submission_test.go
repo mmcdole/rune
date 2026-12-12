@@ -671,6 +671,31 @@ func TestHistoryDedupAndTrim(t *testing.T) {
 	}
 }
 
+func TestHistorySnapshotSurvivesTrim(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	host := luaHost{s}
+	// Leave room for the first append to trim without reallocating.
+	s.historyEntries = make([]input.Submission, 0, historyLimit+1)
+	s.addHistorySubmission(input.Verbatim("original"))
+	for i := 1; i < historyLimit; i++ {
+		host.HistoryAdd(fmt.Sprintf("cmd-%d", i))
+	}
+	snapshot := host.HistoryEntries()
+	want := slices.Clone(snapshot)
+	host.HistoryAdd("first trim")
+	afterTrim := host.HistoryEntries()
+	host.HistoryAdd("second trim")
+	if !slices.Equal(snapshot, want) {
+		t.Fatal("trimming changed a retained history snapshot")
+	}
+	if afterTrim[0] != want[1] || afterTrim[historyLimit-1] != input.Command("first trim") {
+		t.Fatal("later append changed the first trimmed snapshot")
+	}
+	if got := host.HistoryEntries(); got[0] != want[2] || got[historyLimit-1] != input.Command("second trim") {
+		t.Fatal("live history failed to advance")
+	}
+}
+
 func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	host := luaHost{s}

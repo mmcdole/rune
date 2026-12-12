@@ -2,11 +2,13 @@ package lua
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/text"
+	"github.com/mmcdole/rune/ui"
 )
 
 // ProcessSubmittedLine expands history and runs input hooks for one submitted
@@ -143,19 +145,55 @@ func (e *Engine) registerInputFuncs() {
 	}, nil)
 }
 
+// historySnapshot keeps picker positions stable even if the host records
+// more submissions before selection. Position 1 is newest, as in history.find.
+type historySnapshot []input.Submission
+
+func (h historySnapshot) pickerItems() []ui.PickerItem {
+	items := make([]ui.PickerItem, len(h))
+	for i := range items {
+		entry := h[len(h)-1-i]
+		items[i] = ui.PickerItem{Text: entry.Text, Value: strconv.Itoa(i + 1)}
+		if entry.Mode == input.ModeVerbatim {
+			items[i].Description = "verbatim"
+		}
+	}
+	return items
+}
+
 // registerHistoryFuncs registers rune._history.* primitives.
 // The public rune.history API is defined in Lua (history.lua).
 func (e *Engine) registerHistoryFuncs() {
-	e.vm.RegisterModule("rune._history", map[string]script.GoFunc{
-		// rune._history.entries() - Returns structured history, oldest first.
-		// Mode is a stable string so Lua does not depend on Go enum values.
-		"entries": func(c *script.Call) error {
-			history := e.host.HistoryEntries()
-			entries := make([]any, len(history))
-			for i, entry := range history {
-				entries[i] = map[string]any{"text": entry.Text, "mode": entry.Mode.String()}
+	e.vm.RegisterType("HistorySnapshot", map[string]script.GoFunc{
+		"at": func(c *script.Call) error {
+			h, ok := c.Payload(1).(historySnapshot)
+			if !ok {
+				return c.Errorf("history snapshot expected")
 			}
-			c.Return(script.Tree{V: entries})
+			pos := c.Int(2)
+			if pos >= 1 && pos <= len(h) {
+				entry := h[len(h)-pos]
+				c.Return(entry.Text, entry.Mode.String())
+			}
+			return nil
+		},
+	})
+
+	e.vm.RegisterModule("rune._history", map[string]script.GoFunc{
+		// Public history exposes only the text of each submission, oldest first.
+		"get": func(c *script.Call) error {
+			history := e.host.HistoryEntries()
+			texts := make([]any, len(history))
+			for i, entry := range history {
+				texts[i] = entry.Text
+			}
+			c.Return(script.Tree{V: texts})
+			return nil
+		},
+
+		"snapshot": func(c *script.Call) error {
+			h := historySnapshot(e.host.HistoryEntries())
+			c.Return(script.Obj{Type: "HistorySnapshot", Payload: h})
 			return nil
 		},
 
@@ -175,6 +213,22 @@ func (e *Engine) registerHistoryFuncs() {
 				if strings.HasPrefix(entry.Text, prefix) {
 					c.Return(pos, entry.Text, entry.Mode.String())
 					return nil
+				}
+			}
+			return nil
+		},
+
+		// Expansion may match a later line or skip leading whitespace.
+		// Only rule out impossible blocks here. Lua checks the actual prefix
+		// and command syntax before replaying a physical line.
+		"candidate": func(c *script.Call) error {
+			prefix, from := c.Str(1), c.Int(2)
+			history := e.host.HistoryEntries()
+			for pos := from; pos >= 1 && pos <= len(history); pos++ {
+				entry := history[len(history)-pos]
+				if entry.Mode == input.ModeCommand && strings.Contains(entry.Text, prefix) {
+					c.Return(pos, entry.Text)
+					break
 				}
 			}
 			return nil

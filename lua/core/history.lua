@@ -17,15 +17,7 @@
 rune.history = {}
 
 -- Return history text oldest-first, including multiline and Verbatim entries.
--- Mode metadata stays in Go; this public API returns only the text.
-function rune.history.get()
-    local entries = rune._history.entries()
-    local history = {}
-    for i, entry in ipairs(entries) do
-        history[i] = entry.text
-    end
-    return history
-end
+rune.history.get = rune._history.get
 
 -- Record Command-mode text without sending it or running input processing.
 -- Go validates the text and applies the normal history storage rules.
@@ -105,30 +97,19 @@ rune.bind("down", history_down)
 -- lets an entry chosen from the picker continue naturally with Up/Down and
 -- return to the draft that was present before the picker opened.
 rune.bind("ctrl+r", function()
-    local history = rune._history.entries()
+    local history = rune._history.snapshot()
     local saved_draft = rune.input.get()
-
-    -- Reverse history for display (newest first).
-    local items = {}
-    for i = #history, 1, -1 do
-        local entry = history[i]
-        items[#items + 1] = {
-            text = entry.text,
-            desc = entry.mode == "verbatim" and "verbatim" or "",
-            value = tostring(i),
-        }
-    end
-
     rune.ui.picker.show({
         title = "History",
-        items = items,
+        items = history,
         on_select = function(value)
-            local history_index = tonumber(value)
-            local entry = history[history_index]
-            if entry then
-                index = #history - history_index + 1
+            local pos = tonumber(value)
+            if not pos then return end
+            local text, mode = history:at(pos)
+            if text then
+                index = pos
                 draft = saved_draft
-                rune._input.restore(entry.text, entry.mode)
+                rune._input.restore(text, mode)
             end
         end
     })

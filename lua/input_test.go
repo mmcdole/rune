@@ -146,18 +146,29 @@ func TestHistoryNavigationRestoresSubmissionMode(t *testing.T) {
 func TestHistoryPublicAndInternalAPIs(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
+	if err := engine.DoString("empty_history", `assert(#rune.history.get() == 0)`); err != nil {
+		t.Fatal(err)
+	}
 	host.History = []input.Submission{
 		input.Command("north"),
 		input.Verbatim("say hi;look"),
+		input.Command("north\nlook"),
+		input.Verbatim("north"),
 	}
 
 	script := `
+		assert(select("#", rune.history.get()) == 1)
 		local public = rune.history.get()
-		assert(#public == 2 and public[1] == "north" and public[2] == "say hi;look")
-		local entries = rune._history.entries()
-		assert(#entries == 2)
-		assert(entries[1].text == "north" and entries[1].mode == "command")
-		assert(entries[2].text == "say hi;look" and entries[2].mode == "verbatim")
+		assert(#public == 4 and public[1] == "north" and public[2] == "say hi;look")
+		assert(public[3] == "north\nlook" and public[4] == "north")
+		public[1] = "changed"
+		assert(rune.history.get()[1] == "north")
+		local snapshot = rune._history.snapshot()
+		local text, mode = snapshot:at(1)
+		assert(text == "north" and mode == "verbatim")
+		text, mode = snapshot:at(4)
+		assert(text == "north" and mode == "command")
+		assert(snapshot:at(0) == nil and snapshot:at(5) == nil)
 	`
 	if err := engine.DoString("history_apis", script); err != nil {
 		t.Fatal(err)
@@ -179,6 +190,60 @@ func TestHistoryAddRejectsTerminalControls(t *testing.T) {
 	if got, want := host.History, []input.Submission{input.Command("north")}; !slices.Equal(got, want) {
 		t.Fatalf("history after rejected command = %+v, want %+v", got, want)
 	}
+}
+
+func TestHistoryPickerKeepsSnapshotAndPosition(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.InputSet("sa")
+	host.History = []input.Submission{input.Command("same"), input.Verbatim("same")}
+
+	engine.HandleKeyBind("ctrl+r")
+	picker := host.PickerCalls[0]
+	if picker.Items[0].Description != "verbatim" || picker.Items[1].Description != "" {
+		t.Fatalf("picker lost modes: %+v", picker.Items)
+	}
+	engine.OnPickerResult(picker.CallbackID, picker.Items[1].Value, true)
+	assertInputMode(t, host, input.ModeCommand)
+	assertInput(t, host, "same")
+	engine.HandleKeyBind("down")
+	assertInputMode(t, host, input.ModeVerbatim)
+	engine.HandleKeyBind("down")
+	assertInput(t, host, "sa")
+
+	engine.HandleKeyBind("ctrl+r")
+	picker = host.PickerCalls[1]
+	host.History = []input.Submission{input.Command("changed")}
+	engine.OnPickerResult(picker.CallbackID, picker.Items[0].Value, true)
+	assertInput(t, host, "same")
+	assertInputMode(t, host, input.ModeVerbatim)
+}
+
+func TestHistoryPickerCancellationAndReload(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.InputSet("draft")
+	host.History = []input.Submission{input.Verbatim("old")}
+	engine.HandleKeyBind("ctrl+r")
+	cancelled := host.PickerCalls[0]
+	engine.OnPickerResult(cancelled.CallbackID, "", false)
+	engine.OnPickerResult(cancelled.CallbackID, cancelled.Items[0].Value, true)
+	assertInput(t, host, "draft")
+
+	engine.HandleKeyBind("ctrl+r")
+	stale := host.PickerCalls[1]
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	loadTestCoreScripts(t, engine)
+	host.History = []input.Submission{input.Command("new")}
+	engine.HandleKeyBind("ctrl+r")
+	current := host.PickerCalls[2]
+	engine.OnPickerResult(stale.CallbackID, stale.Items[0].Value, true)
+	assertInput(t, host, "draft")
+	engine.OnPickerResult(current.CallbackID, current.Items[0].Value, true)
+	assertInput(t, host, "new")
+	assertInputMode(t, host, input.ModeCommand)
 }
 
 func TestHistoryPickerRestoresVerbatimMode(t *testing.T) {
