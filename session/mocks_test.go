@@ -433,7 +433,7 @@ func assertSessionLua(t *testing.T, engine *lua.Engine, code string) {
 }
 
 func submitTestSubmission(s *Session, submission input.Submission) {
-	s.handleUIEvent(ui.InputSubmittedMsg{Submission: submission})
+	s.handleUIEvent(ui.InputSubmittedMsg{Submission: submission, Rev: s.inputRev})
 }
 
 // awaitInternalEvent handles one asynchronous result exactly as the Session

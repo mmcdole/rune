@@ -22,6 +22,7 @@ const (
 // stays here; Session delivery and output navigation stay with the host.
 type inputHost interface {
 	notifySession(ui.UIEvent)
+	draftChanged(draftChange)
 	submit(ui.InputSubmittedMsg) bool
 	handleScrollKey(tea.KeyPressMsg) bool
 	openSearch() searchScope

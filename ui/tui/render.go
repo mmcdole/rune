@@ -23,12 +23,12 @@ const flushFPS = 120
 
 // renderTick ends a throttle window. The first change after idle renders
 // immediately; changes inside the window are drawn together at its end.
-// At most one tick is outstanding, including retries of rejected scroll
+// At most one tick is outstanding, including retries of rejected state
 // reports. Bubble Tea owns the separate terminal flush clock.
 type renderTick struct{}
 
 // renderIfDue draws pending changes and reports the resulting scroll state.
-// Reporting stays behind the throttle so it cannot run ahead of the screen.
+// Scroll reporting stays behind the throttle so it cannot run ahead of the screen.
 // A rejected report keeps the timer alive without requiring another redraw.
 // With a zero interval, a failed report waits for the next Update instead.
 func (m *model) renderIfDue() tea.Cmd {
@@ -40,7 +40,7 @@ func (m *model) renderIfDue() tea.Cmd {
 		m.render()
 		m.dirty = false
 	}
-	reported := m.reportScrollState()
+	reported := m.reportState() && m.reportDraft() && m.reportScrollState()
 	if m.renderInterval <= 0 || (!rendered && reported) {
 		return nil
 	}

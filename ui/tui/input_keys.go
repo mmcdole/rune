@@ -51,7 +51,7 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 			}
 			i.historyRecall = false
 			i.reset()
-			i.reportChanged()
+			i.reportDraftChange(draftTextChanged)
 		default:
 			oldText, oldCursor := i.value(), i.cursor()
 			i.historyRecall = false
@@ -240,7 +240,7 @@ func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
 			i.setValue(item.Value + " ")
 			// Report the completed text before the selection fires so
 			// the session's input state is fresh inside the callback.
-			i.reportChanged()
+			i.reportDraftChange(draftTextChanged)
 			i.closePicker(true, item.Value)
 		} else {
 			i.closePicker(false, "")
@@ -378,7 +378,7 @@ func (i *inputField) submitInput() {
 	}
 	// Hand off the text and its following draft together. If Session cannot
 	// accept them, leave the draft editor untouched so the user can try again.
-	if i.host == nil || !i.host.submit(ui.InputSubmittedMsg{Submission: submission, NextDraft: nextDraft}) {
+	if i.host == nil || !i.host.submit(ui.InputSubmittedMsg{Submission: submission, NextDraft: nextDraft, Rev: i.rev}) {
 		return
 	}
 	i.historyRecall = false
@@ -463,16 +463,24 @@ func (i *inputField) reportInputUpdate(oldValue string, oldCursor int) bool {
 	newValue := i.value()
 	newCursor := i.cursor()
 	if newValue != oldValue {
-		i.reportChanged()
+		i.reportDraftChange(draftTextChanged)
 		return true
 	}
 	if newCursor != oldCursor {
-		i.notify(ui.CursorMovedMsg{Cursor: newCursor, Rev: i.rev})
+		i.reportDraftChange(draftCursorChanged)
 	}
 	return false
 }
 
-// reportChanged reports a user edit, which runs Session's draft observers.
-func (i *inputField) reportChanged() {
-	i.notify(ui.InputChangedMsg{Text: i.value(), Cursor: i.cursor(), Rev: i.rev})
+func (i *inputField) reportDraftChange(change draftChange) {
+	if i.host != nil {
+		i.host.draftChanged(change)
+	}
+}
+
+func (i *inputField) draftEvent(change draftChange) ui.UIEvent {
+	if change == draftTextChanged {
+		return ui.InputChangedMsg{Text: i.value(), Cursor: i.cursor(), Rev: i.rev}
+	}
+	return ui.CursorMovedMsg{Cursor: i.cursor(), Rev: i.rev}
 }

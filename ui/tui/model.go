@@ -32,6 +32,15 @@ type searchViewState struct {
 	restore         bool
 }
 
+// Text reports include the cursor, so they supersede cursor-only reports.
+type draftChange uint8
+
+const (
+	draftUnchanged draftChange = iota
+	draftCursorChanged
+	draftTextChanged
+)
+
 // model is the main Bubble Tea model for the TUI. It routes messages
 // between the session and the widgets; input-mode policy lives in
 // inputField; layout planning and canvas rendering are separate.
@@ -67,10 +76,12 @@ type model struct {
 	needsClear  bool // layout changed; erase uncovered cells on the next render
 	borderCells map[string]*uv.Cell
 
-	// Last scroll state the Session queue accepted; see reportScrollState.
-	// The zero value is live, which is also Session's starting state, so an
-	// untouched output window reports nothing.
+	// Last values accepted by Session. A full queue leaves them unchanged
+	// so the next tick retries with the latest state.
+	reportedSize   ui.WindowSizeChangedMsg
+	reportedSearch bool
 	reportedScroll ui.ScrollStateChangedMsg
+	pendingDraft   draftChange
 
 	// State
 	width        int
@@ -118,8 +129,17 @@ func (m *model) Init() tea.Cmd {
 // so the window still bounds rendering under a server flood.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	beforeInput := m.input.layoutState()
+	beforeSize := m.windowSize()
+	wasSearching := beforeInput.mode == modeSearch
 	beforeOutput := m.output.scrollback.appended
 	render, layout := m.dispatch(msg)
+
+	// New state goes out immediately even between frames. Only the render
+	// tick retries unchanged state during a flood of unrelated messages.
+	searching := m.input.mode == modeSearch
+	if m.throttled && (beforeSize != m.windowSize() || wasSearching != searching) {
+		m.reportState()
+	}
 	if !layout && (m.input.layoutState() != beforeInput ||
 		(m.output.scrollback.appended != beforeOutput && m.layoutPlan.autoPanes[ui.OutputPaneName])) {
 		layout = true
@@ -175,10 +195,9 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.initialized = true
-		m.notifySession(ui.WindowSizeChangedMsg{Width: msg.Width, Height: msg.Height})
 		return true, true
 	case renderTick:
-		// Allow pending pixels and scroll reports through. The scheduler
+		// Allow pending pixels and state reports through. The scheduler
 		// ends the tick chain when neither needs more work.
 		m.throttled = false
 		return false, false
@@ -244,15 +263,22 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 		m.input.showSearch(msg)
 		return true, false
 	case setInputMsg:
+		m.pendingDraft = draftUnchanged
 		m.input.setText(msg.text, msg.rev)
 		return true, false
 	case setInputSubmissionMsg:
+		m.pendingDraft = draftUnchanged
 		m.input.setSubmission(msg.submission, msg.rev)
 		return true, false
 
 	// Input primitives (from Lua)
 	case setInputCursorMsg:
+		// A cursor push supersedes only a pending move. Unsent text still
+		// needs to reach Session with this new cursor and revision.
 		m.input.setCursor(msg.pos, msg.rev)
+		if m.pendingDraft == draftCursorChanged {
+			m.pendingDraft = draftUnchanged
+		}
 		return true, false
 
 	// Clipboard (from Lua). OSC 52 asks the terminal emulator to set
@@ -317,7 +343,6 @@ func (m *model) dropOutputSearch(name string) {
 	}
 	if m.input.mode == modeSearch {
 		m.input.hideSearch()
-		m.notifySession(ui.SearchStateChangedMsg(false))
 	}
 	m.searchView = searchViewState{}
 }
@@ -399,6 +424,44 @@ func (m *model) showWarning(message string) {
 	m.output.write(text.Red("[WARNING] " + message))
 }
 
+func (m *model) windowSize() ui.WindowSizeChangedMsg {
+	return ui.WindowSizeChangedMsg{Width: m.width, Height: m.height}
+}
+
+// The editor already owns the latest text, cursor and revision. Only build a
+// replacement message when there's room, especially for large pasted drafts.
+func (m *model) reportDraft() bool {
+	if m.pendingDraft == draftUnchanged {
+		return true
+	}
+	if cap(m.events) > 0 && len(m.events) == cap(m.events) {
+		return false
+	}
+	if !m.tryPost(m.input.draftEvent(m.pendingDraft)) {
+		return false
+	}
+	m.pendingDraft = draftUnchanged
+	return true
+}
+
+func (m *model) reportState() bool {
+	size := m.windowSize()
+	if size != m.reportedSize {
+		if !m.tryPost(size) {
+			return false
+		}
+		m.reportedSize = size
+	}
+	searching := m.input.mode == modeSearch
+	if searching != m.reportedSearch {
+		if !m.tryPost(ui.SearchStateChangedMsg(searching)) {
+			return false
+		}
+		m.reportedSearch = searching
+	}
+	return true
+}
+
 // reportScrollState posts the output window's scroll state when it differs
 // from the last value Session accepted. It is derived state with one reporter:
 // nothing else posts it. A full queue is not a dropped event - the value is
@@ -418,6 +481,17 @@ func (m *model) reportScrollState() bool {
 	return true
 }
 
+// Queue state and draft changes before actions that can read them.
+func (m *model) postInput(event ui.UIEvent) bool {
+	switch event.(type) {
+	case ui.InputSubmittedMsg, ui.ExecuteBindMsg, ui.OpenEditorMsg:
+		if !m.reportState() || !m.reportDraft() {
+			return false
+		}
+	}
+	return m.tryPost(event)
+}
+
 // --- inputHost implementation ---
 
 // submit offers a submission and its following draft to the session as one
@@ -433,7 +507,7 @@ func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 		m.showWarning(warning)
 		return false
 	}
-	if m.tryPost(msg) {
+	if m.postInput(msg) {
 		return true
 	}
 	m.showWarning("Input not sent - engine lagging")
@@ -441,12 +515,21 @@ func (m *model) submit(msg ui.InputSubmittedMsg) bool {
 }
 
 func (m *model) notifySession(event ui.UIEvent) {
-	if m.tryPost(event) {
+	if m.postInput(event) {
 		return
 	}
 	// Blocking would deadlock the render loop, but a lost event must be
 	// visible: it can desync input state or strand a picker callback.
 	m.showWarning("UI event dropped - engine lagging")
+}
+
+func (m *model) draftChanged(change draftChange) {
+	if m.pendingDraft != draftTextChanged {
+		m.pendingDraft = change
+	}
+	if m.reportState() {
+		m.reportDraft()
+	}
 }
 
 // handleScrollKey handles output window scrolling keys.
@@ -480,7 +563,6 @@ func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
 func (m *model) openSearch() searchScope {
 	m.searchView.snapshot = m.output.saveScroll()
 	m.searchView.priorFocus = m.searchView.focus
-	m.notifySession(ui.SearchStateChangedMsg(true))
 
 	scope := searchScope{}
 	if m.output.scrollback.len() > 0 {
@@ -522,7 +604,6 @@ func (m *model) endSearch(focus *searchMatch) {
 	m.searchView.positionPending = true
 	m.setSearchFocus(focus)
 	m.searchView.priorFocus = nil
-	m.notifySession(ui.SearchStateChangedMsg(false))
 }
 
 // --- Search view helpers ---

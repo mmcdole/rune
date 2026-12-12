@@ -657,3 +657,55 @@ func drainScrollReports(events chan ui.UIEvent) (reports []ui.ScrollStateChanged
 		}
 	}
 }
+
+func TestWindowAndSearchRetryAtRenderTick(t *testing.T) {
+	events := make(chan ui.UIEvent, 1)
+	m := newModel(events)
+	m.renderInterval = defaultRenderInterval
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m.Update(ui.SearchOptions{})
+	if len(events) != 1 {
+		t.Fatal("missing initial resize")
+	}
+	<-events
+	for range 100 {
+		m.Update(printLineMsg("output"))
+	}
+	if len(events) != 0 {
+		t.Fatal("unrelated output retried a pending report before the tick")
+	}
+	_, cmd := m.Update(renderTick{})
+	if cmd == nil || len(events) != 1 {
+		t.Fatal("lost retry")
+	}
+	if got := <-events; got != (ui.WindowSizeChangedMsg{Width: 100, Height: 24}) {
+		t.Fatal(got)
+	}
+	before := m.renders
+	_, cmd = m.Update(renderTick{})
+	if len(events) != 1 || <-events != ui.SearchStateChangedMsg(true) {
+		t.Fatal("missing search")
+	}
+	if cmd != nil || m.renders != before || m.output.scrollback.len() != 100 {
+		t.Fatal("unexpected tick, redraw or warning")
+	}
+}
+
+func TestSearchRetryUsesLatestMode(t *testing.T) {
+	events := make(chan ui.UIEvent, 1)
+	m := newModel(events)
+	m.renderInterval = defaultRenderInterval
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(ui.SearchOptions{})
+	m.Update(keyPress(tea.KeyEsc))
+	if len(events) != 1 {
+		t.Fatal("missing initial resize")
+	}
+	<-events
+	m.Update(renderTick{})
+	if len(events) != 0 {
+		t.Fatal("replayed stale search state")
+	}
+}

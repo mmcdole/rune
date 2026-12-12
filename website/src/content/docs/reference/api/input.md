@@ -24,7 +24,11 @@ built-in [input actions](#input-bindings) that edit the input directly; bind
 them by name. The `"input_changed"`
 [hook event](/reference/api/hooks/) fires whenever the buffer changes,
 including typing, history or completion, `rune.input.set`, and the draft left
-after submission. Script edits notify observers before `rune.input.set` returns;
+after submission. If the session falls behind and the UI event queue fills,
+Rune combines undelivered edits into one update with the latest text and
+cursor. Moving the cursor alone does not fire the hook.
+
+Script edits notify observers before `rune.input.set` returns;
 setting the same text again does not notify. Observers may edit the draft again,
 so these callbacks can nest under the script watchdog. CRLF and bare CR in
 script edits become LF, matching the editor's newline convention. Applying a

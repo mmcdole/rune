@@ -749,3 +749,34 @@ func TestHistoryPreservesModeAndDedupesWholeSubmission(t *testing.T) {
 		}
 	}
 }
+
+type pickerDraftDisplay struct {
+	*mockUI
+	picker ui.PickerOptions
+	edit   string
+}
+
+func (r *pickerDraftDisplay) ShowPicker(p ui.PickerOptions)    { r.picker = p }
+func (r *pickerDraftDisplay) SetInput(text string, rev uint64) { r.edit = text }
+
+func TestInlinePickerEditSurvivesSubmission(t *testing.T) {
+	s, net, m := newTestSession(t)
+	net.connected = true
+	display := &pickerDraftDisplay{mockUI: m}
+	s.ui = display
+	assertSessionLua(t, s.engine, `
+ rune.ui.picker.show({mode="inline",items={"look"},on_select=function() rune.input.set("next") end})
+ `)
+	rev := s.inputRev
+	s.handleUIEvent(ui.PickerSelectMsg{CallbackID: display.picker.CallbackID, Value: "look", Accepted: true})
+	if display.edit != "next" || s.currentInput != "next" {
+		t.Fatal("callback did not edit draft")
+	}
+	s.handleUIEvent(ui.InputSubmittedMsg{Submission: input.Command("look"), Rev: rev})
+	if got := net.drainSent(); !slices.Equal(got, []string{"look"}) {
+		t.Fatalf("original submission = %q", got)
+	}
+	if display.edit != s.currentInput {
+		t.Fatalf("last SetInput = %q; Session draft = %q", display.edit, s.currentInput)
+	}
+}
