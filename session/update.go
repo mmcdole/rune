@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mmcdole/rune/storage"
 	"github.com/mmcdole/rune/version"
 )
 
@@ -168,25 +169,9 @@ func readUpdateCache(path string) (updateCache, bool) {
 }
 
 func writeUpdateCache(path string, c updateCache) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "version-*.json.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return storage.WriteJSON(path, data, 0700)
 }

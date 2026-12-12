@@ -61,24 +61,74 @@ func TestCorruptStoreBackedUpNotDiscarded(t *testing.T) {
 	}
 }
 
-// A save whose final rename fails must not leave its temporary file behind:
-// every later failed save would add another.
-func TestFailedStoreSaveRemovesTempFile(t *testing.T) {
+func TestStoreFailedChangesNeverCommit(t *testing.T) {
 	s, _, _ := newTestSession(t)
-	// A non-empty directory at the store path makes the rename fail.
-	if err := os.MkdirAll(filepath.Join(s.storePath, "occupied"), 0o755); err != nil {
+	path := filepath.Join(s.config.ConfigDir, "store.json")
+	assertSessionLua(t, s.engine, `assert(rune.store.set("key","original"))`)
+	// Block replacement without relying on permission bits.
+	if err := os.Rename(path, path+".saved"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.storeSet("k", `"v"`); err == nil {
-		t.Fatal("save onto a directory succeeded")
-	}
-	entries, err := os.ReadDir(filepath.Dir(s.storePath))
-	if err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tmp") {
-			t.Fatalf("failed save left %s behind", e.Name())
-		}
+	assertSessionLua(t, s.engine, `
+		assert(not rune.store.set("key","changed"))
+		assert(rune.store.get("key")=="original")
+		assert(not rune.store.delete("key"))
+		assert(rune.store.get("key")=="original")
+	`)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	assertSessionLua(t, s.engine, `assert(rune.store.set("other",true))`)
+	fresh, _, _ := bootTestSession(t, s.config)
+	assertSessionLua(t, fresh.engine, `assert(rune.store.get("key")=="original")`)
+}
+
+func TestStoreNullRootRecovered(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "store.json")
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := bootTestSession(t, Config{ConfigDir: dir})
+	if data, err := os.ReadFile(path + ".bak"); err != nil || string(data) != "null" {
+		t.Fatalf("backup %q, %v", data, err)
+	}
+	assertSessionLua(t, s.engine, `assert(rune.store.set("key",1))`)
+}
+
+func TestStoreUnavailableRemainsReadOnly(t *testing.T) {
+	for _, cause := range []string{"read", "backup"} {
+		t.Run(cause, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "store.json")
+			blocked := path
+			if cause == "backup" {
+				if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				blocked += ".bak"
+			}
+			if err := os.Mkdir(blocked, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			s, _, _ := bootTestSession(t, Config{ConfigDir: dir})
+			if err := os.Remove(blocked); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(`{"existing":1}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			reloadNow(s)
+			assertSessionLua(t, s.engine, `
+				assert(not rune.store.set("other",2))
+				assert(not rune.store.delete("existing"))
+			`)
+			if data, err := os.ReadFile(path); err != nil || string(data) != `{"existing":1}` {
+				t.Fatalf("original %q, %v", data, err)
+			}
+		})
 	}
 }
