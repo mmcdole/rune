@@ -11,12 +11,13 @@ import (
 	"time"
 )
 
-// Entry kinds stored in the output ring buffer and returned by GET /output.
+// Output kinds. Only partial is transient.
 const (
-	KindLine   = "line"
-	KindPrompt = "prompt"
-	KindSend   = "send"
-	KindLocal  = "local"
+	KindPartial = "partial"
+	KindLine    = "line"
+	KindPrompt  = "prompt"
+	KindSend    = "send"
+	KindLocal   = "local"
 )
 
 // Buffer and query defaults.
@@ -44,7 +45,6 @@ type Status struct {
 	Address   string `json:"address"`
 	TLS       bool   `json:"tls"`
 	ReadOnly  bool   `json:"readonly"`
-	Prompt    string `json:"prompt"`
 	Seq       uint64 `json:"seq"`
 }
 
@@ -59,9 +59,10 @@ type SendResponse struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Entry is one event in the session's output ring buffer.
+// Entry is a transcript row or a replacement for the unfinished server line.
+// Only transcript rows have a sequence number. An empty partial clears the line.
 type Entry struct {
-	Seq  uint64    `json:"seq"`
+	Seq  uint64    `json:"seq,omitempty"`
 	TS   time.Time `json:"ts"`
 	Kind string    `json:"kind"`
 	Text string    `json:"text"`

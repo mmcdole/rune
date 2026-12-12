@@ -187,7 +187,6 @@ func runCtlStatus(ctx context.Context, sessionName, stateDir string, args []stri
 	fmt.Fprintf(tw, "address:\t%s\n", st.Address)
 	fmt.Fprintf(tw, "tls:\t%t\n", st.TLS)
 	fmt.Fprintf(tw, "readonly:\t%t\n", st.ReadOnly)
-	fmt.Fprintf(tw, "prompt:\t%s\n", st.Prompt)
 	fmt.Fprintf(tw, "seq:\t%d\n", st.Seq)
 	return tw.Flush()
 }
@@ -317,6 +316,9 @@ func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string
 		if asJSON {
 			return enc.Encode(e)
 		}
+		if e.Kind == ctl.KindPartial {
+			return nil
+		}
 		if ansi {
 			_, err := fmt.Fprintln(stdout, e.Raw)
 			return err
@@ -410,14 +412,14 @@ Options:
 func ctlTailUsageText() string {
 	return `usage: rune ctl -s <name> tail [-n 50] [--since S] [-f|--follow] [--json] [--ansi]
 
-Print recent buffered output or stream live entries from a running Rune instance.
+Print committed output. JSON also includes the current unfinished server line.
 
 Options:
   -s <name>            Target session name (required)
   -n <count>           Return the last N entries (default: 50)
   --since <seq>        Return entries with seq > <seq>
   -f, --follow         Stream new entries live after replaying backlog
-  --json               Output NDJSON (one JSON object per line)
+  --json               Output NDJSON including partial updates without a seq
   --ansi               Preserve ANSI escape codes in plain output
   --state-dir <dir>    Directory for runtime state and sockets
 `

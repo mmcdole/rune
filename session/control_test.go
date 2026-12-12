@@ -157,7 +157,7 @@ rune.log.start([[` + logFile + `]])
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Name != "e2e" || st.Connected || st.TLS || st.ReadOnly || st.Prompt != "" {
+	if st.Name != "e2e" || st.Connected || st.TLS || st.ReadOnly {
 		t.Fatalf("initial status = %+v", st)
 	}
 
@@ -201,7 +201,9 @@ rune.log.start([[` + logFile + `]])
 
 	// Server sends ANSI line, a Lua-gagged line, and a confirmed prompt.
 	pushServerWire(netMock, []byte("\x1b[31mGoblin slashes you!\x1b[0m\r\nSECRET_GAG hidden line\r\n\x1b[32m100hp> \x1b[0m\xff\xf9"))
-	st = waitForStatus(t, client, func(s ctl.Status) bool { return s.Prompt == "100hp> " })
+	waitForOutput(t, client, ctl.OutputQuery{HasLast: true, Last: 1}, func(es []ctl.Entry) bool {
+		return len(es) == 1 && es[0].Kind == ctl.KindPrompt && es[0].Text == "100hp> "
+	})
 
 	// Verify UI did NOT print the gagged line, while IPC output captured it pre-gag.
 	printed = uiMock.drainPrinted()
@@ -232,10 +234,10 @@ rune.log.start([[` + logFile + `]])
 
 	// Hidden/password prompt (server negotiates WILL ECHO): IPC send must NOT
 	// echo to UI, write to log, or record in the IPC ring buffer.
-	seqBeforePass := st.Seq
+	seqBeforePass := entries[3].Seq
 	pushServerWire(netMock, []byte{bIAC, bWILL, optEcho})
 	pushServerWire(netMock, []byte("Password: "))
-	waitForStatus(t, client, func(s ctl.Status) bool { return s.Prompt == "Password: " })
+	waitForPartial(t, client, "Password: ")
 	uiMock.drainPrinted()
 
 	passResp, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"hunter2"}})
@@ -369,72 +371,89 @@ end)
 	}
 }
 
-func TestControlPromptSettleAndDeduplication(t *testing.T) {
-	stateDir := shortControlStateDir(t)
+func waitForPartial(t *testing.T, client *ctl.Client, want string) {
+	t.Helper()
+	waitForOutput(t, client, ctl.OutputQuery{HasLast: true, Last: 0}, func(es []ctl.Entry) bool {
+		return len(es) == 1 && es[0].Kind == ctl.KindPartial && es[0].Seq == 0 && es[0].Text == want
+	})
+}
+
+func TestControlPartialLifecycle(t *testing.T) {
 	_, netMock, _, client, _ := startControlSession(t, Config{
 		ConfigDir:   t.TempDir(),
-		StateDir:    stateDir,
+		StateDir:    shortControlStateDir(t),
 		ControlName: "prompt",
-	}, func(s *Session) {
-		s.ctlPromptDelay = 40 * time.Millisecond
-	})
-	ctx := context.Background()
-
+	}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	if _, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"/connect mud.example.com:4000"}}); err != nil {
 		t.Fatal(err)
 	}
 	st := waitForStatus(t, client, func(s ctl.Status) bool { return s.Connected })
-	baseSeq := st.Seq
-
-	// 1) TCP-split normal line ("Hello " followed 5ms later by "world\r\n") must
-	// NOT emit a bogus KindPrompt fragment.
+	q := ctl.OutputQuery{HasSince: true, Since: st.Seq}
 	pushServerWire(netMock, []byte("Hello "))
-	time.Sleep(5 * time.Millisecond)
-	pushServerWire(netMock, []byte("world\r\n"))
+	waitForPartial(t, client, "Hello ")
 
-	entries := waitForOutput(t, client, ctl.OutputQuery{HasSince: true, Since: baseSeq}, func(es []ctl.Entry) bool {
-		return len(es) >= 1
-	})
-	if len(entries) != 1 || entries[0].Kind != ctl.KindLine || entries[0].Text != "Hello world" {
-		t.Fatalf("TCP-split line entries = %+v, want single KindLine 'Hello world'", entries)
+	// Subscribe midway through a line. The first update comes from the snapshot.
+	live := make(chan ctl.Entry, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- client.Follow(ctx, q, func(e ctl.Entry) error {
+			select {
+			case live <- e:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	expect := func(kind, text string, seq uint64) {
+		t.Helper()
+		select {
+		case e := <-live:
+			if e.Kind != kind || e.Text != text || e.Seq != seq {
+				t.Fatalf("got %+v, want %s %q seq %d", e, kind, text, seq)
+			}
+		case err := <-done:
+			t.Fatalf("follow ended: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("missing %s %q", kind, text)
+		}
 	}
-	seqAfterLine := entries[0].Seq
+	expect(ctl.KindPartial, "Hello ", 0)
+	pushServerWire(netMock, []byte("world"))
+	expect(ctl.KindPartial, "Hello world", 0)
+	pushServerWire(netMock, []byte("\r\n"))
+	expect(ctl.KindPartial, "", 0)
+	expect(ctl.KindLine, "Hello world", st.Seq+1)
 
-	// 2) Unconfirmed prompt ("HP> ") settles after delay and emits once.
 	pushServerWire(netMock, []byte("HP> "))
-	entries = waitForOutput(t, client, ctl.OutputQuery{HasSince: true, Since: seqAfterLine}, func(es []ctl.Entry) bool {
-		return len(es) >= 1
-	})
-	if len(entries) != 1 || entries[0].Kind != ctl.KindPrompt || entries[0].Text != "HP> " {
-		t.Fatalf("settled prompt entries = %+v, want single KindPrompt 'HP> '", entries)
-	}
-
-	// 3) GA arriving for that already-settled identical prompt must NOT duplicate it.
+	expect(ctl.KindPartial, "HP> ", 0)
 	pushServerWire(netMock, []byte{bIAC, bGA})
-	time.Sleep(60 * time.Millisecond)
-	entries, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: seqAfterLine})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("GA after settled prompt duplicated entry: %+v", entries)
-	}
-	seqAfterSettled := entries[0].Seq
+	expect(ctl.KindPartial, "", 0)
+	expect(ctl.KindPrompt, "HP> ", st.Seq+2)
 
-	// 4) Non-GA prompt followed immediately by a send (before settle delay) is
-	// flushed into ctlBuf before the send rather than lost.
 	pushServerWire(netMock, []byte("Name: "))
-	waitForStatus(t, client, func(s ctl.Status) bool { return s.Prompt == "Name: " })
+	expect(ctl.KindPartial, "Name: ", 0)
 	if _, err := client.Send(ctx, ctl.SendRequest{Lines: []string{"alice"}}); err != nil {
 		t.Fatal(err)
 	}
-	entries, err = client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: seqAfterSettled})
-	if err != nil {
-		t.Fatal(err)
+	expect(ctl.KindPartial, "", 0)
+	expect(ctl.KindPrompt, "Name: ", st.Seq+3)
+	expect(ctl.KindSend, "alice", st.Seq+4)
+	entries, err := client.Output(ctx, q)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("transcript = %+v, err = %v", entries, err)
 	}
-	if len(entries) < 2 || entries[0].Kind != ctl.KindPrompt || entries[0].Text != "Name: " || entries[1].Kind != ctl.KindSend {
-		t.Fatalf("prompt before immediate send = %+v, want [prompt 'Name: ', send 'alice']", entries)
-	}
+
+	pushServerWire(netMock, []byte("Goodbye"))
+	expect(ctl.KindPartial, "Goodbye", 0)
+	netMock.mu.Lock()
+	id := netMock.connectionID
+	netMock.mu.Unlock()
+	netMock.inbound <- network.Inbound{Kind: network.InboundDisconnect, ConnectionID: id}
+	expect(ctl.KindPartial, "", 0)
+	expect(ctl.KindPrompt, "Goodbye", st.Seq+5)
 }
 
 func TestControlSanitizesOSCAndControls(t *testing.T) {
@@ -455,18 +474,12 @@ func TestControlSanitizesOSCAndControls(t *testing.T) {
 	// Send line and prompt containing OSC-52 clipboard sequence, BEL, clear-screen CSI,
 	// and a legitimate SGR color code.
 	maliciousLine := "\x1b]52;c;cHduZWQ=\a\x1b[2J\x1b[32mSafe\x1b[0m\x07\r\n"
-	maliciousPrompt := "\x1b]52;c;YmFk\a\x1b[31mPrompt>\x1b[0m\x07\xff\xf9"
+	maliciousPrompt := "\x1b]52;c;YmFk\a\x1b[31mPrompt>\x1b[0m\x07"
 	pushServerWire(netMock, []byte(maliciousLine+maliciousPrompt))
+	waitForPartial(t, client, "Prompt>")
+	pushServerWire(netMock, []byte{bIAC, bGA})
 
-	st = waitForStatus(t, client, func(s ctl.Status) bool { return s.Prompt != "" })
-	if st.Prompt != "Prompt>" {
-		t.Fatalf("Status.Prompt = %q, want %q", st.Prompt, "Prompt>")
-	}
-
-	entries, err := client.Output(ctx, ctl.OutputQuery{HasSince: true, Since: baseSeq})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := waitForOutput(t, client, ctl.OutputQuery{HasSince: true, Since: baseSeq}, func(es []ctl.Entry) bool { return len(es) >= 2 && es[1].Kind == ctl.KindPrompt })
 	if len(entries) != 2 {
 		t.Fatalf("entries = %+v, want 2", entries)
 	}
