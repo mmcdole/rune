@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -92,7 +91,7 @@ func (m *mockNetwork) SendLine(connectionID uint64, data string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.connected || connectionID != m.connectionID {
-		return errors.New("not connected")
+		return network.ErrNotConnected
 	}
 	m.sent = append(m.sent, data)
 	return nil
@@ -102,7 +101,7 @@ func (m *mockNetwork) SendFrame(connectionID uint64, frame []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.connected || connectionID != m.connectionID {
-		return errors.New("not connected")
+		return network.ErrNotConnected
 	}
 	m.frames = append(m.frames, append([]byte(nil), frame...))
 	if len(frame) >= 5 && frame[0] == bIAC && frame[1] == bSB && frame[2] == optGMCP && frame[len(frame)-2] == bIAC && frame[len(frame)-1] == bSE {

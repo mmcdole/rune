@@ -44,7 +44,28 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 	}
 
 	var history []string
-	for index, authored := range submission.Lines() {
+	executionErr = s.runInputLines(submission.Lines(), submission.Mode, func(line string, hidden bool) {
+		if hidden {
+			return
+		}
+		history = append(history, line)
+		if styled, show := s.engine.OnEcho(line); show {
+			s.ui.Print(text.SanitizeDisplay(styled))
+		}
+		s.recordControlEntry(ctl.KindSend, line)
+	})
+	// Save the surviving lines together, so Up recalls one submitted block.
+	// Waiting until now also keeps this entry out of its own history expansion.
+	if len(history) > 0 {
+		s.addHistorySubmission(input.Submission{Text: strings.Join(history, "\n"), Mode: submission.Mode})
+	}
+}
+
+// runInputLines processes keyboard and normal IPC submissions in the caller's
+// execution budget. The caller handles echo and bookkeeping after rewrites
+// and before dispatch, which may already have effects when it fails.
+func (s *Session) runInputLines(lines []string, mode input.SubmissionMode, beforeExecute func(text string, hidden bool)) error {
+	for index, authored := range lines {
 		if s.backgroundCtx.Err() != nil {
 			break
 		}
@@ -52,13 +73,12 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 		// neither echoed nor remembered, and input hooks are told so.
 		hidden := !s.protocol.LocalEchoEnabled()
 		// Expand history, then let input hooks rewrite or consume this line.
-		line, keep, err := s.engine.ProcessSubmittedLine(input.Line{Text: authored, Mode: submission.Mode}, hidden)
+		line, keep, err := s.engine.ProcessSubmittedLine(input.Line{Text: authored, Mode: mode}, hidden)
 		if err != nil {
 			err = fmt.Errorf("input line %d: %w", index+1, err)
 			// A bad line can be skipped; an expired budget stops the whole submission.
 			if errors.Is(err, context.DeadlineExceeded) {
-				executionErr = err
-				break
+				return err
 			}
 			s.engine.NotifyError(err.Error())
 			continue
@@ -66,25 +86,13 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 		if !keep {
 			continue
 		}
-		// Execution can fail partway, so record and echo first.
-		if !hidden {
-			history = append(history, line.Text)
-			if styled, show := s.engine.OnEcho(line.Text); show {
-				s.ui.Print(text.SanitizeDisplay(styled))
-			}
-			s.recordControlEntry(ctl.KindSend, line.Text)
-		}
+		beforeExecute(line.Text, hidden)
 		if err := s.engine.ExecuteInputLine(line, hidden); err != nil {
 			// Execution may already have sent commands. Never retry it.
-			executionErr = fmt.Errorf("input line %d: %w", index+1, err)
-			break
+			return fmt.Errorf("input line %d: %w", index+1, err)
 		}
 	}
-	// Save the surviving lines together, so Up recalls one submitted block.
-	// Waiting until now also keeps this entry out of its own history expansion.
-	if len(history) > 0 {
-		s.addHistorySubmission(input.Submission{Text: strings.Join(history, "\n"), Mode: submission.Mode})
-	}
+	return nil
 }
 
 // addHistorySubmission records the immutable submission as one history item.
