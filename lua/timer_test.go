@@ -9,6 +9,34 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
+func TestTimerRangeCheckedBeforeReplacement(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	assertLua(t, engine, `
+		local opts = {name = "tick"}
+		local original = rune.timer.every(2, "look", opts)
+		local ok, err = pcall(rune.timer.every, 0.009999, "early", opts)
+		assert(not ok and tostring(err):find("10 ms", 1, true), tostring(err))
+		assert(not pcall(rune.timer.every, 1e20, "late", opts))
+		assert(not pcall(rune.timer.after, 1e20, "late", opts))
+		assert(rune.timer.get("tick") == original)
+		rune.timer.after(0, "now")
+		rune.timer.after(0.001, "soon")
+		rune.timer.every(0.01, "fast")
+	`)
+	got := host.DrainScheduledTimers()
+	if len(got) != 4 {
+		t.Fatalf("unexpected wake-ups: %+v", got)
+	}
+	if got[1].Repeat || got[1].Duration != 0 || got[2].Repeat || got[2].Duration != time.Millisecond {
+		t.Fatalf("short one-shots changed: %+v", got[1:3])
+	}
+	if !got[3].Repeat || got[3].Duration != 10*time.Millisecond {
+		t.Fatalf("expected a 10 ms repeating timer, got %+v", got[3])
+	}
+}
+
 // TestTimerDispatchRoundTrip verifies the full timer path: Lua
 // schedules through the Go primitive, Go wakes the engine with the
 // id, and the Lua module dispatches to the right callback. Stale ids

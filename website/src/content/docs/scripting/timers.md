@@ -37,7 +37,7 @@ function receives a `ctx` with `name`, `group`, `type`, and a
 For a repeating timer, the countdown to the next repeat starts when the
 timer becomes due, without waiting for its action to finish. Passing `0` to
 `rune.timer.after` schedules the action for the next turn after the current
-handler finishes; `rune.timer.every` requires a positive interval.
+handler finishes. `rune.timer.every` requires at least 10 ms (`0.01` seconds).
 
 ## Options
 

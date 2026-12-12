@@ -26,7 +26,7 @@ and `h:remaining()` to read the time left.
 rune.timer.after(seconds, action, opts?) -> handle
 ```
 
-- `seconds` (number) — non-negative delay, in seconds (fractions allowed).
+- `seconds` (number) — non-negative delay in seconds. Zero is allowed. The maximum delay is about 292 years.
   `0` schedules the action to run on the next turn after the current handler
   finishes.
 - `action` (string | function) — a command string sent when the timer fires,
@@ -44,7 +44,7 @@ rune.timer.after(0, function() rune.echo("next turn") end)
 rune.timer.every(seconds, action, opts?) -> handle
 ```
 
-- `seconds` (number) — positive interval (`> 0`), in seconds (fractions allowed).
+- `seconds` (number) — interval in seconds, from 10 ms (`0.01`) to about 292 years.
 - `action` (string | function) — a command string sent on each firing,
   or `function(ctx)`.
 - `opts` (table, optional) — [common options](/reference/api/#options).

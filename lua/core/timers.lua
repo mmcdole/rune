@@ -53,6 +53,12 @@ local function create_timer(seconds, action, opts, repeating)
         local kind = repeating and "positive" or "non-negative"
         rune._raise(api .. ": seconds must be a " .. kind .. " number")
     end
+    if seconds >= rune._timer.seconds_limit then
+        rune._raise(api .. ": delay exceeds the scheduler's range")
+    end
+    if repeating and seconds < rune._timer.min_interval then
+        rune._raise(api .. ": interval must be at least 10 ms (0.01 seconds)")
+    end
     if type(action) ~= "function" and type(action) ~= "string" then
         rune._raise(api .. ": action must be a function or string")
     end
