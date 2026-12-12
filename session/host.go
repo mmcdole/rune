@@ -97,15 +97,17 @@ func (h luaHost) StoreDelete(key string) error       { return h.s.store.Delete(k
 
 // Logging
 
-func (h luaHost) LogStart(path string) (string, error) { return h.s.log.Start(path) }
-func (h luaHost) LogStop() bool                        { return h.s.log.Stop() }
-func (h luaHost) LogWrite(line string)                 { h.s.logWrite(line) }
-func (h luaHost) LogStatus() (string, bool)            { return h.s.log.Status() }
+func (h luaHost) LogStart(path string, raw bool) (string, error) { return h.s.log.Start(path, raw) }
+func (h luaHost) LogStop() bool                                  { return h.s.log.Stop() }
+func (h luaHost) LogWrite(line string) bool                      { return h.s.logWrite(line) }
+func (h luaHost) ActiveLog() (string, bool)                      { return h.s.log.Status() }
 
-func (s *Session) logWrite(line string) {
-	if err := s.log.WriteLine(line); err != nil {
+func (s *Session) logWrite(line string) bool {
+	written, err := s.log.WriteLine(line)
+	if err != nil {
 		s.printLocal(text.Red("[Log] " + err.Error()))
 	}
+	return written
 }
 
 // Profile snapshots

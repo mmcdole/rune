@@ -56,7 +56,7 @@ type MockHost struct {
 
 	// Session log capture (see Host.LogStart)
 	LogPath   string
-	LogActive bool
+	LogRaw    bool
 	LogWrites []string
 
 	// Durable store capture (see Host.StoreSet); raw JSON values
@@ -260,36 +260,37 @@ func (m *MockHost) StoreDelete(key string) error {
 	return nil
 }
 
-func (m *MockHost) LogStart(path string) (string, error) {
+func (m *MockHost) LogStart(path string, raw bool) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.LogPath = path
-	m.LogActive = true
+	m.LogRaw = raw
 	return path, nil
 }
 
 func (m *MockHost) LogStop() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	was := m.LogActive
-	m.LogActive = false
+	was := m.LogPath != ""
+	m.LogRaw = false
 	m.LogPath = ""
 	return was
 }
 
-func (m *MockHost) LogWrite(text string) {
+func (m *MockHost) LogWrite(text string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.LogActive {
-		return
+	if m.LogPath == "" {
+		return false
 	}
 	m.LogWrites = append(m.LogWrites, text)
+	return true
 }
 
-func (m *MockHost) LogStatus() (string, bool) {
+func (m *MockHost) ActiveLog() (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.LogPath, m.LogActive
+	return m.LogPath, m.LogRaw
 }
 
 func (m *MockHost) ProfileSave(name, rawJSON string) error {
