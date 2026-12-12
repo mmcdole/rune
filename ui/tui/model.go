@@ -78,10 +78,11 @@ type model struct {
 
 	// Last values accepted by Session. A full queue leaves them unchanged
 	// so the next tick retries with the latest state.
-	reportedSize   ui.WindowSizeChangedMsg
-	reportedSearch bool
-	reportedScroll ui.ScrollStateChangedMsg
-	pendingDraft   draftChange
+	reportedSize     ui.WindowSizeChangedMsg
+	reportedSearch   bool
+	reportedScroll   ui.ScrollStateChangedMsg
+	pendingDraft     draftChange
+	cancelledPickers []int
 
 	// State
 	width        int
@@ -481,46 +482,45 @@ func (m *model) reportScrollState() bool {
 	return true
 }
 
-// Queue state and draft changes before actions that can read them.
-func (m *model) postInput(event ui.UIEvent) bool {
-	switch event.(type) {
-	case ui.InputSubmittedMsg, ui.ExecuteBindMsg, ui.OpenEditorMsg:
-		if !m.reportState() || !m.reportDraft() {
+// Escape and forced replacements can always dismiss a picker. Retain only
+// the IDs whose cancellation could not reach Session.
+func (m *model) reportCancellations() bool {
+	for len(m.cancelledPickers) > 0 {
+		if !m.tryPost(ui.PickerSelectMsg{CallbackID: m.cancelledPickers[0]}) {
+			return false
+		}
+		m.cancelledPickers = m.cancelledPickers[1:]
+	}
+	m.cancelledPickers = nil
+	return true
+}
+
+// postInput accepts the whole action or leaves it to the user to retry.
+// The model is the only sender. Once the events fit, Session can only
+// free more space, so the sends below cannot block.
+func (m *model) postInput(events ...ui.UIEvent) bool {
+	for _, event := range events {
+		msg, ok := event.(ui.InputSubmittedMsg)
+		if !ok || msg.Submission.Mode != input.ModeCommand {
+			continue
+		}
+		if !input.ValidCommandText(msg.Submission.Text) {
+			warning := "Command not run - invalid text or terminal controls."
+			if key := m.input.keys.Hint("toggle_mode"); key != "" {
+				warning += " Use " + key + " for verbatim."
+			}
+			m.showWarning(warning)
 			return false
 		}
 	}
-	return m.tryPost(event)
-}
-
-// --- inputHost implementation ---
-
-// submit offers a submission and its following draft to the session as one
-// transition. It rejects invalid command text or a busy engine with a
-// visible warning rather than blocking the render loop; false tells the
-// input field to retain the current local draft.
-func (m *model) submit(msg ui.InputSubmittedMsg) bool {
-	if msg.Submission.Mode == input.ModeCommand && !input.ValidCommandText(msg.Submission.Text) {
-		warning := "Command not run - invalid text or terminal controls."
-		if key := m.input.keys.Hint("toggle_mode"); key != "" {
-			warning += " Use " + key + " for verbatim."
-		}
-		m.showWarning(warning)
+	if !m.reportState() || !m.reportDraft() || cap(m.events)-len(m.events) < len(events) {
+		m.showWarning("Input not sent - engine lagging")
 		return false
 	}
-	if m.postInput(msg) {
-		return true
+	for _, e := range events {
+		m.events <- e
 	}
-	m.showWarning("Input not sent - engine lagging")
-	return false
-}
-
-func (m *model) notifySession(event ui.UIEvent) {
-	if m.postInput(event) {
-		return
-	}
-	// Blocking would deadlock the render loop, but a lost event must be
-	// visible: it can desync input state or strand a picker callback.
-	m.showWarning("UI event dropped - engine lagging")
+	return true
 }
 
 func (m *model) draftChanged(change draftChange) {
@@ -530,6 +530,13 @@ func (m *model) draftChanged(change draftChange) {
 	if m.reportState() {
 		m.reportDraft()
 	}
+}
+
+func (m *model) cancelPicker(id int) {
+	if len(m.cancelledPickers) == 0 && m.tryPost(ui.PickerSelectMsg{CallbackID: id}) {
+		return
+	}
+	m.cancelledPickers = append(m.cancelledPickers, id)
 }
 
 // handleScrollKey handles output window scrolling keys.

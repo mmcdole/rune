@@ -21,9 +21,9 @@ const (
 // inputHost is inputField's connection to the owning model. Input routing
 // stays here; Session delivery and output navigation stay with the host.
 type inputHost interface {
-	notifySession(ui.UIEvent)
+	cancelPicker(id int)
 	draftChanged(draftChange)
-	submit(ui.InputSubmittedMsg) bool
+	postInput(...ui.UIEvent) bool
 	handleScrollKey(tea.KeyPressMsg) bool
 	openSearch() searchScope
 	previewSearch(searchMatch, bool)
@@ -94,7 +94,7 @@ func (i *inputField) setText(text string, rev uint64) {
 
 	if i.mode == modeDraftEditor {
 		if wasMode == modePickerModal || wasMode == modePickerInline {
-			i.closePicker(false, "")
+			i.cancelPicker()
 		}
 		return
 	}
@@ -159,7 +159,9 @@ func (i *inputField) showPicker(opts ui.PickerOptions) {
 	// asks for one while a structured draft is active, settle its callback
 	// immediately instead of layering conflicting input modes.
 	if i.mode == modeDraftEditor {
-		i.notify(ui.PickerSelectMsg{CallbackID: opts.CallbackID, Accepted: false})
+		if i.host != nil {
+			i.host.cancelPicker(opts.CallbackID)
+		}
 		return
 	}
 	// Picker and search overlays are mutually exclusive; the newcomer
@@ -365,26 +367,32 @@ func (i *inputField) isPicker() bool {
 
 func (i *inputField) closePickerIfOpen() {
 	if i.isPicker() {
-		i.closePicker(false, "")
+		i.cancelPicker()
 	}
+}
+
+func (i *inputField) pickerResult() ui.PickerSelectMsg {
+	item, ok := i.picker.selectedItem()
+	return ui.PickerSelectMsg{CallbackID: i.pickerCB, Accepted: ok, Value: item.Value}
 }
 
 func (i *inputField) acceptPicker() {
-	if item, ok := i.picker.selectedItem(); ok {
-		i.closePicker(true, item.Value)
-	} else {
-		i.closePicker(false, "")
+	result := i.pickerResult()
+	if !result.Accepted {
+		i.cancelPicker()
+		return
+	}
+	if i.postInput(result) {
+		i.hidePicker()
 	}
 }
 
-// closePicker is the single exit path from either picker mode: resets
-// the mode, hides the overlay, and settles the Lua callback - fired
-// when accepted, cancelled otherwise. Every shown picker must end here
-// or its callback is stranded on the session side.
-func (i *inputField) closePicker(accepted bool, value string) {
-	cb := i.pickerCB
+func (i *inputField) cancelPicker() {
+	id := i.pickerCB
 	i.hidePicker()
-	i.notify(ui.PickerSelectMsg{CallbackID: cb, Value: value, Accepted: accepted})
+	if i.host != nil {
+		i.host.cancelPicker(id)
+	}
 }
 
 // hidePicker closes the picker overlay without notifying Session or clobbering
@@ -438,8 +446,6 @@ func (i *inputField) hideSearch() {
 	}
 }
 
-func (i *inputField) notify(ev ui.UIEvent) {
-	if i.host != nil {
-		i.host.notifySession(ev)
-	}
+func (i *inputField) postInput(events ...ui.UIEvent) bool {
+	return i.host != nil && i.host.postInput(events...)
 }

@@ -245,11 +245,19 @@ func newInputHarness() *inputHarness {
 	return h
 }
 
+func (h *inputHarness) cancelPicker(id int)             { h.notifySession(ui.PickerSelectMsg{CallbackID: id}) }
 func (h *inputHarness) draftChanged(change draftChange) { h.notifySession(h.in.draftEvent(change)) }
 func (h *inputHarness) notifySession(ev ui.UIEvent)     { h.events = append(h.events, ev) }
-func (h *inputHarness) submit(msg ui.InputSubmittedMsg) bool {
-	h.submitted = append(h.submitted, msg.Submission)
-	h.nextDrafts = append(h.nextDrafts, msg.NextDraft)
+func (h *inputHarness) postInput(events ...ui.UIEvent) bool {
+	for _, e := range events {
+		if msg, ok := e.(ui.InputSubmittedMsg); ok {
+			// Rejection tests inspect the attempted submission too.
+			h.submitted = append(h.submitted, msg.Submission)
+			h.nextDrafts = append(h.nextDrafts, msg.NextDraft)
+		} else if h.accept {
+			h.notifySession(e)
+		}
+	}
 	return h.accept
 }
 func (h *inputHarness) handleScrollKey(tea.KeyPressMsg) bool { return false }
