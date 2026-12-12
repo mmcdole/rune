@@ -76,13 +76,13 @@ type Host interface {
 	StoreGet(key string) (string, bool)
 	StoreDelete(key string) error
 
-	// Logging: Go owns the file handle so an active log survives
+	// Logging: Go owns the file handle and mode so an active log survives
 	// /reload and is flushed/closed on exit. WHAT gets logged (which
 	// lines, stripping, headers) is Lua policy (lua/core/log.lua).
-	LogStart(path string) (string, error) // opens (append); returns resolved path
-	LogStop() bool                        // closes; reports whether a log was open
-	LogWrite(text string)                 // appends one line; no-op when inactive
-	LogStatus() (string, bool)            // active log path, if any
+	LogStart(path string, raw bool) (string, error) // opens (append); returns resolved path
+	LogStop() bool                                  // closes; reports whether a log was open
+	LogWrite(text string) bool                      // true if the line was written
+	ActiveLog() (path string, raw bool)             // empty path when closed
 
 	// Profile snapshots: one JSON file each under <state dir>/profiles.
 	// Go owns names, atomic writes and listing; what a snapshot holds

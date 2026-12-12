@@ -1,7 +1,7 @@
 -- Log
 -- Session logging to a file: what gets written, and /log.
 --
--- Go owns the file handle (rune._log), so an active log survives /reload
+-- Go owns the file handle and mode, so an active log survives /reload
 -- and is closed on exit; this file owns the policy.
 --
 -- API:
@@ -21,23 +21,19 @@ local green, red, gray = rune.style.green, rune.style.red, rune.style.gray
 
 rune.log = {}
 
--- Whether a log is open, so the output hook skips its Go calls on every
--- line while none is. Go may still close the log after a write error;
--- writes are then no-ops until the next start.
-local log_open = rune._log.status() ~= nil
+-- Cache the mode so inactive hooks never cross into Go.
+local _, mode = rune._log.status()
 
--- Raw mode keeps ANSI codes in the log. The file handle outlives
--- /reload in Go, so the mode has to as well: it is mirrored into
--- rune.session and restored when this module reloads over an open
--- log - otherwise a raw log would silently turn stripped mid-file.
-local raw_mode = log_open and rune.session.get("log_raw") ~= nil
+local function write(text)
+    if not rune._log.write(text) then mode = nil end
+end
 
 local function default_path()
     return os.date("%Y-%m-%d_%H-%M-%S") .. ".log"
 end
 
 local function stamp(what)
-    rune._log.write("--- Log " .. what .. " " .. os.date("%Y-%m-%d %H:%M:%S") .. " ---")
+    write("--- Log " .. what .. " " .. os.date("%Y-%m-%d %H:%M:%S") .. " ---")
 end
 
 -- Start logging. path defaults to state_dir/logs/<timestamp>.log; a
@@ -51,41 +47,32 @@ function rune.log.start(path, opts)
     if path == nil or path == "" then
         path = default_path()
     end
-    local resolved, err = rune._log.start(path)
+    local raw = not not (opts and opts.raw)
+    local resolved, err = rune._log.start(path, raw)
     if not resolved then
         return nil, err
     end
-    log_open = true
-    raw_mode = not not (opts and opts.raw)
-    if raw_mode then
-        rune.session.set("log_raw", "1")
-    else
-        rune.session.delete("log_raw")
-    end
+    mode = raw and "raw" or "plain"
     stamp("started")
     return resolved
 end
 
 -- Stop logging. Returns true if a log was open.
 function rune.log.stop()
-    if not rune._log.status() then
-        log_open = false
-        raw_mode = false
-        rune.session.delete("log_raw")
-        return false
-    end
+    if not mode then return false end
     stamp("stopped")
-    log_open = false
-    raw_mode = false
-    rune.session.delete("log_raw")
+    mode = nil
     return rune._log.stop()
 end
 
 -- Returns the active log path, or nil.
-rune.log.status = rune._log.status
+function rune.log.status()
+    local path = rune._log.status()
+    return path
+end
 
 -- Append one line to the log directly. No-op while no log is open.
-rune.log.write = rune._log.write
+rune.log.write = write
 
 -- Defaults
 
@@ -93,14 +80,14 @@ rune.log.write = rune._log.write
 -- so the log sees the final rewritten text and never sees gagged
 -- lines.
 rune.hooks.on("output", function(line)
-    if log_open then
-        rune._log.write(raw_mode and line:raw() or line:clean())
+    if mode then
+        write(mode == "raw" and line:raw() or line:clean())
     end
 end, { name = "log-output", priority = 200 })
 
 rune.hooks.on("echo", function(text)
-    if log_open then
-        rune._log.write(raw_mode and text or rune._strip_ansi(text))
+    if mode then
+        write(mode == "raw" and text or rune._strip_ansi(text))
     end
 end, { name = "log-echo", priority = 200 })
 
@@ -111,7 +98,7 @@ rune.command.add("log", function(args)
         local path = rune.log.status()
         if path then
             rune.echo(green("[Log]") .. " logging to " .. path ..
-                (raw_mode and gray("  (raw)") or ""))
+                (mode == "raw" and gray("  (raw)") or ""))
         else
             rune.echo(gray("[Log] not logging") ..
                 "  (/log start [raw] [file], /log stop)")

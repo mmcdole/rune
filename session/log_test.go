@@ -18,7 +18,7 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 
 	path := filepath.Join(s.config.ConfigDir, "session.log")
 	userInput(s, "/log start "+path)
-	if _, active := s.log.Status(); !active {
+	if path, _ := s.log.Status(); path == "" {
 		t.Fatal("log not active after /log start")
 	}
 
@@ -32,7 +32,7 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 	userInput(s, "kill rat")
 	userInput(s, "/log stop")
 
-	if _, active := s.log.Status(); active {
+	if path, _ := s.log.Status(); path != "" {
 		t.Fatal("log still active after /log stop")
 	}
 
@@ -75,8 +75,8 @@ func TestLogDefaultPathUnderStateDir(t *testing.T) {
 		stateDir, configDir))
 
 	userInput(s, "/log start")
-	path, active := s.log.Status()
-	if !active {
+	path, _ := s.log.Status()
+	if path == "" {
 		t.Fatal("log not active after /log start")
 	}
 	wantPrefix := filepath.Join(stateDir, "logs") + string(filepath.Separator)
@@ -98,9 +98,9 @@ func TestLogRelativePathUnderStateDir(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	userInput(s, "/log start quest.log")
-	path, active := s.log.Status()
-	if want := filepath.Join(stateDir, "logs", "quest.log"); !active || path != want {
-		t.Errorf("relative log path = %q (active %v), want %q", path, active, want)
+	path, _ := s.log.Status()
+	if want := filepath.Join(stateDir, "logs", "quest.log"); path != want {
+		t.Errorf("relative log path = %q, want %q", path, want)
 	}
 	if _, err := os.Stat("quest.log"); !os.IsNotExist(err) {
 		t.Errorf("relative log must not land in the working directory (stat err %v)", err)
@@ -126,8 +126,8 @@ func TestLogDefaultPathWithRelativeStateDir(t *testing.T) {
 	uiMock.drainPrinted()
 
 	userInput(s, "/log start")
-	path, active := s.log.Status()
-	if !active {
+	path, _ := s.log.Status()
+	if path == "" {
 		t.Fatal("log not active after /log start")
 	}
 	wantDir := filepath.Join(cwd, "rel-state", "logs")
@@ -147,8 +147,8 @@ func TestLogCreatesPrivateDirsAndFiles(t *testing.T) {
 	uiMock.drainPrinted()
 
 	userInput(s, "/log start")
-	path, active := s.log.Status()
-	if !active {
+	path, _ := s.log.Status()
+	if path == "" {
 		t.Fatal("log not active after /log start")
 	}
 	for _, dir := range []string{stateDir, filepath.Join(stateDir, "logs")} {
@@ -175,8 +175,8 @@ func TestLogDefaultPathUnderConfigDir(t *testing.T) {
 	s, _, _ := newTestSession(t)
 
 	userInput(s, "/log start")
-	path, active := s.log.Status()
-	if !active {
+	path, _ := s.log.Status()
+	if path == "" {
 		t.Fatal("log not active after /log start")
 	}
 	wantPrefix := filepath.Join(s.config.ConfigDir, "logs") + string(filepath.Separator)
@@ -198,8 +198,8 @@ func TestLogSurvivesReload(t *testing.T) {
 
 	reloadNow(s)
 
-	if got, active := s.log.Status(); !active || got != path {
-		t.Fatalf("log did not survive reload: path=%q active=%v", got, active)
+	if got, _ := s.log.Status(); got != path {
+		t.Fatalf("log did not survive reload: path=%q, want %q", got, path)
 	}
 
 	completeLine(s, "after reload")
@@ -212,6 +212,56 @@ func TestLogSurvivesReload(t *testing.T) {
 	if !strings.Contains(string(data), "after reload") {
 		t.Errorf("line after reload missing from log:\n%s", data)
 	}
+}
+
+func TestLogModeBelongsToOpenFile(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+		rune.session.set("log_raw", "mine")
+		assert(rune.log.start("plain.log"))
+		assert(rune.session.get("log_raw") == "mine")
+		assert(select("#", rune.log.status()) == 1)
+		assert(select("#", rune.log.write("direct")) == 0)
+	`)
+	reloadNow(s)
+	completeLine(s, "\x1b[31mplain\x1b[0m")
+	assertSessionLua(t, s.engine, `
+		assert(rune.log.start("raw.log", {raw = true}))
+		assert(not rune.log.start("raw.log/invalid"))
+		rune.session.delete("log_raw")
+	`)
+	reloadNow(s)
+	completeLine(s, "\x1b[31mraw\x1b[0m")
+	assertSessionLua(t, s.engine, `assert(rune.log.stop())`)
+	for _, name := range []string{"plain", "raw"} {
+		data, err := os.ReadFile(filepath.Join(s.config.StateDir, "logs", name+".log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "\nplain\n"
+		if name == "raw" {
+			want = "\n\x1b[31mraw\x1b[0m\n"
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s log missing %q in %q", name, want, data)
+		}
+	}
+}
+
+func TestLogHooksStopAfterHostClosesLog(t *testing.T) {
+	s, _, _ := newTestSession(t)
+	assertSessionLua(t, s.engine, `assert(rune.log.start("closed.log"))`)
+	s.log.Stop()
+	completeLine(s, "discover closed log")
+	assertSessionLua(t, s.engine, `
+		writes = 0
+		rune._log.write = function() writes = writes + 1 end
+	`)
+	completeLine(s, "no retry")
+	assertSessionLua(t, s.engine, `
+		rune.input.echo("no retry")
+		assert(writes == 0, "hooks still writing")
+	`)
 }
 
 func TestLogStartTildePaths(t *testing.T) {
@@ -228,7 +278,7 @@ func TestLogStartTildePaths(t *testing.T) {
 		{"~user/session.log", filepath.Join(s.config.StateDir, "logs", "~user", "session.log")},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			got, err := s.log.Start(tc.path)
+			got, err := s.log.Start(tc.path, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -236,7 +286,7 @@ func TestLogStartTildePaths(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("logStart(%q) = %q, want %q", tc.path, got, tc.want)
 			}
-			if err := s.log.WriteLine("test line"); err != nil {
+			if _, err := s.log.WriteLine("test line"); err != nil {
 				t.Fatal(err)
 			}
 			content, err := os.ReadFile(tc.want)

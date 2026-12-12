@@ -52,8 +52,8 @@ func TestLogCommandStartRaw(t *testing.T) {
 	defer cleanup()
 
 	dispatchTestCommand(engine, "/log start raw quest.log")
-	if path, active := host.LogStatus(); !active || path != "quest.log" {
-		t.Fatalf("expected active log at quest.log, got %q active=%v", path, active)
+	if path, raw := host.ActiveLog(); !raw || path != "quest.log" {
+		t.Fatalf("expected raw log at quest.log, got %q raw=%v", path, raw)
 	}
 	engine.OnOutput(text.NewLine("\x1b[35mmagenta\x1b[m"))
 	if !logContains(host, "\x1b[35m") {
@@ -77,9 +77,7 @@ func TestLogRawModeSurvivesReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// /reload tears down the VM; the Go file handle and the session
-	// store survive. Rebuild the VM as Session.boot does and check the
-	// mode was restored.
+	// Rebuild the VM and recover the mode from the open log.
 	if err := engine.Init(); err != nil {
 		t.Fatal(err)
 	}
