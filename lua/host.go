@@ -63,8 +63,8 @@ type Host interface {
 	Reload()
 
 	// History
-	// HistoryEntries returns the recorded submissions, oldest first.
-	// The returned slice is read-only and valid only for the duration of the call.
+	// HistoryEntries returns a read-only snapshot, oldest first. Callers may
+	// retain it. Adding or trimming history must leave earlier snapshots intact.
 	HistoryEntries() []input.Submission
 	HistoryAdd(cmd string)
 

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"time"
 
 	"github.com/mmcdole/rune/input"
@@ -80,7 +81,7 @@ func (h luaHost) Reload() {
 // History
 
 func (h luaHost) HistoryEntries() []input.Submission {
-	return h.s.historyEntries
+	return slices.Clip(h.s.historyEntries)
 }
 
 // HistoryAdd records text-only rune.history.add entries as ordinary commands.

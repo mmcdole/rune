@@ -13,8 +13,13 @@ the layout and define commands, aliases, triggers, key bindings, and bars.
 
 ### Example
 
-- **Go** provides a generic "Picker" UI component that can display a list and filter it.
-- **Lua** decides that `Ctrl+R` opens that picker, populates it with command history, and defines what happens when an item is selected.
+- **Lua** binds `Ctrl+R` to the picker, passes a history snapshot as its item
+  source, and restores the selected entry and navigation state.
+- **Go** builds the picker rows directly from that snapshot and filters them
+  for display. Script-defined pickers can supply a Lua table of items.
+
+The snapshot shares history storage. Adding and trimming history leave existing
+entries intact, so a selection still refers to the row the user saw.
 
 Trigger matching splits the same way. Go tests a line against every trigger
 pattern in one call (`rune._regex.matcher`); Lua owns which triggers exist,

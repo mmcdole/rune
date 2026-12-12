@@ -137,50 +137,34 @@ local function eligible_history_line(line, prefix, separator, marker)
         and (prefix == "" or candidate:sub(1, #prefix) == prefix)
 end
 
--- Find the newest eligible physical history line matching prefix; "" matches
--- any prefix. Skip Verbatim entries, blank lines, slash-command lines, and lines
--- containing unresolved history references. Return the original line, which may
--- contain multiple separator-delimited commands, or nil when nothing matches.
-local function find_previous(prefix, history, separator, marker)
-    for i = #history, 1, -1 do
-        local entry = history[i]
-        if entry.mode == "command" then
-            local text = entry.text
-            if not text:find("[\r\n]") then
-                if eligible_history_line(text, prefix, separator, marker) then
-                    return text
-                end
-            else
-                -- A history entry can hold a batch. Expansion selects its most
-                -- recent eligible command line; history navigation recalls the block.
-                local lines = {}
-                local normalized = text:gsub("\r\n", "\n"):gsub("\r", "\n")
-                for line in (normalized .. "\n"):gmatch("(.-)\n") do
-                    lines[#lines + 1] = line
-                end
-                for j = #lines, 1, -1 do
-                    if eligible_history_line(lines[j], prefix, separator, marker) then
-                        return lines[j]
-                    end
-                end
+-- Search newest blocks first. Within a block, keep the last eligible
+-- physical line, preserving its original whitespace and separators.
+local function find_previous(prefix, separator, marker)
+    local from = 1
+    while true do
+        local pos, text = rune._history.candidate(prefix, from)
+        if not pos then return nil end
+
+        local latest
+        for line in text:gmatch("[^\r\n]+") do
+            if eligible_history_line(line, prefix, separator, marker) then
+                latest = line
             end
         end
+        if latest then return latest end
+        from = pos + 1
     end
 end
 
 -- Replace history-reference segments, retaining the source spelling elsewhere.
--- Loads history lazily on the first reference. Returns text unchanged when no
--- segment is a reference; if any reference has no match, prints a diagnostic
--- and returns false so the whole input line is skipped before hooks or sending.
+-- If any reference has no match, skip the whole line before hooks or sending.
 local function expand_commands(text, separator, marker)
     local pieces = {}
-    local history
     local expanded = false
     for piece in commands(text, separator) do
         local prefix = parse_history_reference(piece, marker, separator)
         if prefix ~= nil then
-            history = history or rune._history.entries()
-            local replacement = find_previous(prefix, history, separator, marker)
+            local replacement = find_previous(prefix, separator, marker)
             if not replacement then
                 rune.echo(rune.style.yellow("[History]") ..
                     " no matching command: " .. trim(piece))

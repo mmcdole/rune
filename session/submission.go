@@ -104,6 +104,8 @@ func (s *Session) addHistorySubmission(entry input.Submission) {
 	if len(s.historyEntries) > 0 && s.historyEntries[len(s.historyEntries)-1] == entry {
 		return
 	}
+	// Pickers can retain a view of these entries. Append and reslice only:
+	// clearing or shifting existing slots would change an open picker.
 	s.historyEntries = append(s.historyEntries, entry)
 	if len(s.historyEntries) > historyLimit {
 		s.historyEntries = s.historyEntries[len(s.historyEntries)-historyLimit:]
