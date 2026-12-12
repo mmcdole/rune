@@ -113,14 +113,11 @@ application policy.
   `ExecuteBindMsg`, `InputChangedMsg`, `PickerSelectMsg`, and `InputSubmittedMsg`)
   through one bounded `Events()` channel.
 
-Bubble Tea's update/render goroutine never blocks waiting for Session to drain
-that channel; every event is offered with the same non-blocking send. An
-`InputSubmittedMsg` atomically carries both the immutable authored submission
-and the editable draft that should follow it. Once Session accepts the event,
-the UI applies that same post-submit state locally; Session mirrors it and
-finishes the partial prompt, then calls `input_changed` when the draft text
-changed, before processing the submitted lines. If the queue is full,
-the UI leaves a submission in the draft editor and shows a warning.
+The Bubble Tea model is the sole sender on this buffered channel. It checks
+that the whole action fits before posting any of its events. Only Session can
+change the remaining capacity during the send, by freeing more space.
+If there is too little room, the UI keeps the draft and picker intact and
+shows a warning. Session handles the accepted events individually in order.
 
 Window size and search activity are reported immediately when they change.
 If the queue is full, the next render tick retries the latest values without
@@ -256,6 +253,13 @@ The renderer joins Input's separators to surrounding layout dividers.
 4. User selects an item.
 5. UI sends `PickerSelectMsg` (with the ID) back to Session.
 6. Session executes the stored Lua callback.
+
+Inline Tab posts the completed draft before the selection. Inline submission
+posts the selection before the command. Each pair must fit together. Escape
+and forced replacement dismiss immediately. If Session is busy, the UI keeps
+the exact cancellation IDs and retries them on render ticks. Each cancellation
+only releases its own Lua callback, so unrelated actions can proceed while
+cleanup is pending.
 
 ## 4. Networking & Telnet
 

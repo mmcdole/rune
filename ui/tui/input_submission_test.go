@@ -521,6 +521,63 @@ func TestBlockedDraftRetryDoesNotAllocate(t *testing.T) {
 	}
 }
 
+func TestPickerAcceptanceRequiresRoomForWholeAction(t *testing.T) {
+	for _, tc := range []struct {
+		inline bool
+		key    rune
+		want   int
+	}{
+		{false, tea.KeyEnter, 1},
+		{true, tea.KeyEnter, 2},
+		{true, tea.KeyTab, 2},
+	} {
+		ch := make(chan ui.UIEvent, tc.want)
+		m := newModel(ch)
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.Update(ui.PickerOptions{Inline: tc.inline, Items: pickerTestItems, CallbackID: 5})
+		m.Update(keyPress(tc.key))
+		if !m.input.isPicker() || m.input.value() != "" || len(ch) != 1 {
+			t.Fatal("changed while full")
+		}
+		<-ch
+		m.Update(keyPress(tc.key))
+		if m.input.isPicker() || len(ch) != tc.want {
+			t.Fatal("retry failed")
+		}
+		if tc.key == tea.KeyTab {
+			if _, ok := (<-ch).(ui.InputChangedMsg); !ok {
+				t.Fatal("missing edit")
+			}
+		}
+		if e, ok := (<-ch).(ui.PickerSelectMsg); !ok || !e.Accepted || e.CallbackID != 5 {
+			t.Fatal("missing acceptance")
+		}
+		if tc.inline && tc.key == tea.KeyEnter {
+			if _, ok := (<-ch).(ui.InputSubmittedMsg); !ok {
+				t.Fatal("missing submission")
+			}
+		}
+	}
+}
+
+func TestPickerReplacementsRetryExactCancellationIDs(t *testing.T) {
+	ch := make(chan ui.UIEvent, 1)
+	m := newModel(ch)
+	m.renderInterval = defaultRenderInterval
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for id := 1; id <= 100; id++ {
+		m.Update(ui.PickerOptions{Items: pickerTestItems, CallbackID: id * 10})
+	}
+	m.Update(keyPress(tea.KeyEsc))
+	<-ch
+	for id := 1; id <= 100; id++ {
+		m.Update(renderTick{})
+		if len(ch) != 1 || <-ch != (ui.PickerSelectMsg{CallbackID: id * 10}) {
+			t.Fatal("lost cancellation", id)
+		}
+	}
+}
+
 func TestDraftWaitsForSearchClose(t *testing.T) {
 	ch := make(chan ui.UIEvent, 1)
 	m := newModel(ch)
@@ -541,5 +598,29 @@ func TestDraftWaitsForSearchClose(t *testing.T) {
 	m.Update(renderTick{})
 	if len(ch) != 1 || <-ch != (ui.InputChangedMsg{Text: "look", Cursor: 4}) {
 		t.Fatal("missing draft after search close")
+	}
+}
+
+func TestDeferredPickerCancellationDoesNotBlockSubmission(t *testing.T) {
+	events := make(chan ui.UIEvent, 1)
+	m := newModel(events)
+	m.renderInterval = defaultRenderInterval
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(setInputMsg{text: "look", rev: 7})
+	m.Update(ui.PickerOptions{Items: pickerTestItems, CallbackID: 9})
+	m.Update(keyPress(tea.KeyEsc))
+	<-events
+	m.Update(keyPress(tea.KeyEnter))
+	want := ui.InputSubmittedMsg{Submission: input.Command("look"), Rev: 7}
+	if len(events) != 1 || <-events != want {
+		t.Fatal("cleanup blocked the submission")
+	}
+	m.Update(renderTick{})
+	if len(events) != 1 || <-events != (ui.PickerSelectMsg{CallbackID: 9}) {
+		t.Fatal("lost deferred cancellation")
+	}
+	m.Update(renderTick{})
+	if len(events) != 0 {
+		t.Fatal("duplicate cancellation")
 	}
 }
