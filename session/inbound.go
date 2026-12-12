@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"time"
 
 	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/network"
@@ -114,9 +115,6 @@ func (s *Session) handlePromptBoundary() {
 // handleServerLine processes a complete server line.
 func (s *Session) handleServerLine(payload string) {
 	// A complete line replaces a partial line, but follows a confirmed prompt.
-	// Cancel any pending IPC prompt-settle timer first so TCP-split server lines
-	// never emit bogus prompt fragments.
-	s.stopControlPromptTimer()
 	s.prompt.commitOrDiscard()
 
 	connectionID := s.connectionID
@@ -142,7 +140,6 @@ func (s *Session) handleServerLine(payload string) {
 // Partial lines replace each other; confirmed prompts are committed before
 // later server text.
 func (s *Session) handlePromptObservation(payload string, confirmed bool) {
-	s.stopControlPromptTimer()
 	connectionID := s.connectionID
 	s.prompt.commitIfConfirmed()
 	if confirmed {
@@ -152,29 +149,17 @@ func (s *Session) handlePromptObservation(payload string, confirmed bool) {
 		}
 	}
 
-	alreadyRecordedSame := s.prompt.active && s.prompt.ctlRecorded && s.prompt.ctlRecordedRaw == payload
-
 	line := text.NewLine(payload)
 	modified := s.engine.OnPrompt(line, confirmed)
 	// A prompt hook may replace the connection before it returns.
 	if s.connectionID != connectionID {
 		return
 	}
-	modified = text.SanitizeDisplay(modified)
-	cleanSafe := text.StripANSI(text.SanitizeDisplay(payload))
-	s.prompt.replace(modified, payload, cleanSafe, confirmed)
-
+	s.prompt.replace(text.SanitizeDisplay(modified), confirmed)
 	if confirmed {
-		if !alreadyRecordedSame {
-			s.recordControlEntry(ctl.KindPrompt, payload)
-		}
-		s.prompt.ctlRecorded = true
-		s.prompt.ctlRecordedRaw = payload
-	} else if alreadyRecordedSame {
-		s.prompt.ctlRecorded = true
-		s.prompt.ctlRecordedRaw = payload
+		s.recordControlEntry(ctl.KindPrompt, payload)
 	} else {
-		s.armControlPromptTimer()
+		s.recordControlEntry(ctl.KindPartial, payload)
 	}
 }
 
@@ -182,11 +167,8 @@ func (s *Session) handlePromptObservation(payload string, confirmed bool) {
 // processed prompt overlay before local output or an accepted game send.
 // Without an active overlay it leaves unrelated spans unchanged.
 func (s *Session) finishPartialLine() {
-	s.stopControlPromptTimer()
-	if s.prompt.active && !s.prompt.ctlRecorded {
-		s.recordControlEntry(ctl.KindPrompt, s.prompt.raw)
-		s.prompt.ctlRecorded = true
-		s.prompt.ctlRecordedRaw = s.prompt.raw
+	if s.ctlBuf != nil {
+		s.ctlBuf.CommitPartial(time.Now())
 	}
 	s.partialLine.discard()
 	if s.prompt.commit() {
@@ -303,26 +285,18 @@ func (b *partialLineBuffer) hasPartialLine() bool {
 // promptOverlay tracks server text displayed below scrollback. active remains
 // true when Lua gags the text to an empty string.
 type promptOverlay struct {
-	display        ui.UI
-	text           string
-	raw            string // pre-gag raw payload for ctlBuf recording
-	rawClean       string // pre-gag sanitized ANSI-stripped prompt text for IPC status
-	ctlRecorded    bool   // whether the current prompt has been emitted to ctlBuf
-	ctlRecordedRaw string // raw payload last emitted to ctlBuf (dedupes GA confirmation)
-	active         bool
-	confirmed      bool
+	display   ui.UI
+	text      string
+	active    bool
+	confirmed bool
 }
 
 func newPromptOverlay(display ui.UI) promptOverlay {
 	return promptOverlay{display: display}
 }
 
-func (p *promptOverlay) replace(text, raw, rawClean string, confirmed bool) {
+func (p *promptOverlay) replace(text string, confirmed bool) {
 	p.text = text
-	p.raw = raw
-	p.rawClean = rawClean
-	p.ctlRecorded = false
-	p.ctlRecordedRaw = ""
 	p.active = true
 	p.confirmed = confirmed
 	p.display.SetPrompt(text)
@@ -373,10 +347,6 @@ func (p *promptOverlay) discard() {
 
 func (p *promptOverlay) reset() {
 	p.text = ""
-	p.raw = ""
-	p.rawClean = ""
-	p.ctlRecorded = false
-	p.ctlRecordedRaw = ""
 	p.active = false
 	p.confirmed = false
 }

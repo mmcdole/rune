@@ -33,7 +33,6 @@ func newCLITestBackend(name string, readOnly bool) *cliTestBackend {
 			Address:   "tls://mud.example.com:4000",
 			TLS:       true,
 			ReadOnly:  readOnly,
-			Prompt:    "100hp> ",
 		},
 		buf:      ctl.NewOutputBuffer(100),
 		readOnly: readOnly,
@@ -178,7 +177,7 @@ func TestCtlListAndStatus(t *testing.T) {
 	if code := runCtlContext(context.Background(), []string{"--state-dir", stateDir, "-s", "prod", "status"}, strings.NewReader(""), &out, &errBuf); code != 0 {
 		t.Fatalf("status code = %d, stderr = %s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "name:") || !strings.Contains(out.String(), "100hp> ") {
+	if !strings.Contains(out.String(), "name:") || !strings.Contains(out.String(), "tls://mud.example.com:4000") {
 		t.Errorf("status output:\n%s", out.String())
 	}
 
@@ -190,7 +189,7 @@ func TestCtlListAndStatus(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
 		t.Fatalf("decode status json: %v", err)
 	}
-	if st.Name != "prod" || !st.TLS || st.Prompt != "100hp> " {
+	if st.Name != "prod" || !st.TLS {
 		t.Errorf("status json = %+v", st)
 	}
 }
@@ -265,6 +264,29 @@ func TestCtlSendPositionalStdinAndFlags(t *testing.T) {
 	errBuf.Reset()
 	if code := runCtlContext(context.Background(), []string{"--state-dir", stateDir, "-s", "prod", "send"}, strings.NewReader(""), &out, &errBuf); code != 1 {
 		t.Fatalf("empty stdin send code = %d, want 1", code)
+	}
+}
+
+func TestCtlTailPartialOnlyInJSON(t *testing.T) {
+	stateDir := shortCLIStateDir(t)
+	backend, _ := startTestCtlServer(t, stateDir, "prod", false)
+	backend.mu.Lock()
+	backend.buf.Append(ctl.KindPartial, "Name: ", "Name: ", time.Now())
+	backend.mu.Unlock()
+	args := []string{"--state-dir", stateDir, "-s", "prod", "tail", "-n", "0"}
+	var out, stderr bytes.Buffer
+	if code := runCtlContext(context.Background(), args, strings.NewReader(""), &out, &stderr); code != 0 || out.Len() != 0 {
+		t.Fatalf("plain tail: code %d, output %q, stderr %q", code, out.String(), stderr.String())
+	}
+	if code := runCtlContext(context.Background(), append(args, "--json"), strings.NewReader(""), &out, &stderr); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(out.Bytes(), &entry); err != nil || entry["kind"] != "partial" || entry["text"] != "Name: " {
+		t.Fatalf("JSON tail: %q (%v)", out.String(), err)
+	}
+	if _, ok := entry["seq"]; ok {
+		t.Fatalf("partial has seq: %v", entry)
 	}
 }
 

@@ -153,3 +153,28 @@ func wantSeqs(t *testing.T, label string, entries []Entry, want []uint64) {
 		}
 	}
 }
+
+func TestPartialOutsideHistory(t *testing.T) {
+	b := NewOutputBuffer(2)
+	now := time.Now()
+	b.Append(KindLine, "first", "first", now)
+	b.Append(KindPartial, "H", "H", now)
+	b.Append(KindPartial, "HP>", "HP>", now)
+	b.Append(KindLocal, "local", "local", now)
+	if b.CurrentSeq() != 2 {
+		t.Fatalf("cursor = %d", b.CurrentSeq())
+	}
+	rows := b.Query(OutputQuery{})
+	wantSeqs(t, "history and partial", rows, []uint64{1, 2, 0})
+	if rows[2].Kind != KindPartial || rows[2].Text != "HP>" {
+		t.Fatalf("unexpected partial: %+v", rows[2])
+	}
+	wantSeqs(t, "since latest", b.Query(OutputQuery{HasSince: true, Since: 2}), []uint64{0})
+	b.CommitPartial(now)
+	b.CommitPartial(now)
+	rows = b.Query(OutputQuery{})
+	wantSeqs(t, "committed once", rows, []uint64{2, 3})
+	if rows[1].Kind != KindPrompt || rows[1].Text != "HP>" {
+		t.Fatalf("unexpected prompt: %+v", rows[1])
+	}
+}

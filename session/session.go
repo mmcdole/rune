@@ -100,11 +100,8 @@ type Session struct {
 	update         updatePolicy
 
 	// Local IPC control socket (opt-in via Config.ControlName)
-	ctlBuf          *ctl.OutputBuffer
-	ctlServer       *ctl.Server
-	ctlPromptDelay  time.Duration    // settle delay before recording unconfirmed prompts
-	ctlPromptTimer  *time.Timer      // active when an unconfirmed prompt awaits settle
-	ctlPromptTimerC <-chan time.Time // nil when disarmed
+	ctlBuf    *ctl.OutputBuffer
+	ctlServer *ctl.Server
 }
 
 // internalEvent is a typed message produced by Session-owned asynchronous or
@@ -152,7 +149,6 @@ func New(net Network, uiInstance ui.UI, cfg Config) *Session {
 		cancelBackgroundWork: cancelBackgroundWork,
 		config:               cfg,
 		prompt:               newPromptOverlay(uiInstance),
-		ctlPromptDelay:       defaultControlPromptDelay,
 	}
 	if cfg.ControlName != "" {
 		s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
@@ -339,7 +335,6 @@ func (s *Session) applyPendingReload() {
 func (s *Session) processEvents(ctx context.Context) {
 	barTicker := time.NewTicker(250 * time.Millisecond)
 	defer barTicker.Stop()
-	defer s.stopControlPromptTimer()
 	for {
 		s.applyPendingReload()
 
@@ -359,8 +354,6 @@ func (s *Session) processEvents(ctx context.Context) {
 			s.handleInbound(inbound)
 		case evt := <-s.timerEvents:
 			s.handleTimer(evt)
-		case <-s.ctlPromptTimerC:
-			s.handleControlPromptSettle()
 		case <-barTicker.C:
 			s.handleBarTick()
 		case event := <-s.ui.Events():

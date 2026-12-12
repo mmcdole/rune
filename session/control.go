@@ -14,8 +14,6 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-const defaultControlPromptDelay = 50 * time.Millisecond
-
 // Control socket internal events. HTTP handler goroutines post these typed
 // requests onto Session.internalEvents and await the buffered reply channel so
 // all Session and Lua state reads/mutations stay serialized on the event loop.
@@ -179,7 +177,6 @@ func (s *Session) handleControlStatus(req ctlStatusReq) {
 		Address:   s.clientState.Address,
 		TLS:       s.clientState.Connected && network.IsTLSAddress(s.clientState.Address),
 		ReadOnly:  s.config.ControlReadOnly,
-		Prompt:    s.currentPrompt(),
 		Seq:       s.controlSeq(),
 	}
 }
@@ -307,46 +304,9 @@ func (s *Session) appendSafeControlEntry(kind, safe string) {
 	s.ctlBuf.Append(kind, text.StripANSI(safe), safe, time.Now())
 }
 
-func (s *Session) armControlPromptTimer() {
-	if s.ctlBuf == nil {
-		return
-	}
-	s.stopControlPromptTimer()
-	delay := s.ctlPromptDelay
-	if delay <= 0 {
-		delay = defaultControlPromptDelay
-	}
-	s.ctlPromptTimer = time.NewTimer(delay)
-	s.ctlPromptTimerC = s.ctlPromptTimer.C
-}
-
-func (s *Session) stopControlPromptTimer() {
-	if s.ctlPromptTimer != nil {
-		s.ctlPromptTimer.Stop()
-		s.ctlPromptTimer = nil
-	}
-	s.ctlPromptTimerC = nil
-}
-
-func (s *Session) handleControlPromptSettle() {
-	s.stopControlPromptTimer()
-	if s.prompt.active && !s.prompt.confirmed && !s.prompt.ctlRecorded {
-		s.recordControlEntry(ctl.KindPrompt, s.prompt.raw)
-		s.prompt.ctlRecorded = true
-		s.prompt.ctlRecordedRaw = s.prompt.raw
-	}
-}
-
 func (s *Session) controlSeq() uint64 {
 	if s.ctlBuf == nil {
 		return 0
 	}
 	return s.ctlBuf.CurrentSeq()
-}
-
-func (s *Session) currentPrompt() string {
-	if !s.prompt.active {
-		return ""
-	}
-	return s.prompt.rawClean
 }

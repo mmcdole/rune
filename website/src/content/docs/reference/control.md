@@ -50,9 +50,30 @@ a custom state directory.
 | Command | Description |
 |---|---|
 | `rune ctl list` (`ls`) | Scan `<state-dir>/ctl/*.sock`, query live instances (skipping stale sockets), and print name, PID, connection status, address, TLS, and readonly state. Supports `--json`. |
-| `rune ctl -s <name> status` | Print name, PID, connection status, address, TLS, readonly, current prompt, and latest `seq`. Supports `--json`. |
+| `rune ctl -s <name> status` | Print name, PID, connection status, address, TLS, readonly, and latest `seq`. Supports `--json`. |
 | `rune ctl -s <name> send [line]` | Send one line (or read lines from stdin when omitted or `-`) and print the `seq` cursor before execution. Flags: `--raw`, `--json`. |
 | `rune ctl -s <name> tail` | Read buffered entries or stream live entries. Flags: `-n <count>` (default `50`), `--since <seq>`, `-f`/`--follow`, `--json` (NDJSON), `--ansi`. |
+
+### Transcript and live prompts
+
+Plain `tail` and `tail -f` print one line per committed entry, including when
+piped to another command. Add `--json` to see the unfinished server line too.
+Both JSON modes print one object per line.
+
+```sh
+# Inspect just the current unfinished line, if any
+rune ctl -s prod tail -n 0 --json
+
+# Watch for a login prompt even on servers without Telnet prompt markers
+rune ctl -s prod tail -n 0 -f --json |
+  jq --unbuffered -r 'select(.kind == "partial" or .kind == "prompt") | .text' |
+  grep -m 1 '^Name:'
+```
+
+**Migrating from earlier versions.** The `prompt` field has moved out of
+`status`. Read `tail --json` or `GET /output` for both transcript entries
+and unfinished text in one snapshot. Clients that previously waited for a
+`prompt` after 50 ms of silence should also handle `partial` updates.
 
 ### Send modes
 
@@ -101,7 +122,6 @@ Returns the current session snapshot:
   "address": "tls://mud.example.com:4000",
   "tls": true,
   "readonly": false,
-  "prompt": "100hp 50mp> ",
   "seq": 42
 }
 ```
@@ -145,7 +165,12 @@ Query parameters:
 | `since=<S>` | Return entries with `seq > S`. Passing `since=0` without `last` returns all retained entries. |
 | `follow=0\|1` | `0` (default) returns a JSON array snapshot (`application/json`); `1` streams backlog and live entries as NDJSON (`application/x-ndjson`). |
 
-Each entry has the schema:
+The server applies `last` and `since` to transcript entries, then includes
+the current `partial` if one exists, even for `last=0`. A follow request
+subscribes at the same point as its snapshot. Start with an empty partial
+on each connection and replace it whenever a new `partial` arrives.
+
+Transcript entries carry a sequence number. For example,
 
 ```json
 {
@@ -162,6 +187,22 @@ Entry `kind` values:
 | Kind | Source |
 |---|---|
 | `line` | Server output line, captured before triggers run (gagged lines remain visible; ANSI color codes are kept in `raw`) |
-| `prompt` | Server prompt |
+| `prompt` | Server prompt confirmed by Telnet GA/EOR or finished by submission, an accepted send, or disconnect |
+| `partial` | Current unfinished server line, before Lua rewrites. Transient, with no `seq` |
 | `send` | Non-hidden user or IPC command |
 | `local` | Local main-window output (`rune.echo`, `/lua`, and system/error notices) |
+
+A `partial` carries the same timestamp and text fields as a transcript entry.
+Each update replaces the whole unfinished line. An empty update clears it
+before the completed line or prompt arrives. For example, a live reader
+might receive these three updates across two network reads.
+
+```json
+{"ts":"2026-12-10T15:30:01Z","kind":"partial","text":"You see","raw":"You see"}
+{"ts":"2026-12-10T15:30:02Z","kind":"partial","text":"","raw":""}
+{"seq":45,"ts":"2026-12-10T15:30:02Z","kind":"line","text":"You see a dragon.","raw":"You see a dragon."}
+```
+
+Only advance the replay cursor on entries with a `seq`. Partial updates
+never enter the ring buffer. A pause in the connection can last indefinitely
+without turning a line fragment into a prompt.

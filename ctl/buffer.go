@@ -9,7 +9,8 @@ import "time"
 // single event-loop goroutine and serializes IPC access through internalEvents.
 type OutputBuffer struct {
 	entries    []Entry
-	head       int // index of oldest entry when count == len(entries), else 0
+	partial    Entry // latest unfinished server line, outside the ring
+	head       int   // index of oldest entry when count == len(entries), else 0
 	count      int
 	seq        uint64
 	subBufSize int
@@ -51,11 +52,17 @@ func (b *OutputBuffer) subscriberCount() int {
 	return len(b.subs)
 }
 
-// Append records a new entry, assigns the next monotonic sequence number, and
-// fans it out non-blockingly to all active subscribers. A subscriber whose
+// Append records a transcript row or replaces the unfinished server line.
+// Only transcript rows advance the cursor. A subscriber whose
 // channel is full is evicted and its channel is closed so slow consumers never
 // block the producer.
 func (b *OutputBuffer) Append(kind, text, raw string, ts time.Time) Entry {
+	if kind == KindPartial {
+		return b.setPartial(text, raw, ts)
+	}
+	if kind == KindLine || kind == KindPrompt {
+		b.setPartial("", "", ts)
+	}
 	b.seq++
 	entry := Entry{
 		Seq:  b.seq,
@@ -74,6 +81,28 @@ func (b *OutputBuffer) Append(kind, text, raw string, ts time.Time) Entry {
 		b.head = (b.head + 1) % capN
 	}
 
+	b.publish(entry)
+	return entry
+}
+
+func (b *OutputBuffer) setPartial(text, raw string, ts time.Time) Entry {
+	if b.partial.Raw == raw && b.partial.Text == text {
+		return b.partial
+	}
+	entry := Entry{Kind: KindPartial, Text: text, Raw: raw, TS: ts.UTC()}
+	b.partial = entry
+	b.publish(entry)
+	return entry
+}
+
+// CommitPartial finishes an unconfirmed prompt on send or disconnect.
+func (b *OutputBuffer) CommitPartial(ts time.Time) {
+	if b.partial.Raw != "" {
+		b.Append(KindPrompt, b.partial.Text, b.partial.Raw, ts)
+	}
+}
+
+func (b *OutputBuffer) publish(entry Entry) {
 	for id, ch := range b.subs {
 		select {
 		case ch <- entry:
@@ -82,14 +111,19 @@ func (b *OutputBuffer) Append(kind, text, raw string, ts time.Time) Entry {
 			delete(b.subs, id)
 		}
 	}
-
-	return entry
 }
 
-// Query returns buffered entries matching q in chronological order (oldest
-// first). The returned slice is always non-nil and independent of the ring's
-// backing array.
+// Query applies last and since to history only. A new reader always gets
+// the current partial, even when requesting no backlog.
 func (b *OutputBuffer) Query(q OutputQuery) []Entry {
+	out := b.history(q)
+	if b.partial.Raw != "" {
+		out = append(out, b.partial)
+	}
+	return out
+}
+
+func (b *OutputBuffer) history(q OutputQuery) []Entry {
 	if b.count == 0 || (q.HasLast && q.Last <= 0) {
 		return []Entry{}
 	}
@@ -112,7 +146,7 @@ func (b *OutputBuffer) Query(q OutputQuery) []Entry {
 		matched = q.Last
 	}
 
-	out := make([]Entry, matched)
+	out := make([]Entry, matched, matched+1) // Leave room for the current partial.
 	for i := 0; i < matched; i++ {
 		out[i] = b.entries[(b.head+start+i)%capN]
 	}
@@ -120,7 +154,7 @@ func (b *OutputBuffer) Query(q OutputQuery) []Entry {
 }
 
 // Subscribe atomically snapshots matching backlog entries and registers a live
-// subscriber channel that receives every entry appended after this call.
+// subscriber channel for subsequent transcript rows and partial updates.
 func (b *OutputBuffer) Subscribe(q OutputQuery) ([]Entry, uint64, <-chan Entry) {
 	backlog := b.Query(q)
 	ch := make(chan Entry, b.subBufSize)

@@ -34,7 +34,6 @@ func newFakeBackend(name string, readOnly bool) *fakeBackend {
 			Address:   "tls://mud.example.com:4000",
 			TLS:       true,
 			ReadOnly:  readOnly,
-			Prompt:    "100hp> ",
 		},
 		buf: NewOutputBuffer(200),
 	}
@@ -219,7 +218,7 @@ func TestServerEndpointsAndClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Name != "mud" || !st.Connected || !st.TLS || st.ReadOnly || st.Prompt != "100hp> " || st.Seq != 2 {
+	if st.Name != "mud" || !st.Connected || !st.TLS || st.ReadOnly || st.Seq != 2 {
 		t.Fatalf("unexpected Status: %+v", st)
 	}
 

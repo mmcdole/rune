@@ -356,6 +356,12 @@ submitting input or accepting a game send commits that visible prefix; later
 server text begins a new line. This is the explicit trade-off for immediate
 partial-line display without a timer or per-MUD prompt pattern.
 
+The control socket keeps the latest sanitized, pre-hook partial line outside
+its transcript ring. A completed line replaces it, GA/EOR confirms it, and
+finishing the partial line commits it as a prompt. Only transcript entries
+advance the replay cursor. The UI overlay keeps the Lua-processed display
+text and tracks whether it is active and confirmed.
+
 A submission's local echo is printed when Session handles the submission. Since
 UI events go first, that is after all server text already displayed and before
 any batch still queued: the echo marks what the user had seen when they acted.
