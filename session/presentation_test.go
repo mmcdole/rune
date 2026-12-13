@@ -78,6 +78,23 @@ func TestResizeHookLayoutChangeAppliesInSameCycle(t *testing.T) {
 	}
 }
 
+func TestSearchStateIsIndependentFromScrollState(t *testing.T) {
+	s, _, _ := newTestSession(t)
+
+	s.handleUIEvent(ui.SearchStateChangedMsg(true))
+	if !s.clientState.SearchActive {
+		t.Fatal("search-active UI event did not update client state")
+	}
+	if s.clientState.Scrolled {
+		t.Fatal("search marked output as scrolled")
+	}
+
+	s.handleUIEvent(ui.SearchStateChangedMsg(false))
+	if s.clientState.SearchActive {
+		t.Fatal("search-close UI event left client state active")
+	}
+}
+
 func TestBarRefreshPublishesOnlySuccessfulSnapshots(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	uiMock.drainBarPushes()

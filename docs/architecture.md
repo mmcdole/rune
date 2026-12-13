@@ -90,7 +90,8 @@ any source or cancellation. Each channel preserves FIFO order.
 | `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
 | `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
 
-[draft.go](../session/draft.go) reconciles UI edits with changes made by Lua.
+[input.go](../session/input.go) reconciles UI edits with Lua changes, runs
+submitted lines, and records command history.
 [inbound.go](../session/inbound.go) applies Telnet events and uses
 [prompt.go](../session/prompt.go) to track partial lines and displayed prompts.
 
@@ -142,7 +143,7 @@ implements by default and the LuaJIT backend implements under `-tags luajit`.
 
 - **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) that delegates to Session and its storage services. Tests substitute a mock Host.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
-- **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/submission.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
+- **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/input.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
 - **Config publication:** Go owns the typed config schema and defaults. Session compares the UI-facing settings from `Engine.Config()` against what the UI last received at the end of each event, publishing an update only when they differ. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 

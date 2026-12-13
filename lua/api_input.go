@@ -106,7 +106,7 @@ func (e *Engine) registerInputFuncs() {
 		// rune._input.echo(text) echoes text the way Rune echoes a typed
 		// line: OnEcho (control characters made visible, then the echo
 		// hooks: core styling, log-echo, user rewrites or hiding), then a
-		// sanitized print, as session/submission.go does. Unconditional, like
+		// sanitized print, as Session does for submissions. Unconditional, like
 		// rune.history.add: an input hook checks ctx.hidden before calling it.
 		"echo": func(c *script.Call) error {
 			if styled, show := e.OnEcho(c.Str(1)); show {
