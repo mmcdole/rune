@@ -17,7 +17,7 @@
 --
 -- Options (beyond name, group):
 --   priority = 50        -- lower runs first
---   once     = true      -- remove after the first match (spans: first fire)
+--   once     = true      -- unregister before the first action (spans: on fire)
 --   gag      = true      -- hide the matching line (spans: every line)
 --   raw      = true      -- match the raw line, with ANSI codes
 --   on       = "output"  -- "output" (default) or "prompt"

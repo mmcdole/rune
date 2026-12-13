@@ -370,8 +370,7 @@ func (e *Engine) quarantineRunaway() {
 	}
 }
 
-// pauseWatchdog excludes time spent waiting for the user in an editor.
-// The script resumes with only the time it had left when the editor opened.
+// pauseWatchdog excludes time in the editor from the script's execution budget.
 func (e *Engine) pauseWatchdog(fn func()) error {
 	if e.deadline.IsZero() {
 		fn()

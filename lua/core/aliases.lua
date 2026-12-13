@@ -13,7 +13,7 @@
 --     clear, remove_group); see registry.lua
 --
 -- Options (beyond name, group):
---   once     = true  -- remove after the first match
+--   once     = true  -- unregister before running the action
 --   priority = 50    -- order among regex aliases (lower first)
 --
 -- Notes:
@@ -172,7 +172,7 @@ end
 
 -- A match consumes the input. Its result can supply a replacement command.
 local function fire(data, input, arg, field, expansion)
-    -- The callback can send the same command again.
+    -- A recursive send must bypass this one-shot alias.
     if data.once then
         data._handle:remove()
     end

@@ -168,7 +168,7 @@ func TestWatchdogPausedDuringBlockingHostCall(t *testing.T) {
 		t.Errorf("expected edited text to survive, got %v", sent)
 	}
 
-	// The re-armed deadline must still catch a runaway loop afterwards.
+	// The watchdog covers Lua code that runs after the editor returns.
 	err := engine.DoString("runaway", "rune.input.open_editor(''); "+runawayLoop())
 	if err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Errorf("watchdog not re-armed after pause: %v", err)
@@ -334,7 +334,7 @@ func TestWatchdogQuarantineEmitsQuarantinedHook(t *testing.T) {
 		t.Fatalf("expected watchdog quarantine notice, got:\n%s", printed)
 	}
 
-	// A once=true trigger interrupted by the watchdog still emits quarantined on both backends.
+	// One-shot triggers emit the same quarantine event as repeating triggers.
 	engine.CallTimeout = 50 * time.Millisecond
 	engine.OnOutput(text.NewLine("once-spin"))
 	engine.CallTimeout = defaultCallTimeout

@@ -374,10 +374,7 @@ func TestTabCompletionIgnoresShortPrefixAndInput(t *testing.T) {
 	assertInput(t, host, "brandish ")
 }
 
-// The word cache caps at 5,000 entries (MAX_WORDS in completion.lua) and
-// evicts in insertion order: past the cap the oldest words stop
-// completing while newer ones still do. Pins the contract, not the
-// data structure.
+// The completion cache retains the 5,000 most recently inserted words.
 func TestTabCompletionCacheEvictsOldestBeyondCap(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()

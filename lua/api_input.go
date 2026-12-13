@@ -58,8 +58,6 @@ func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line,
 // is returned to Session and must never be retried after possible side effects.
 func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
 	found, err := e.callModule("rune.input", "_execute_input_line", 0, []any{line.Text, line.Mode.String(), hidden}, nil)
-	// An error can happen after Lua sends something. Only use the fallback
-	// when the Lua function is missing, so we cannot send the same text twice.
 	if err != nil {
 		return err
 	}
@@ -245,7 +243,9 @@ func (e *Engine) registerHistoryFuncs() {
 	}, nil)
 }
 
-// The caller has already split physical lines for both modes.
+// Without Lua dispatch, only /quit and /reload run locally. Keep other
+// slash commands off the wire, even at password prompts. Verbatim input
+// always goes to the server unchanged.
 func (e *Engine) executeInputLineFallback(line input.Line) {
 	if line.Mode == input.ModeCommand && strings.HasPrefix(line.Text, "/") {
 		switch strings.TrimRight(line.Text, " \t") {
@@ -256,8 +256,7 @@ func (e *Engine) executeInputLineFallback(line input.Line) {
 			e.host.Reload()
 			return
 		}
-		// Without the dispatcher we cannot distinguish a local command
-		// from a slash-prefixed password. Verbatim mode stays literal.
+		// A slash starts a command only when followed by a name.
 		if len(line.Text) > 1 && line.Text[1] != ' ' && line.Text[1] != '\t' {
 			e.host.Print("Slash command withheld while Lua is unavailable. Use /reload or verbatim mode.")
 			return

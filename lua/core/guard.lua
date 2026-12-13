@@ -100,8 +100,7 @@ local function emit_guard_event(event, info, fallback)
 end
 
 local function disable_runaway(label, data)
-    -- One-shot callbacks are already removed. Disabling their handle is a
-    -- no-op, but observers still need to know which callback timed out.
+    -- Timeout reports include one-shot callbacks removed from the registry.
     if data and data.enabled then
         data.failures = (data.failures or 0) + 1
         data._handle:disable()

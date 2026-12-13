@@ -110,7 +110,7 @@ end
 local function fire_timer(data)
     local handle = data._handle
     local active = registry:active(data)
-    -- The wake-up is spent even if the callback is disabled or interrupted.
+    -- A one-shot expires on delivery, even when disabled.
     if not data.repeating then
         handle:remove()
     end

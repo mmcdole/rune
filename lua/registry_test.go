@@ -422,9 +422,7 @@ func TestRegistryCoreEntriesAreSealedAtBoot(t *testing.T) {
 	`)
 }
 
-// Regression: hooks.clear() removed the core trigger dispatcher, so every
-// trigger silently stopped. clear() now removes only user entries and
-// restores Rune's own.
+// Clearing user hooks restores core hooks, including trigger dispatch.
 func TestRegistryClearRestoresCoreDefaults(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
@@ -516,14 +514,7 @@ func TestRegistryUnknownOptionNotice(t *testing.T) {
 	}
 }
 
-// Single-identity rule (registry.lua): a registry entry with a natural key
-// (a bind's key, a bar's layout name, a command's name, an exact alias's
-// phrase) is registered under that key as its name, so the whole management
-// suite addresses it by the string the user typed. Anything that registers
-// under two identities is the bug these cover.
-
-// Registrations made without opts still answer to the management suite,
-// which is what the two-identity split used to prevent.
+// A registration's natural key doubles as its name for lookup and removal.
 func TestNaturalKeyIsTheName(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
