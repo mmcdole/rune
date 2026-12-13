@@ -190,7 +190,7 @@ func clipRow(s string, width int) string {
 
 // highlightRanges paints sorted column ranges on the original cells.
 // Render once so escape sequences from one match never feed into the next.
-func highlightRanges(row string, ranges []colRange, style uv.Style) string {
+func highlightRanges(row string, col int, ranges []colRange, style uv.Style) string {
 	if len(ranges) == 0 {
 		return row
 	}
@@ -199,7 +199,6 @@ func highlightRanges(row string, ranges []colRange, style uv.Style) string {
 		return row
 	}
 	line := lines[0]
-	col := 0
 	for i := range line {
 		for len(ranges) > 0 && ranges[0].end <= col {
 			ranges = ranges[1:]

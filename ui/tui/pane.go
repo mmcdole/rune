@@ -5,6 +5,8 @@ import (
 	"image"
 	"strings"
 
+	uv "github.com/charmbracelet/ultraviolet"
+
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -39,6 +41,7 @@ type pane struct {
 type lineHighlight struct {
 	seq    uint64
 	ranges []colRange
+	style  uv.Style
 }
 
 // rowMemo caches how many rows one line wraps to at one width.
@@ -273,7 +276,8 @@ func (p *pane) setHighlight(seq uint64, ranges []colRange) {
 		delete(p.wrapCache, p.highlight.seq)
 	}
 	delete(p.wrapCache, seq)
-	p.highlight = &lineHighlight{seq: seq, ranges: ranges}
+	style := styledCell(p.styles.overlayMatch.Render("x")).Style
+	p.highlight = &lineHighlight{seq: seq, ranges: ranges, style: style}
 	p.cacheValid = false
 }
 
@@ -408,7 +412,7 @@ func (p *pane) lineRows(i int, single *[1]string) []string {
 
 func (p *pane) singleRow(raw string, seq uint64, single *[1]string) []string {
 	if p.highlight != nil && seq == p.highlight.seq {
-		raw = p.highlightLine(raw)
+		raw = highlightRanges(raw, 0, p.highlight.ranges, p.highlight.style)
 	}
 	single[0] = raw
 	return single[:]
@@ -444,20 +448,24 @@ func (p *pane) wrapped(i int) wrappedLine {
 		clear(p.wrapCache)
 	}
 	line := p.scrollback.at(i)
-	if p.highlight != nil && seq == p.highlight.seq {
-		// Highlighting preserves visible text, so wrap points do not move.
-		line = p.highlightLine(line)
+	w := wrappedLine{rows: wrapLine(line, p.width)}
+	if h := p.highlight; h != nil && h.seq == seq {
+		// Wrap before styling. Escape sequences inside a run of spaces
+		// can change which spaces the word wrapper drops at a line break.
+		w.spans = wrapSpans(line, w.rows)
+		ranges := h.ranges
+		for j, span := range w.spans {
+			for len(ranges) > 0 && ranges[0].end <= span.start {
+				ranges = ranges[1:]
+			}
+			if len(ranges) > 0 && ranges[0].start < span.end {
+				w.rows[j] = highlightRanges(w.rows[j], span.start, ranges, h.style)
+			}
+		}
 	}
-	rows := wrapLine(line, p.width)
-	p.memoizeRows(seq, len(rows))
-	w := wrappedLine{rows: rows}
+	p.memoizeRows(seq, len(w.rows))
 	p.wrapCache[seq] = w
 	return w
-}
-
-func (p *pane) highlightLine(line string) string {
-	style := styledCell(p.styles.overlayMatch.Render("x")).Style
-	return highlightRanges(line, p.highlight.ranges, style)
 }
 
 func (p *pane) memoizeRows(seq uint64, count int) {

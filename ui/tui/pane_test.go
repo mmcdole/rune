@@ -1450,3 +1450,18 @@ func TestWrappedSearchHighlightKeepsOnlyActiveStyle(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchHighlightPreservesWrapPoints(t *testing.T) {
+	p, buf := newTestPane(3, 5, "abc  d")
+	before := p.wrapped(0).rows
+	p.setHighlight(buf.seq(0), []colRange{{2, 4}, {5, 6}})
+	after := p.wrapped(0).rows
+	if len(before) != len(after) {
+		t.Fatalf("highlight moved a line break: %q -> %q", before, after)
+	}
+	for i, row := range after {
+		if ansi.Strip(row) != before[i] || !strings.Contains(row, "\x1b[") {
+			t.Fatalf("highlighted row %d = %q, want styled %q", i, row, before[i])
+		}
+	}
+}

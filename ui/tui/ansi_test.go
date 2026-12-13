@@ -198,7 +198,7 @@ func TestHighlightRanges(t *testing.T) {
 		{"none", "unchanged", nil, "unchanged"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := highlightRanges(tc.row, tc.ranges, uv.Style{Attrs: uv.AttrBold})
+			got := highlightRanges(tc.row, 0, tc.ranges, uv.Style{Attrs: uv.AttrBold})
 			cells := func(s string) uv.Line { return uv.NewStyledString(s).Lines(ansi.GraphemeWidth)[0] }
 			if !slices.EqualFunc(cells(got), cells(tc.want), func(a, b uv.Cell) bool { return a.Equal(&b) }) {
 				t.Errorf("highlight %q: got %q, want %q", tc.row, got, tc.want)
