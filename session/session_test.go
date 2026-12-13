@@ -11,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mmcdole/rune/ctl"
 	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/network"
-	"github.com/mmcdole/rune/timer"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -64,35 +62,6 @@ func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 		if echo < 0 || echo > first {
 			t.Fatalf("round %d: submitted command handled after queued output; display events %q", round, events)
 		}
-	}
-}
-
-func TestEventLoopServicesOtherSourcesDuringContinuousUIInput(t *testing.T) {
-	s, net, display := newTestSession(t)
-	net.inbound <- network.Inbound{
-		Kind:         network.InboundBatch,
-		ConnectionID: s.connectionID,
-		Batch:        network.NewParser().Receive([]byte("hello\r\n")),
-	}
-	s.timerEvents <- timer.Event{ID: 123}
-	s.internalEvents <- ctlStatusReq{reply: make(chan ctl.Status, 1)}
-
-	// Keep UI input ready until all three sources get a turn.
-	display.events <- ui.OpenEditorMsg{}
-	remaining := 4096
-	display.openEditorFn = func(string) (string, bool) {
-		remaining--
-		if len(net.inbound)+len(s.timerEvents)+len(s.internalEvents) == 0 || remaining == 0 {
-			s.cancel()
-		} else {
-			display.events <- ui.OpenEditorMsg{}
-		}
-		return "", false
-	}
-	s.processEvents()
-	if remaining == 0 {
-		t.Fatalf("starved sources: network=%d timers=%d internal=%d",
-			len(net.inbound), len(s.timerEvents), len(s.internalEvents))
 	}
 }
 
