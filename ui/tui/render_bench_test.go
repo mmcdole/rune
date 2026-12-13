@@ -215,7 +215,8 @@ func BenchmarkRenderSearch(b *testing.B) {
 	for _, colored := range []bool{false, true} {
 		for _, query := range []string{"room", "not-present"} {
 			b.Run(fmt.Sprintf("colored=%t/query=%s", colored, query), func(b *testing.B) {
-				buffer := newScrollback(100000)
+				output := newPane(ui.OutputPaneName, 100000, defaultStyles())
+				buffer := output.scrollback
 				line := "You see an ordinary room with exits north and south."
 				if colored {
 					line = "\x1b[32m" + line + "\x1b[0m"
@@ -223,8 +224,8 @@ func BenchmarkRenderSearch(b *testing.B) {
 				for range 100000 {
 					buffer.append(line)
 				}
-				search := newSearch(buffer, defaultStyles())
-				search.open(query, searchScope{})
+				search := newSearch(output)
+				search.open(query)
 				b.ReportAllocs()
 				for b.Loop() {
 					search.reopen(query)

@@ -125,7 +125,6 @@ func (i *inputField) handlePaste(text string) {
 		return
 	case modeSearch:
 		i.search.typeText(text)
-		i.previewSearch()
 		return
 	}
 	i.pasteIntoDraft(text)
@@ -139,7 +138,6 @@ func (i *inputField) selectOlderSearch() bool {
 		return false
 	}
 	i.search.selectOlder()
-	i.previewSearch()
 	return true
 }
 
@@ -148,7 +146,6 @@ func (i *inputField) selectNewerSearch() bool {
 		return false
 	}
 	i.search.selectNewer()
-	i.previewSearch()
 	return true
 }
 
@@ -296,12 +293,10 @@ func (i *inputField) handleSearchKey(msg tea.KeyPressMsg) {
 
 	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift):
 		i.search.backspace()
-		i.previewSearch()
 
 	default:
 		if msg.Text != "" {
 			i.search.typeText(msg.Text)
-			i.previewSearch()
 		}
 	}
 }

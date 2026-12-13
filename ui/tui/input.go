@@ -21,16 +21,12 @@ const (
 )
 
 // inputHost is inputField's connection to the owning model. Input routing
-// stays here; Session delivery and output navigation stay with the host.
+// stays here; Session delivery and manual scrolling stay with the host.
 type inputHost interface {
 	cancelPicker(id int)
 	draftChanged(draftChange)
 	postInput(...ui.UIEvent) bool
 	handleScrollKey(tea.KeyPressMsg) bool
-	openSearch() searchScope
-	previewSearch(searchMatch, bool)
-	commitSearch()
-	cancelSearch()
 }
 
 // inputField owns editable content, picker/search overlays, input transitions,
@@ -88,7 +84,7 @@ func newInputField(styles styleSet, search *search) *inputField {
 // callback) when the input is cleared or enters the draft editor.
 func (i *inputField) setText(text string, rev uint64) {
 	i.rev = rev
-	i.closeSearchIfOpen()
+	i.closeSearch(false)
 	i.historyRecall = false
 	wasMode := i.mode
 	i.setValue(text)
@@ -109,7 +105,7 @@ func (i *inputField) setText(text string, rev uint64) {
 // verbatim is forced even for one safe, non-empty physical line.
 func (i *inputField) setSubmission(submission input.Submission, rev uint64) {
 	i.rev = rev
-	i.closeSearchIfOpen()
+	i.closeSearch(false)
 	i.closePickerIfOpen()
 	i.historyRecall = true
 	i.reset()
@@ -179,7 +175,7 @@ func (i *inputField) showPicker(opts ui.PickerOptions) {
 	}
 	// Picker and search overlays are mutually exclusive; the newcomer
 	// wins, the open search settles as cancelled.
-	i.closeSearchIfOpen()
+	i.closeSearch(false)
 	i.closePickerIfOpen()
 
 	i.pickerOptions = opts
@@ -209,16 +205,11 @@ func (i *inputField) showSearch(opts ui.SearchOptions) {
 	}
 	i.closePickerIfOpen()
 	if i.mode != modeSearch {
-		var scope searchScope
-		if i.host != nil {
-			scope = i.host.openSearch()
-		}
-		i.search.open(opts.Query, scope)
+		i.search.open(opts.Query)
 		i.mode = modeSearch
 	} else {
 		i.search.reopen(opts.Query)
 	}
-	i.previewSearch()
 }
 
 // --- Local edit and draft operations ---
@@ -335,7 +326,7 @@ func (i *inputField) toggleSubmissionMode() {
 // openDraftEditor replaces the active input with a canonical structured draft.
 // It does not submit.
 func (i *inputField) openDraftEditor(text string, cursor int) {
-	i.closeSearchIfOpen()
+	i.closeSearch(false)
 	i.closePickerIfOpen()
 	i.enterDraft()
 	i.editor.set(text, cursor)
@@ -417,44 +408,19 @@ func (i *inputField) hidePicker() {
 	i.pickerOptions = ui.PickerOptions{}
 }
 
-func (i *inputField) closeSearchIfOpen() {
-	if i.mode == modeSearch {
-		i.closeSearch(false)
-	}
-}
-
-// previewSearch centers the output window on the current selection (live
-// preview); with no match it restores the pre-search position so a
-// query edit that empties the result set snaps back.
-func (i *inputField) previewSearch() {
-	if i.host == nil {
-		return
-	}
-	m, ok := i.search.selectedMatch()
-	i.host.previewSearch(m, ok)
-}
-
-// closeSearch is the single exit path from search mode: resets the
-// mode, hides the overlay, and settles the output window exactly once -
-// committed (stay at the match) or cancelled (restore the snapshot).
 func (i *inputField) closeSearch(accepted bool) {
-	i.hideSearch()
-	if i.host == nil {
-		return
-	}
-	if accepted {
-		i.host.commitSearch()
-	} else {
-		i.host.cancelSearch()
+	if i.mode == modeSearch {
+		i.mode = modeNormal
+		i.search.close(accepted)
 	}
 }
 
-// hideSearch closes the search overlay. Query and match state persist
-// in the widget for the next showSearch.
-func (i *inputField) hideSearch() {
+// Clearing output invalidates both the preview and its cancel position.
+func (i *inputField) resetSearch() {
 	if i.mode == modeSearch {
 		i.mode = modeNormal
 	}
+	i.search.reset()
 }
 
 func (i *inputField) postInput(events ...ui.UIEvent) bool {

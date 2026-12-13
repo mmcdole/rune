@@ -197,6 +197,11 @@ overlay/result geometry and draft text revisions without copying or reshaping
 the draft. Draft edits remain conservative because layout may measure them at
 several widths.
 
+Search saves the output position and highlight when it opens. It previews
+matches against the history available at that point. Enter keeps the preview
+and Escape restores the saved view. Both moves wait for the final layout
+because closing search changes the height of the output pane.
+
 Rendering builds the screen from that layout. `Model` renders the first change
 after idle immediately, then coalesces changes inside a 16ms window. Its timer
 stops when nothing changes. Bubble Tea has a separate terminal flush clock.

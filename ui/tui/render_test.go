@@ -599,7 +599,7 @@ func TestInputTransitionsMatchFreshLayout(t *testing.T) {
 				m.Update(msg)
 				fresh.Update(msg)
 				fresh.applyLayout()
-				fresh.applySearchPosition(true)
+				fresh.input.search.applyPosition(fresh.input.mode == modeSearch)
 				fresh.render()
 				if m.View().Content != fresh.View().Content {
 					t.Fatalf("%T (%v) differed from a fresh layout", msg, msg)

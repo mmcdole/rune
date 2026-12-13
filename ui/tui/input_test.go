@@ -124,7 +124,7 @@ func TestDraftEditorMeasurementAndViewDoNotChangeNavigation(t *testing.T) {
 func TestSearchKeepsCursorVisibleAtNarrowWidths(t *testing.T) {
 	for _, width := range []int{1, 3, 4, 5, 10, 40} {
 		in := newTestInput(width)
-		in.search.open(strings.Repeat("query", 20), searchScope{})
+		in.search.open(strings.Repeat("query", 20))
 		in.mode = modeSearch
 		in.setSize(width, in.measureHeight(in.width, 1<<14))
 		view := text.StripANSI(in.view())
@@ -385,9 +385,8 @@ func TestInputInlinePickerSeedsFilterFromInput(t *testing.T) {
 }
 
 func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
-	buf := newTestBuffer("a thief passes")
 	styles := defaultStyles()
-	s := newSearch(buf, styles)
+	s := newTestSearch("a thief passes")
 	in := newInputField(styles, s)
 	in.setValue("COMMAND-DRAFT")
 	in.showSearch(ui.SearchOptions{Query: "thief"})
@@ -411,7 +410,7 @@ func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
 		t.Fatalf("search lost help or match count: %q", rows)
 	}
 
-	in.hideSearch()
+	in.closeSearch(false)
 	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
 	if view := text.StripANSI(in.view()); !strings.Contains(view, "COMMAND-DRAFT") {
 		t.Fatalf("command draft did not return after search closed:\n%s", view)

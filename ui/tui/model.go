@@ -21,17 +21,6 @@ const paneCapacity = 1000
 // Matches the common terminal-emulator default.
 const wheelScrollLines = 3
 
-// searchViewState tracks output position and highlighting during a search.
-// The search widget owns query/results; inputField owns interaction mode.
-type searchViewState struct {
-	snapshot   scrollPos
-	focus      *searchMatch
-	priorFocus *searchMatch
-	// Navigation waits until Update has applied the final output window size.
-	positionPending bool
-	restore         bool
-}
-
 // model is the main Bubble Tea model for the TUI. It routes messages
 // between the session and the widgets; input-mode policy lives in
 // inputField; layout planning and canvas rendering are separate.
@@ -44,9 +33,6 @@ type model struct {
 	output *pane
 	input  *inputField
 	panes  map[string]*pane
-
-	// Output geometry and focus for the active/committed search result.
-	searchView searchViewState
 
 	// Push-based state from Session
 	layout     ui.LayoutTree
@@ -81,7 +67,7 @@ type model struct {
 func newModel(events chan<- ui.UIEvent) *model {
 	styles := defaultStyles()
 	output := newPane(ui.OutputPaneName, 100000, styles)
-	s := newSearch(output.scrollback, styles)
+	s := newSearch(output)
 	in := newInputField(styles, s)
 
 	m := &model{
@@ -151,7 +137,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if layout {
 		m.applyLayout()
 	}
-	m.applySearchPosition(previousOutput != m.layoutPlan.output)
+	m.input.search.applyPosition(searching && previousOutput != m.layoutPlan.output)
 
 	if render {
 		m.dirty = true
@@ -336,13 +322,9 @@ func (m *model) syncBars(content map[string]ui.BarContent) (changed, layout bool
 // dropOutputSearch abandons an active scrollback search before the output
 // buffer it anchors to is emptied.
 func (m *model) dropOutputSearch(name string) {
-	if name != ui.OutputPaneName {
-		return
+	if name == ui.OutputPaneName {
+		m.input.resetSearch()
 	}
-	if m.input.mode == modeSearch {
-		m.input.hideSearch()
-	}
-	m.searchView = searchViewState{}
 }
 
 // scrollPane applies one navigation operation to an existing pane.
@@ -473,91 +455,8 @@ func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-// Search-host effects: the output window half of scrollback search.
-// inputField drives the mode; these methods move the output window. They
-// never report scroll state themselves: renderIfDue reports whatever position
-// the update settles on.
-
-// openSearch snapshots the output window and committed highlight for cancel, then
-// returns the temporal origin the search widget should scan around.
-func (m *model) openSearch() searchScope {
-	m.searchView.snapshot = m.output.saveScroll()
-	m.searchView.priorFocus = m.searchView.focus
-
-	scope := searchScope{}
-	if m.output.scrollback.len() > 0 {
-		scope.originSeq = m.searchView.snapshot.bottomSeq
-		scope.originSet = true
-	}
-	if m.searchView.focus != nil {
-		scope.resumeSeq = m.searchView.focus.seq
-		scope.resumeSet = true
-	}
-	return scope
-}
-
-// previewSearch centers and highlights the selected match; with no
-// match it returns the output window to the pre-search position.
-func (m *model) previewSearch(match searchMatch, ok bool) {
-	m.searchView.positionPending = true
-	m.searchView.restore = !ok
-	if ok {
-		m.setSearchFocus(&match)
-	} else {
-		m.setSearchFocus(nil)
-	}
-}
-
-// commitSearch keeps the accepted match centered and highlighted after the
-// navigator closes. Manual output window navigation clears the marker.
-func (m *model) commitSearch() { m.endSearch(m.searchView.focus) }
-
-// cancelSearch restores both the position and any committed highlight that
-// existed when the navigator opened.
-func (m *model) cancelSearch() {
-	m.searchView.restore = true
-	m.endSearch(m.searchView.priorFocus)
-}
-
-// endSearch closes the navigator with focus as the highlighted match, if any.
-func (m *model) endSearch(focus *searchMatch) {
-	m.searchView.positionPending = true
-	m.setSearchFocus(focus)
-	m.searchView.priorFocus = nil
-}
-
-// --- Search view helpers ---
-
-// clearCommittedSearchFocus retires the accepted marker before deliberate
-// output window navigation. An active search still owns its preview marker.
 func (m *model) clearCommittedSearchFocus() {
-	if m.input.mode == modeSearch || m.searchView.focus == nil {
-		return
-	}
-	m.setSearchFocus(nil)
-}
-
-// applySearchPosition runs after layout, keeping active previews centered and
-// settling a close against the final output window rather than an intermediate one.
-func (m *model) applySearchPosition(geometryChanged bool) {
-	state := &m.searchView
-	if !state.positionPending && !(m.input.mode == modeSearch && geometryChanged) {
-		return
-	}
-	if state.restore {
-		m.output.restoreScroll(state.snapshot)
-	} else if state.focus != nil {
-		m.output.centerOn(state.focus.seq, state.focus.col())
-	}
-	state.positionPending, state.restore = false, false
-}
-
-// setSearchFocus updates the highlighted search match in the output pane.
-func (m *model) setSearchFocus(focus *searchMatch) {
-	m.searchView.focus = focus
-	if focus != nil {
-		m.output.setHighlight(focus.seq, focus.ranges)
-	} else {
-		m.output.clearHighlight()
+	if m.input.mode != modeSearch && m.input.search.view.focus != nil {
+		m.input.search.setFocus(nil)
 	}
 }

@@ -625,7 +625,6 @@ func TestPasteMsgEditsSearchQueryWithoutChangingDraft(t *testing.T) {
 	h := newInputHarness()
 	h.buf.append("a thief passes")
 	h.in.showSearch(ui.SearchOptions{})
-	previews := len(h.previews)
 
 	h.in.handlePaste("thief")
 	h.in.setSize(80, h.in.measureHeight(80, ui.MaxLayoutCells))
@@ -634,8 +633,8 @@ func TestPasteMsgEditsSearchQueryWithoutChangingDraft(t *testing.T) {
 	if !strings.Contains(view, "Search: thief") {
 		t.Fatalf("search view after paste does not contain query: %q", view)
 	}
-	if len(h.previews) != previews+1 || !h.previews[len(h.previews)-1] {
-		t.Fatalf("search paste previews = %v, want one additional match preview", h.previews)
+	if h.in.search.output.highlight == nil {
+		t.Fatal("pasted query did not highlight a match")
 	}
 	if got := h.in.value(); got != "" {
 		t.Fatalf("search paste changed hidden draft to %q", got)
@@ -948,7 +947,7 @@ func TestModifiedEscapeDoesNotCancelInternalModes(t *testing.T) {
 			h := newInputHarness()
 			tt.setup(h)
 			h.events = nil
-			cancels := h.cancels
+			before := h.in.search.view
 
 			h.in.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc, Mod: tea.ModShift})
 
@@ -958,8 +957,8 @@ func TestModifiedEscapeDoesNotCancelInternalModes(t *testing.T) {
 			if selects := h.pickerSelects(); len(selects) != 0 {
 				t.Fatalf("modified Escape settled picker: %v", selects)
 			}
-			if h.cancels != cancels {
-				t.Fatalf("modified Escape cancelled search: got %d cancels, want %d", h.cancels, cancels)
+			if h.in.search.view != before {
+				t.Fatal("modified Escape changed the search preview")
 			}
 		})
 	}
@@ -1139,47 +1138,41 @@ func TestReboundHomeOverridesInputCursor(t *testing.T) {
 	}
 }
 
-// TestSearchSettledOnEveryExit mirrors the picker invariant for search:
-// every path out of modeSearch resets the mode and settles the
-// output window exactly once - one commitSearch or one cancelSearch.
 func TestSearchSettledOnEveryExit(t *testing.T) {
 	cases := []struct {
-		name    string
-		exit    func(h *inputHarness)
-		commits int
-		cancels int
+		name     string
+		exit     func(h *inputHarness)
+		accept   bool
+		wantMode inputMode
 	}{
 		{
-			name:    "escape cancels",
-			exit:    func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEsc)) },
-			cancels: 1,
+			name: "escape cancels",
+			exit: func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEsc)) },
 		},
 		{
-			name:    "ctrl+c cancels",
-			exit:    func(h *inputHarness) { h.in.handleKey(ctrlPress('c')) },
-			cancels: 1,
+			name: "ctrl+c cancels",
+			exit: func(h *inputHarness) { h.in.handleKey(ctrlPress('c')) },
 		},
 		{
-			name:    "enter commits",
-			exit:    func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEnter)) },
-			commits: 1,
+			name:   "enter commits",
+			exit:   func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEnter)) },
+			accept: true,
 		},
 		{
-			name:    "keypad enter commits",
-			exit:    func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyKpEnter)) },
-			commits: 1,
+			name:   "keypad enter commits",
+			exit:   func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyKpEnter)) },
+			accept: true,
 		},
 		{
-			name:    "SetText cancels once",
-			exit:    func(h *inputHarness) { h.in.setText("go north", 0) },
-			cancels: 1,
+			name: "SetText cancels",
+			exit: func(h *inputHarness) { h.in.setText("go north", 0) },
 		},
 		{
 			name: "opening a picker cancels the search",
 			exit: func(h *inputHarness) {
 				h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 			},
-			cancels: 1,
+			wantMode: modePickerModal,
 		},
 	}
 
@@ -1187,26 +1180,25 @@ func TestSearchSettledOnEveryExit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newInputHarness()
 			h.buf.append("a thief passes")
+			for range 20 {
+				h.buf.append("quiet")
+			}
 			h.in.showSearch(ui.SearchOptions{Query: "thief"})
 			if h.in.mode != modeSearch {
 				t.Fatalf("expected modeSearch after ShowSearch, got %v", h.in.mode)
 			}
-			if h.opens != 1 {
-				t.Fatalf("expected one openSearch, got %d", h.opens)
+			s := h.in.search
+			s.applyPosition(false)
+			if s.output.highlight == nil || s.output.live {
+				t.Fatal("missing initial preview")
 			}
-
 			tc.exit(h)
-
-			if h.commits != tc.commits || h.cancels != tc.cancels {
-				t.Fatalf("commits/cancels = %d/%d, want %d/%d",
-					h.commits, h.cancels, tc.commits, tc.cancels)
+			s.applyPosition(false)
+			if h.in.mode != tc.wantMode {
+				t.Fatalf("mode = %v, want %v", h.in.mode, tc.wantMode)
 			}
-			if tc.name == "opening a picker cancels the search" {
-				if h.in.mode != modePickerModal {
-					t.Fatalf("expected modePickerModal after picker-over-search, got %v", h.in.mode)
-				}
-			} else if h.in.mode != modeNormal {
-				t.Fatalf("expected modeNormal after exit, got %v", h.in.mode)
+			if (s.output.highlight != nil) != tc.accept || s.output.live == tc.accept {
+				t.Fatalf("highlight = %v, live = %v after exit", s.output.highlight, s.output.live)
 			}
 		})
 	}
@@ -1221,22 +1213,21 @@ func TestSearchOpensWithPreviewAndSteps(t *testing.T) {
 	h.buf.append("thief two")
 
 	h.in.showSearch(ui.SearchOptions{Query: "thief"})
-	if len(h.previews) != 1 || !h.previews[0] {
-		t.Fatalf("open should preview the newest match, previews = %v", h.previews)
+	output := h.in.search.output
+	check := func(index int) {
+		t.Helper()
+		if output.highlight == nil || output.highlight.seq != h.buf.seq(index) {
+			t.Fatalf("highlight = %+v, want line %d", output.highlight, index)
+		}
 	}
-
-	h.in.handleKey(keyPress(tea.KeyDown))
+	check(2)
 	h.in.handleKey(keyPress(tea.KeyUp))
-	if len(h.previews) != 3 {
-		t.Fatalf("selection moves should re-preview, previews = %v", h.previews)
-	}
-
-	// Editing the query re-previews; a query with no matches previews
-	// ok=false (restores the snapshot).
+	check(0)
+	h.in.handleKey(keyPress(tea.KeyDown))
+	check(2)
 	h.in.handleKey(textPress("zzz"))
-	last := h.previews[len(h.previews)-1]
-	if last {
-		t.Fatal("no-match query must preview ok=false")
+	if output.highlight != nil {
+		t.Fatal("no-match query retained the highlight")
 	}
 }
 
@@ -1274,7 +1265,7 @@ func TestSearchIgnoredWhileDraftEditorActive(t *testing.T) {
 	if h.in.mode != modeDraftEditor {
 		t.Fatalf("search must not open over a draft editor, got %v", h.in.mode)
 	}
-	if h.opens != 0 || len(h.previews) != 0 {
+	if h.in.search.query != "" || h.in.search.view.positionPending {
 		t.Fatal("refused ShowSearch must produce zero effects")
 	}
 }

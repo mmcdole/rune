@@ -202,30 +202,9 @@ func staggeredLayout() ui.LayoutNode {
 
 // --- Input harness and key helpers ---
 
-// recordingSearchEffects records search calls so tests can
-// assert the settle-exactly-once invariant.
-type recordingSearchEffects struct {
-	opens    int
-	scope    searchScope
-	previews []bool // ok flag of each previewSearch call
-	commits  int
-	cancels  int
-}
-
-func (r *recordingSearchEffects) openSearch() searchScope {
-	r.opens++
-	return r.scope
-}
-func (r *recordingSearchEffects) previewSearch(_ searchMatch, ok bool) {
-	r.previews = append(r.previews, ok)
-}
-func (r *recordingSearchEffects) commitSearch() { r.commits++ }
-func (r *recordingSearchEffects) cancelSearch() { r.cancels++ }
-
 // inputHarness drives an inputField directly, recording UI events
 // and submitted lines.
 type inputHarness struct {
-	recordingSearchEffects
 	in         *inputField
 	events     []ui.UIEvent
 	submitted  []input.Submission
@@ -235,12 +214,11 @@ type inputHarness struct {
 }
 
 func newInputHarness() *inputHarness {
-	h := &inputHarness{
-		accept: true,
-		buf:    newScrollback(100),
-	}
 	styles := defaultStyles()
-	h.in = newInputField(styles, newSearch(h.buf, styles))
+	output := newPane(ui.OutputPaneName, 100, styles)
+	output.setSize(80, 10)
+	h := &inputHarness{accept: true, buf: output.scrollback}
+	h.in = newInputField(styles, newSearch(output))
 	h.in.host = h
 	return h
 }
@@ -322,7 +300,7 @@ var pickerTestItems = []ui.PickerItem{
 
 func newTestInput(width int) *inputField {
 	styles := defaultStyles()
-	in := newInputField(styles, newSearch(newScrollback(100), styles))
+	in := newInputField(styles, newSearch(newPane(ui.OutputPaneName, 100, styles)))
 	in.setSize(width, in.measureHeight(width, ui.MaxLayoutCells))
 	return in
 }
