@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mmcdole/rune/input"
@@ -152,13 +154,21 @@ func (i *inputField) setBindings(keys input.Bindings) {
 	i.discardPending = false
 }
 
-// showPicker enters the requested picker mode and records the callback
-// to settle when the picker closes.
+// A deferred completion must still belong to the current draft. Ordinary
+// pickers can replace other overlays, but never a multiline draft.
+func (i *inputField) canShowPicker(opts ui.PickerOptions) bool {
+	if opts.Prefix == "" {
+		return i.mode != modeDraftEditor
+	}
+	if i.mode != modeNormal || i.selected {
+		return false
+	}
+	text := i.value()
+	return strings.HasPrefix(text, opts.Prefix) && !(opts.DismissOnSpace && strings.ContainsRune(text, ' '))
+}
+
 func (i *inputField) showPicker(opts ui.PickerOptions) {
-	// Completion/history pickers are single-line concepts. If a script
-	// asks for one while a structured draft is active, settle its callback
-	// immediately instead of layering conflicting input modes.
-	if i.mode == modeDraftEditor {
+	if !i.canShowPicker(opts) {
 		if i.host != nil {
 			i.host.cancelPicker(opts.CallbackID)
 		}

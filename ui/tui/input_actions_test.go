@@ -360,3 +360,65 @@ func TestWordActionsInDraftEditorAndInlinePicker(t *testing.T) {
 		t.Fatalf("picker settlement = %+v", got)
 	}
 }
+
+func TestSlashTypingDoesNotWaitForCompletion(t *testing.T) {
+	// Delay Lua's response until after each possible prefix, including Enter.
+	for reply := 0; reply <= 5; reply++ {
+		h := newInputHarness()
+		h.in.keys["/"] = input.Binding{Action: "input.command_picker", Enabled: true}
+		h.in.handleKey(textPress("/"))
+		if h.in.value() != "/" || len(h.events) != 2 ||
+			h.events[0] != (ui.InputChangedMsg{Text: "/", Cursor: 1}) || h.events[1] != ui.ExecuteBindMsg("/") {
+			t.Fatalf("expected a local edit before requesting completion, got %v", h.events)
+		}
+		for n, key := range []tea.KeyPressMsg{textPress("q"), textPress("u"), textPress("i"), textPress("t"), keyPress(tea.KeyEnter)} {
+			if reply == n {
+				h.in.showPicker(commandPicker())
+				if h.in.mode != modePickerInline {
+					t.Fatalf("picker missing for %q", h.in.value())
+				}
+			}
+			h.in.handleKey(key)
+		}
+		if reply == 5 {
+			h.in.showPicker(commandPicker())
+		}
+		if len(h.submitted) != 1 || h.submitted[0] != input.Command("/quit") || h.in.isPicker() {
+			t.Fatalf("reply after %d keys: submitted %+v, mode %v", reply, h.submitted, h.in.mode)
+		}
+	}
+}
+
+func commandPicker() ui.PickerOptions {
+	return ui.PickerOptions{
+		Inline: true, Prefix: "/", DismissOnSpace: true, CallbackID: 7,
+		Items: []ui.PickerItem{{Text: "/quit", Value: "/quit"}},
+	}
+}
+
+func TestDelayedCommandPickerRequiresActiveCommand(t *testing.T) {
+	for _, draft := range []string{"", "look", "/say hello"} {
+		h := newInputHarness()
+		h.in.setText(draft, 0)
+		h.in.showPicker(commandPicker())
+		if h.in.isPicker() || len(h.events) != 1 || h.events[0] != (ui.PickerSelectMsg{CallbackID: 7}) {
+			t.Fatalf("late picker for %q: %v", draft, h.events)
+		}
+	}
+}
+
+func TestCommandPickerFiltersCurrentDraft(t *testing.T) {
+	h := newInputHarness()
+	h.in.keys["/"] = input.Binding{Action: "input.command_picker", Enabled: true}
+	h.in.setText("old", 1)
+	h.in.selectAll()
+	h.in.handleKey(textPress("/"))
+	h.in.handleKey(textPress("q"))
+	opts := commandPicker()
+	opts.Items = append([]ui.PickerItem{{Text: "/help", Value: "/help"}}, opts.Items...)
+	h.in.showPicker(opts)
+	h.in.handleKey(keyPress(tea.KeyTab))
+	if got := h.in.value(); got != "/quit " {
+		t.Fatalf("completed %q", got)
+	}
+}

@@ -65,6 +65,16 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	// Other input actions never act on a modal picker or search query.
 	if i.mode != modePickerModal && i.mode != modeSearch {
 		switch action {
+		case "input.command_picker":
+			// Publish the edit before requesting choices. Lua never needs to
+			// replace the draft, even when more keys arrive before the picker.
+			i.forwardToInput(msg)
+			if i.mode == modePickerInline {
+				i.syncInlineFilter()
+			} else {
+				i.dispatchBind("/")
+			}
+			return
 		case "input.newline":
 			// A newline is inserted like a pasted one: it opens the draft
 			// editor from the command line, and an inline picker closes only

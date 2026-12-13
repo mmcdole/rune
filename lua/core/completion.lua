@@ -217,13 +217,9 @@ end, { name = "_completion-matches", priority = 100 })
 rune.bind("tab", function() cycle(1) end)
 rune.bind("shift+tab", function() cycle(-1) end)
 
--- Slash Command Picker (Inline Mode)
--- Opens a picker that filters as you type after "/"
+-- The terminal inserts "/" immediately. Only send choices back, since
+-- the user may already have typed more of the command.
 rune.bind("/", function()
-    -- Set input to "/" so user sees what they're typing
-    rune.input.set("/")
-
-    -- Get all available commands
     local cmds = rune.command.list()
 
     -- Format for picker (include "/" in text/value for matching)
@@ -243,6 +239,7 @@ rune.bind("/", function()
     rune.ui.picker.show({
         items = items,
         mode = "inline",
+        _prefix = "/",
         match_description = true,
         dismiss_on_space = true,
         on_select = function()

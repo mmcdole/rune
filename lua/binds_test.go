@@ -153,3 +153,44 @@ func TestCtrlCDoublePressQuits(t *testing.T) {
 func submitsOnEnter(b input.Bindings) bool {
 	return b["enter"].Enabled && b["enter"].Action == "input.submit"
 }
+
+func TestSlashCompletionNeverReplacesTypedText(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	if b := engine.Bindings()["/"]; !b.Enabled || b.Action != "input.command_picker" {
+		t.Fatalf("default slash = %+v", b)
+	}
+	host.InputSet("/q")
+	engine.HandleKeyBind("/")
+	if got := host.InputGet(); got != "/q" {
+		t.Fatalf("completion replaced /q with %q", got)
+	}
+	if len(host.PickerCalls) != 1 || !host.PickerCalls[0].Inline || host.PickerCalls[0].Prefix != "/" {
+		t.Fatal("expected an inline command picker")
+	}
+}
+
+func TestSlashBindingOverrides(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `rune.binds.disable("/")`)
+	if engine.Bindings()["/"].Enabled {
+		t.Fatal("disabled slash still active")
+	}
+	assertLua(t, engine, `rune.bind("/", function() rune.input.set("custom") end)`)
+	if b := engine.Bindings()["/"]; !b.Enabled || b.Action != "" {
+		t.Fatalf("custom slash = %+v", b)
+	}
+	engine.HandleKeyBind("/")
+	if host.InputGet() != "custom" || len(host.PickerCalls) != 0 {
+		t.Fatal("default completion interfered with a script edit")
+	}
+	assertLua(t, engine, `rune.unbind("/")`)
+	if engine.Bindings().Has("/") {
+		t.Fatal("unbound slash still intercepted")
+	}
+	assertLua(t, engine, `rune.binds.clear()`)
+	if b := engine.Bindings()["/"]; !b.Enabled || b.Action != "input.command_picker" {
+		t.Fatalf("restored slash = %+v", b)
+	}
+}

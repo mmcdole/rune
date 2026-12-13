@@ -477,6 +477,11 @@ a script edit sends nothing back, since Session already mirrors it. Built-in
 editing actions such as `input.delete_word` run in the UI and need no round
 trip at all.
 
+The default `/` binding inserts the slash locally and then asks Lua for command
+choices. The picker filters the current draft when it arrives. It is discarded
+if the user has already submitted, moved on to arguments, or left the command.
+A script that rebinds `/` controls the key as usual.
+
 For an accepted keyboard submission, `Session.submit` runs these steps.
 
 1. Mirror the draft left after Enter, then finish the displayed partial prompt.
