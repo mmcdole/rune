@@ -342,6 +342,44 @@ func TestConnectionEndCommitsVisiblePartialLine(t *testing.T) {
 	}
 }
 
+func TestSpanReconnectSupersedesConnectionReset(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Session)
+	}{
+		{"connect", func(s *Session) { s.connect("outer.example:4000") }},
+		{"disconnect", (*Session).disconnect},
+		{"remote close", func(s *Session) {
+			s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, net, _ := newTestSession(t)
+			net.connected = true
+			s.publishConnection(true, "old.example:4000")
+			assertSessionLua(t, s.engine, `
+				disconnected = 0
+				rune.hooks.on("disconnected", function() disconnected = disconnected + 1 end)
+				rune.trigger.starts("Story:", function()
+					rune.connect("inner.example:4000")
+				end, { span = { to = "NEVER", max = 8 } })
+			`)
+			completeLine(s, "Story: unfinished")
+			serverData(s, "HP>")
+			tc.change(s)
+			s.workers.Wait()
+			if got := net.dialed(); !slices.Equal(got, []string{"inner.example:4000"}) {
+				t.Fatalf("dialed %v, want only the span's connection", got)
+			}
+			awaitInternalEvent(t, s)
+			if !s.clientState.Connected || s.clientState.Address != "inner.example:4000" {
+				t.Fatalf("replacement connection lost: %+v", s.clientState)
+			}
+			assertSessionLua(t, s.engine, `assert(disconnected == 0, "stale disconnected hook")`)
+		})
+	}
+}
+
 func TestStaleConnectCompletionCannotReplaceCurrentConnection(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	s.connectionID = 2

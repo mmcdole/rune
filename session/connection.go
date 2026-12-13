@@ -25,9 +25,10 @@ func (s *Session) connect(addr string) {
 		return // the hook replaced the connection
 	}
 
-	s.connectionID++
+	if !s.resetConnectionState() {
+		return
+	}
 	connectionID = s.connectionID
-	s.resetConnectionState()
 	s.net.BeginConnect(connectionID)
 	// The old socket is retired now, not when the dial resolves.
 	s.publishConnection(false, "")
@@ -79,8 +80,9 @@ func (s *Session) disconnect() {
 // finishDisconnect invalidates old work and publishes the closed state before
 // notifying scripts, which may start a new connection from disconnected.
 func (s *Session) finishDisconnect() {
-	s.connectionID++
-	s.resetConnectionState()
+	if !s.resetConnectionState() {
+		return
+	}
 	s.publishConnection(false, "")
 	s.engine.NotifyDisconnected()
 }
@@ -106,15 +108,19 @@ func (s *Session) gmcpSend(pkg, data string) error {
 	return s.net.SendFrame(s.connectionID, frame)
 }
 
-// resetConnectionState ends the previous connection's output and drops
-// everything scoped to it. Visible partial-line text is committed to
-// scrollback, as on submission, so a farewell or final prompt survives the
-// close; then the partial line, batch state, Telnet state, and any open spans
-// with no committed text are dropped.
-func (s *Session) resetConnectionState() {
+// resetConnectionState retires the old connection and commits its last
+// visible prompt. Flushing an open span can start another connection from
+// Lua. If it does, that transition owns the reset and its notifications.
+func (s *Session) resetConnectionState() bool {
+	s.connectionID++
+	id := s.connectionID
 	s.finishPartialLine()
+	if s.connectionID != id {
+		return false
+	}
 	s.partialLine.reset()
 	s.activeBatch = nil
 	s.protocol = network.NewProtocol(s.clientState.Width, s.clientState.Height)
 	s.engine.DiscardSpans()
+	return s.connectionID == id
 }
