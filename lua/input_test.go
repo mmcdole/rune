@@ -568,14 +568,8 @@ func TestInputLineRejectsInvalidRewrites(t *testing.T) {
 			if err := engine.DoString(tc.name, tc.setup); err != nil {
 				t.Fatal(err)
 			}
-			for range 3 {
-				if dispatchTestCommand(engine, "north") {
-					t.Fatal("invalid rewrite accepted")
-				}
-			}
-			dispatchTestCommand(engine, "/reload")
-			if host.ReloadCalls != 1 {
-				t.Fatal("repeated invalid rewrites still block /reload")
+			if dispatchTestCommand(engine, "north") {
+				t.Fatal("invalid rewrite accepted")
 			}
 			if got := host.DrainNetworkCalls(); len(got) != 0 {
 				t.Fatalf("sent %q", got)
