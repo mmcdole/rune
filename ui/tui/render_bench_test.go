@@ -71,7 +71,8 @@ func BenchmarkRenderNestedLayout(b *testing.B) {
 				b.Fatal("nested fixture did not resolve")
 			}
 			assignSharedEdges(root, 0)
-			if constrained := m.allocateChildren(root, m.height, axisVertical, m.width).constrained; constrained != (m.height == 3) {
+			plan := layoutPlan{terminalHeight: m.height}
+			if constrained := plan.allocateChildren(root, m.height, axisVertical, m.width).constrained; constrained != (m.height == 3) {
 				b.Fatalf("unexpected fallback: %t", constrained)
 			}
 			b.ReportAllocs()
@@ -343,4 +344,21 @@ type renderByteCounter struct{ bytes int64 }
 func (w *renderByteCounter) Write(p []byte) (int, error) {
 	w.bytes += int64(len(p))
 	return len(p), nil
+}
+
+func BenchmarkAutoPaneWrite(b *testing.B) {
+	for _, kind := range []string{"auto_side", "input_beside_pane"} {
+		b.Run(kind, func(b *testing.B) {
+			m := autoLayoutFixture(kind, 0)
+			msg := paneWriteMsg{name: "chat", text: "incoming"}
+			for range m.height {
+				m.Update(msg)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				m.Update(msg)
+				m.View()
+			}
+		})
+	}
 }

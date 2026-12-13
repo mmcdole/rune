@@ -161,9 +161,9 @@ func insetBorders(rect image.Rectangle, edges borderEdges) image.Rectangle {
 // markLeafBorders adds a leaf's own borders and any internal input separator
 // to the border grid. Shared coordinates merge in borderGrid, including T and
 // cross junctions.
-func (m *model) markLeafBorders(borders *borderGrid, leaf *resolvedNode) {
-	if leaf.widget == m.input {
-		if row := m.input.separatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
+func (borders *borderGrid) markLeafBorders(leaf *resolvedNode) {
+	if input, ok := leaf.widget.(*inputField); ok {
+		if row := input.separatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
 			// Extend the internal separator to the surrounding side borders.
 			borders.markHorizontal(leaf.content.Min.Y+row, leaf.outer.Min.X, leaf.outer.Max.X)
 		}

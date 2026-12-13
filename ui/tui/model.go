@@ -121,7 +121,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) applyMessage(msg tea.Msg) {
 	beforeInput := m.input.layoutState()
 	beforeSize := m.windowSize()
-	beforeOutput := m.output.scrollback.appended
 
 	render, layout := m.dispatch(msg)
 	m.dirty = m.dirty || render
@@ -133,9 +132,8 @@ func (m *model) applyMessage(msg tea.Msg) {
 		m.events.reportState(m.windowSize(), searching)
 	}
 
-	outputGrew := m.output.scrollback.appended != beforeOutput
 	previousOutput := m.layoutPlan.output
-	if layout || m.input.layoutState() != beforeInput || (outputGrew && m.layoutPlan.autoPanes[ui.OutputPaneName]) {
+	if layout || m.input.layoutState() != beforeInput || m.layoutPlan.paneHeightChanged() {
 		m.applyLayout()
 	}
 	m.input.search.applyPosition(searching && previousOutput != m.layoutPlan.output)
@@ -209,31 +207,29 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 	// Scrollback appends and the prompt overlay.
 	case printLineMsg:
 		m.output.write(string(msg))
-		return true, m.layoutPlan.autoPanes[ui.OutputPaneName]
+		return true, false
 	case setPromptMsg:
-		changed := m.output.setPrompt(string(msg))
-		return changed, changed && m.layoutPlan.autoPanes[ui.OutputPaneName]
+		return m.output.setPrompt(string(msg)), false
 	case commitPromptMsg:
-		changed := m.output.commitPrompt(string(msg))
-		return changed, changed && m.layoutPlan.autoPanes[ui.OutputPaneName]
+		return m.output.commitPrompt(string(msg)), false
 
 	// Pane buffer content. Placement and visibility are layout-tree state
 	// and arrive as ui.LayoutTree instead.
 	case paneWriteMsg:
 		m.pane(msg.name).write(msg.text)
-		return true, m.layoutPlan.autoPanes[msg.name]
+		return true, false
 	case paneReplaceMsg:
 		m.dropOutputSearch(msg.name)
 		p := m.pane(msg.name)
 		p.clear()
 		p.write(msg.text)
-		return true, m.layoutPlan.autoPanes[msg.name]
+		return true, false
 	case paneClearMsg:
 		m.dropOutputSearch(msg.name)
 		if p, ok := m.panes[msg.name]; ok {
 			p.clear()
 		}
-		return true, m.layoutPlan.autoPanes[msg.name]
+		return true, false
 
 	// Input control
 	case ui.PickerOptions:

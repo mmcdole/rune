@@ -185,12 +185,16 @@ Session serializes Lua work. Presentation changes mark it dirty, and each event
 handler publishes its final snapshots on return. Config, layout, bars, and binds remain
 separate messages; the TUI never calls Lua during measurement or rendering.
 
-The TUI prunes inactive nodes, measures widgets without resizing them, and uses
-its private axis allocator to assign rectangles. It retains that layout until
-geometry can change: terminal size, layout declarations, draft edits, overlay geometry, bar
-visibility, or text in a pane whose size, or ancestor size, is auto. The layout records those
-pane names; writes to other panes reuse the geometry. Geometry changes are applied
-before subsequent messages wrap output or move the search selection. Cursor
+The TUI prunes inactive nodes and measures widgets without resizing them.
+The layout plan allocates rectangles and records each pane height used to
+size an automatic track. When text changes, the plan checks that height at
+the original width and row limit. A pane that still fills its limit can
+repaint without rebuilding the layout. Fixed panes need no check unless
+a parent uses their content to determine its own height.
+
+Terminal size, layout declarations, draft edits, overlay geometry and bar
+visibility can also trigger layout. The TUI applies new geometry before
+moving the search selection or handling the next message. Cursor
 movement updates the input window without rebuilding layout; ordinary single-line
 edits and bar text changes repaint using the existing rectangles. Input compares
 overlay/result geometry and draft text revisions without copying or reshaping

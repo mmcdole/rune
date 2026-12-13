@@ -530,7 +530,7 @@ func TestOnlyAutoPaneContentRequestsLayout(t *testing.T) {
 			{"commit", commitPromptMsg("HP>"), false},
 			{"auto", paneWriteMsg{name: "chat", text: "one\ntwo\nthree"}, true},
 			{"replace_auto", paneReplaceMsg{name: "chat", text: "replacement"}, true},
-			{"clear_auto", paneClearMsg{name: "chat"}, true},
+			{"clear_empty_auto", paneClearMsg{name: "chat"}, false},
 			{"hidden", paneWriteMsg{name: "hidden", text: "one\ntwo"}, false},
 			{"replace_hidden", paneReplaceMsg{name: "hidden", text: "replacement"}, false},
 			{"clear_hidden", paneClearMsg{name: "hidden"}, false},

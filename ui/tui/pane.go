@@ -18,6 +18,7 @@ import (
 type pane struct {
 	name         string
 	scrollback   *scrollback
+	revision     uint64 // changes to text or prompt that may affect measured height
 	live         bool   // tailing the newest row; otherwise scrolled to the anchor
 	anchorSeq    uint64 // line holding the bottom visible row while scrolled
 	anchorCol    int    // column where that row starts within its line
@@ -142,6 +143,10 @@ func (p *pane) measureHeight(width, limit int) int {
 	if p.prompt != "" {
 		rows++
 	}
+	// Every logical line occupies at least one row, even when empty.
+	if p.scrollback.len()+rows >= limit {
+		return limit
+	}
 	for i := p.scrollback.len() - 1; i >= 0 && rows < limit; i-- {
 		rows += rowCount(p.scrollback.at(i), width)
 	}
@@ -245,6 +250,7 @@ func (p *pane) setPrompt(text string) bool {
 		return false
 	}
 	p.prompt = text
+	p.revision++
 	p.cacheValid = false
 	return true
 }
@@ -262,6 +268,7 @@ func (p *pane) commitPrompt(text string) bool {
 // The live prompt remains visible.
 func (p *pane) clear() {
 	p.scrollback.clear()
+	p.revision++
 	clear(p.wrapCache)
 	p.live = true
 	p.newLines = 0
@@ -393,6 +400,7 @@ func (p *pane) resize(width, height int) {
 // onNewLines is called when lines are appended to the scrollback. A
 // scrolled window stays anchored to its line.
 func (p *pane) onNewLines(count int) {
+	p.revision++
 	if !p.live {
 		p.newLines += count
 	}
