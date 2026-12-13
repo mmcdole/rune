@@ -2,6 +2,8 @@ package tui
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -97,8 +99,13 @@ func wrapSpans(line string, rows []string) []colRange {
 	for _, row := range rows {
 		rowText := ansi.Strip(row)
 		skip := pos
-		for skip < len(plain) && plain[skip] == ' ' && !strings.HasPrefix(plain[skip:], rowText) {
-			skip++
+		// Match ansi.Wrap's break spaces, including Unicode spaces except NBSP.
+		for skip < len(plain) && !strings.HasPrefix(plain[skip:], rowText) {
+			r, size := utf8.DecodeRuneInString(plain[skip:])
+			if r == '\u00a0' || !unicode.IsSpace(r) {
+				break
+			}
+			skip += size
 		}
 		if strings.HasPrefix(plain[skip:], rowText) {
 			col += ansi.StringWidth(plain[pos:skip])

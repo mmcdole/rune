@@ -122,6 +122,7 @@ func TestWrapSpans(t *testing.T) {
 		{"Fits", "short", 10, []colRange{{0, 5}}},
 		{"DropsBreakSpace", "hello world", 6, []colRange{{0, 5}, {6, 11}}},
 		{"DropsSpaceRun", "aaaa    bbbb", 6, []colRange{{0, 4}, {8, 12}}},
+		{"UnicodeBreakSpace", "abc\u2003de", 3, []colRange{{0, 3}, {4, 6}}},
 		{"HardBreak", "abcdefghij", 4, []colRange{{0, 4}, {4, 8}, {8, 10}}},
 		{"Styled", "\x1b[31mhello \x1b[1mworld\x1b[0m", 6, []colRange{{0, 5}, {6, 11}}},
 		{"Wide", "界界界界", 4, []colRange{{0, 4}, {4, 8}}},
