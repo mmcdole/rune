@@ -11,10 +11,6 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-// rowMatcher reports all non-overlapping occurrences in a stripped line
-// as byte-offset pairs, left to right; empty means no match.
-type rowMatcher func(stripped string) [][2]int
-
 // searchMatch is one matching scrollback line. The result unit is the
 // logical line, so an occurrence can span the output window's soft
 // wraps: every occurrence in it is carried (and highlighted), and
@@ -35,23 +31,29 @@ func (m searchMatch) col() int {
 	return m.ranges[0].start
 }
 
-// substringMatcher builds the substring matcher: case-insensitive plain
-// substring. ASCII queries scan the row bytes directly (no allocation,
-// offsets stay valid); non-ASCII queries fall back to a rune-wise
-// simple-fold walk.
-func substringMatcher(query string) rowMatcher {
-	if query == "" {
-		return func(string) [][2]int { return nil }
+// One scan reuses a single buffer for styled rows. Only matches keep a copy.
+type rowMatcher struct {
+	query   string
+	ascii   bool
+	scratch []byte
+}
+
+func substringMatcher(query string) *rowMatcher {
+	ascii := isASCII(query)
+	if ascii {
+		query = strings.ToLower(query)
 	}
-	if isASCII(query) {
-		lower := strings.ToLower(query)
-		return func(stripped string) [][2]int {
-			return asciiFoldRanges(stripped, lower)
-		}
+	return &rowMatcher{query: query, ascii: ascii}
+}
+
+func (m *rowMatcher) ranges(row []byte) [][2]int {
+	if m.query == "" {
+		return nil
 	}
-	return func(stripped string) [][2]int {
-		return foldRanges(stripped, query)
+	if m.ascii {
+		return asciiFoldRanges(row, m.query)
 	}
+	return foldRanges(row, m.query)
 }
 
 func isASCII(s string) bool {
@@ -65,11 +67,17 @@ func isASCII(s string) bool {
 
 // asciiFoldRanges finds non-overlapping occurrences of an
 // already-lowercased ASCII query, case-insensitively on ASCII letters.
-func asciiFoldRanges(s, lowerQuery string) [][2]int {
+func asciiFoldRanges(s []byte, lowerQuery string) [][2]int {
 	var ranges [][2]int
 	n := len(lowerQuery)
+	// Reject most positions before checking the rest of the query.
+	first := lowerQuery[0]
+	upper := first
+	if 'a' <= first && first <= 'z' {
+		upper -= 'a' - 'A'
+	}
 	for i := 0; i+n <= len(s); {
-		if asciiFoldPrefix(s[i:], lowerQuery) {
+		if (s[i] == first || s[i] == upper) && asciiFoldPrefix(s[i+1:], lowerQuery[1:]) {
 			ranges = append(ranges, [2]int{i, i + n})
 			i += n
 		} else {
@@ -79,7 +87,7 @@ func asciiFoldRanges(s, lowerQuery string) [][2]int {
 	return ranges
 }
 
-func asciiFoldPrefix(s, lowerQuery string) bool {
+func asciiFoldPrefix(s []byte, lowerQuery string) bool {
 	for j := 0; j < len(lowerQuery); j++ {
 		c := s[j]
 		if 'A' <= c && c <= 'Z' {
@@ -94,14 +102,14 @@ func asciiFoldPrefix(s, lowerQuery string) bool {
 
 // foldRanges finds non-overlapping occurrences of query under Unicode
 // simple case-folding, walking rune by rune.
-func foldRanges(s, query string) [][2]int {
+func foldRanges(s []byte, query string) [][2]int {
 	var ranges [][2]int
 	for i := 0; i < len(s); {
 		if n, ok := foldPrefix(s[i:], query); ok {
 			ranges = append(ranges, [2]int{i, i + n})
 			i += n
 		} else {
-			_, sz := utf8.DecodeRuneInString(s[i:])
+			_, sz := utf8.DecodeRune(s[i:])
 			i += sz
 		}
 	}
@@ -110,13 +118,13 @@ func foldRanges(s, query string) [][2]int {
 
 // foldPrefix reports whether s begins with query under simple case
 // folding, returning the byte length of the matched prefix in s.
-func foldPrefix(s, query string) (int, bool) {
+func foldPrefix(s []byte, query string) (int, bool) {
 	i := 0
 	for _, qr := range query {
 		if i >= len(s) {
 			return 0, false
 		}
-		sr, sz := utf8.DecodeRuneInString(s[i:])
+		sr, sz := utf8.DecodeRune(s[i:])
 		if !foldEq(sr, qr) {
 			return 0, false
 		}
@@ -142,7 +150,7 @@ func foldEq(a, b rune) bool {
 // scanOlder collects the nearest matches at-or-older-than throughSeq and
 // returns them in chronological order. more reports a confirmed additional
 // match beyond the returned page, not merely unscanned buffer rows.
-func scanOlder(buf *scrollback, match rowMatcher, throughSeq uint64, limit int) (matches []searchMatch, more bool) {
+func scanOlder(buf *scrollback, match *rowMatcher, throughSeq uint64, limit int) (matches []searchMatch, more bool) {
 	for i := indexAtOrBefore(buf, throughSeq); i >= 0; i-- {
 		m, ok := matchBufferRow(buf, i, match)
 		if !ok {
@@ -162,7 +170,7 @@ func scanOlder(buf *scrollback, match rowMatcher, throughSeq uint64, limit int) 
 
 // scanNewer collects the nearest matches strictly newer than afterSeq,
 // stopping at the frozen search-session tail.
-func scanNewer(buf *scrollback, match rowMatcher, afterSeq, throughSeq uint64, limit int) (matches []searchMatch, more bool) {
+func scanNewer(buf *scrollback, match *rowMatcher, afterSeq, throughSeq uint64, limit int) (matches []searchMatch, more bool) {
 	end := indexAtOrBefore(buf, throughSeq)
 	if end < 0 {
 		return nil, false
@@ -181,20 +189,26 @@ func scanNewer(buf *scrollback, match rowMatcher, afterSeq, throughSeq uint64, l
 	return matches, false
 }
 
-func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, bool) {
+func matchBufferRow(buf *scrollback, index int, match *rowMatcher) (searchMatch, bool) {
 	row := buf.at(index)
-	stripped := row
-	if strings.IndexByte(row, 0x1b) >= 0 {
-		stripped = text.StripANSI(row)
+	styled := strings.IndexByte(row, 0x1b) >= 0
+	var plain []byte
+	if styled {
+		match.scratch = text.AppendStrippedANSI(match.scratch[:0], row)
+		plain = match.scratch
+	} else {
+		plain = []byte(row)
 	}
-	runs := match(stripped)
+	runs := match.ranges(plain)
 	if len(runs) == 0 {
 		return searchMatch{}, false
 	}
-
+	if styled {
+		row = string(plain)
+	}
 	return searchMatch{
-		seq: buf.seq(index), stripped: stripped,
-		byteRuns: runs, ranges: matchColumns(stripped, runs),
+		seq: buf.seq(index), stripped: row,
+		byteRuns: runs, ranges: matchColumns(row, runs),
 	}, true
 }
 

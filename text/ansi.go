@@ -21,22 +21,34 @@ func NewLine(raw string) Line {
 func StripANSI(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
+	stripANSI(s, func(part string) { b.WriteString(part) })
+	return b.String()
+}
+
+// AppendStrippedANSI appends the same text as StripANSI to a reusable buffer.
+func AppendStrippedANSI(dst []byte, s string) []byte {
+	stripANSI(s, func(part string) { dst = append(dst, part...) })
+	return dst
+}
+
+func stripANSI(s string, emit func(string)) {
 	for i := 0; i < len(s); {
 		j := strings.IndexByte(s[i:], 0x1b)
 		if j < 0 {
-			b.WriteString(s[i:])
+			emit(s[i:])
 			break
 		}
-		b.WriteString(s[i : i+j])
+		if j > 0 {
+			emit(s[i : i+j])
+		}
 		end, params, _ := scanEscape(s, i+j)
 		for k := 0; k < len(params); k++ {
 			if params[k] < 0x20 {
-				b.WriteByte(params[k])
+				emit(params[k : k+1])
 			}
 		}
 		i = end
 	}
-	return b.String()
 }
 
 // HasContent reports whether s contains text a terminal would print: a byte

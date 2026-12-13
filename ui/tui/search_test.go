@@ -316,6 +316,33 @@ func TestScanOlderStripsANSIBeforeMatching(t *testing.T) {
 	}
 }
 
+func TestSearchKeepsStyledMatchesAcrossScans(t *testing.T) {
+	buf := newTestBuffer("first \x1b[31mÉ\x1b[0mcho", "no match", "\x1b[32méch\x1b[0mo last")
+	match := substringMatcher("écho")
+	older, _ := scanOlder(buf, match, buf.seq(1), searchPageSize)
+	newer, _ := scanNewer(buf, match, buf.seq(1), buf.seq(2), searchPageSize)
+	if len(older) != 1 || len(newer) != 1 {
+		t.Fatalf("matches before/after anchor = %d/%d, want 1/1", len(older), len(newer))
+	}
+	if older[0].stripped != "first Écho" || newer[0].stripped != "écho last" {
+		t.Fatalf("matched rows = %q and %q", older[0].stripped, newer[0].stripped)
+	}
+}
+
+func TestStyledSearchMissReusesBuffer(t *testing.T) {
+	buf := newTestBuffer()
+	for range 1000 {
+		buf.append("a \x1b[32mgreen\x1b[0m room")
+	}
+	match := substringMatcher("missing")
+	allocs := testing.AllocsPerRun(10, func() {
+		scanOlder(buf, match, buf.seq(buf.len()-1), searchPageSize)
+	})
+	if allocs != 0 {
+		t.Fatalf("a search miss allocated %.0f times for 1000 styled lines", allocs)
+	}
+}
+
 func TestScanOlderWideRuneColumns(t *testing.T) {
 	buf := newTestBuffer("日本 thief")
 	matches, _ := scanOlder(buf, substringMatcher("thief"), buf.seq(0), searchPageSize)
@@ -346,6 +373,16 @@ func TestScanOlderMultipleOccurrencesOneRow(t *testing.T) {
 	want := []colRange{{start: 4, end: 9}, {start: 25, end: 30}}
 	if len(matches[0].ranges) != 2 || matches[0].ranges[0] != want[0] || matches[0].ranges[1] != want[1] {
 		t.Errorf("ranges = %v, want %v", matches[0].ranges, want)
+	}
+}
+
+func TestSearchSingleByteQueries(t *testing.T) {
+	buf := newTestBuffer("A@a")
+	for query, count := range map[string]int{"a": 2, "A": 2, "@": 1, "`": 0, "": 0} {
+		m, _ := matchBufferRow(buf, 0, substringMatcher(query))
+		if len(m.ranges) != count {
+			t.Errorf("query %q matched %v, want %d occurrences", query, m.ranges, count)
+		}
 	}
 }
 
