@@ -64,7 +64,7 @@ representative E2E wiring test is useful coverage of different boundaries.
 
 | Layer | Location | What belongs here |
 |---|---|---|
-| **Go unit and transport** | `input/`, `text/`, `timer/`, `network/`, `ui/`, `ui/tui/`, `session/partial_line_test.go` | Behavior needing no Lua VM or running Session. Pure parsers and layout logic, timer lifecycle, and real or controlled transport I/O. Parser tests assert framing and batch ownership; Protocol tests assert ordered effects and final negotiation state; identity negotiation asserts exact bytes (`negotiate_test.go`). Session's partial-line assembler is pure despite living beside its owner. Widgets assert `View()` strings; Model tests cover Bubble Tea message dispatch and rendering. |
+| **Go unit and transport** | `input/`, `text/`, `timer/`, `network/`, `ui/`, `ui/tui/`, buffer tests in `session/prompt_test.go` | Behavior needing no Lua VM or running Session. Pure parsers and layout logic, timer lifecycle, and real or controlled transport I/O. Parser tests assert framing and batch ownership; Protocol tests assert ordered effects and final negotiation state; identity negotiation asserts exact bytes (`negotiate_test.go`). Session's partial-line assembler is pure despite living beside its owner. Widgets assert `View()` strings; Model tests cover Bubble Tea message dispatch and rendering. |
 | **Script backend** | `script/lunar/`, `script/luajit/`, `lua/backend_test.go` | VM execution contracts and backend-specific behavior, without the embedded feature core. Shared contracts that drive the build-selected engine must run with both backend selections. |
 | **Lua layer** | `lua/` | Anything the embedded Lua core + MockHost can express: features, hooks, registries, quarantine, watchdog. Most feature work lands here. Mock state proves the host call; it does not prove persistence to disk or live Session wiring. |
 | **Session integration** | feature files in `session/` | Exact ordering and state across Session-owned components: prompts, submissions, sends, reload, and presentation. Also real host integrations the MockHost cannot prove: filesystem persistence across restart, logging, HTTP callbacks, and boot with broken files. Drive handlers synchronously, explicitly processing internal events for async completions. If a lower layer can express the contract, test it there instead. |
@@ -154,13 +154,16 @@ contract, put it in the feature file instead. Compatibility and migration
 checks are still valuable while the rejection, warning, or fallback remains
 intentional behavior; an old API name alone does not make a test obsolete.
 
-Partial-line fragmentation and delimiter pairing belong in
-`session/partial_line_test.go`; event batch preservation, MCCP transitions,
-and connection-scoped writes belong in `network/client_test.go`; ordered
-Telnet negotiation belongs in Protocol unit tests. Semantic ordering across
-prompts, submissions, sends, Lua, and the UI belongs in Session feature files
-such as `session/prompt_test.go`, `session/submission_test.go`, and
-`session/send_test.go`.
+Keep session tests beside the production file that owns the behavior.
+Shared mocks and setup helpers live in `session/mocks_test.go`. For example,
+`session/prompt_test.go` covers partial-line fragmentation, delimiter pairing,
+and prompt display. Use `session/inbound_test.go` for ordering across incoming
+events, `session/input_test.go` for submissions, and `session/connection_test.go`
+for sends and connection changes.
+
+Keep transport checks for event batch preservation, MCCP transitions, and
+connection-scoped writes in `network/client_test.go`. Protocol unit tests
+cover ordered Telnet negotiation.
 
 ## What NOT to test
 

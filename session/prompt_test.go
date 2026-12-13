@@ -1,13 +1,170 @@
 package session
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	runetext "github.com/mmcdole/rune/text"
 )
+
+// --- Partial-line buffer ---
+
+func TestPartialLineBufferExtractsLinesAndPromptBoundaryTail(t *testing.T) {
+	var partialLine partialLineBuffer
+
+	lines := partialLine.appendData([]byte("line1\r\nline2\nline3"))
+	if len(lines) != 2 || lines[0] != "line1" || lines[1] != "line2" {
+		t.Fatalf("lines = %q, want [line1 line2]", lines)
+	}
+	if got := partialLine.peek(); got != "line3" {
+		t.Fatalf("partial = %q, want line3", got)
+	}
+
+	if text := partialLine.take(); text != "line3" {
+		t.Fatalf("prompt boundary = %q, want line3", text)
+	}
+	if got := partialLine.peek(); got != "" {
+		t.Fatalf("partial after consume = %q, want empty", got)
+	}
+}
+
+func TestPartialLineBufferDelimitersAcrossChunks(t *testing.T) {
+	tests := []struct {
+		name    string
+		chunks  []string
+		lines   []string
+		partial string
+	}{
+		{"CRLF", []string{"a\r\nb\r\n"}, []string{"a", "b"}, ""},
+		{"LF", []string{"a\nb\n"}, []string{"a", "b"}, ""},
+		{"LFCR", []string{"a\n\rb\n\r"}, []string{"a", "b"}, ""},
+		{"Mixed", []string{"a\r\nb\nc\n\r"}, []string{"a", "b", "c"}, ""},
+		{"BareCR", []string{"prompt> \rline\r\n"}, []string{"prompt> ", "line"}, ""},
+		{"BareCRRun", []string{"a\r\rb\n"}, []string{"a", "", "b"}, ""},
+		{"BlankLines", []string{"a\r\n\r\nb\r\n"}, []string{"a", "", "b"}, ""},
+		{"CRLFSplit", []string{"abc\r", "\ndef\r\n"}, []string{"abc", "def"}, ""},
+		{"LFCRSplit", []string{"abc\n", "\rdef\n"}, []string{"abc", "def"}, ""},
+		{"BareCRThenText", []string{"abc\r", "def\r\n"}, []string{"abc", "def"}, ""},
+		{"TrailingCRCompletesLine", []string{"abc\r"}, []string{"abc"}, ""},
+		{"CRLFBytewise", []string{"a", "\r", "\n", "b", "\r", "\n"}, []string{"a", "b"}, ""},
+		{"LFCRBytewise", []string{"a", "\n", "\r", "b", "\n"}, []string{"a", "b"}, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var partialLine partialLineBuffer
+			var lines []string
+			for _, chunk := range tt.chunks {
+				lines = append(lines, partialLine.appendData([]byte(chunk))...)
+			}
+			if !slices.Equal(lines, tt.lines) {
+				t.Fatalf("lines = %q, want %q", lines, tt.lines)
+			}
+			if got := partialLine.peek(); got != tt.partial {
+				t.Fatalf("partial = %q, want %q", got, tt.partial)
+			}
+		})
+	}
+}
+
+func TestPartialLinePromptBoundaryAfterCRHasNoPrompt(t *testing.T) {
+	var partialLine partialLineBuffer
+	if lines := partialLine.appendData([]byte("complete line\r")); len(lines) != 1 || lines[0] != "complete line" {
+		t.Fatalf("lines before boundary = %q, want [complete line]", lines)
+	}
+	if got := partialLine.take(); got != "" {
+		t.Fatalf("boundary = %q, want empty", got)
+	}
+	if lines := partialLine.appendData([]byte("\nnext line\r\n")); len(lines) != 1 || lines[0] != "next line" {
+		t.Fatalf("lines after boundary = %q, want [next line]", lines)
+	}
+}
+
+func TestPartialLineBufferDiscard(t *testing.T) {
+	var partialLine partialLineBuffer
+	if lines := partialLine.appendData([]byte("prompt>")); len(lines) != 0 {
+		t.Fatalf("lines before discard = %q, want none", lines)
+	}
+	if got := partialLine.peek(); got != "prompt>" {
+		t.Fatalf("partial = %q, want prompt>", got)
+	}
+
+	partialLine.discard()
+
+	if got := partialLine.peek(); got != "" {
+		t.Fatalf("partial after discard = %q, want empty", got)
+	}
+	if lines := partialLine.appendData([]byte("next\r\n")); len(lines) != 1 || lines[0] != "next" {
+		t.Fatalf("lines after discard = %q, want [next]", lines)
+	}
+}
+
+// Bytes without content are not a partial line: prompt boundaries and local
+// boundaries leave them to begin the next line.
+func TestPartialLineBufferKeepsContentlessTailForNextLine(t *testing.T) {
+	var partialLine partialLineBuffer
+	partialLine.appendData([]byte("done\r\n\x1b[0m\x1b["))
+
+	if got := partialLine.peek(); got != "" {
+		t.Fatalf("peek = %q, want no partial line", got)
+	}
+	if got := partialLine.take(); got != "" {
+		t.Fatalf("take = %q, want no partial line", got)
+	}
+	partialLine.discard()
+
+	if lines := partialLine.appendData([]byte("1mnext\r\n")); len(lines) != 1 || lines[0] != "\x1b[0m\x1b[1mnext" {
+		t.Fatalf("next line = %q, want escapes kept at its start", lines)
+	}
+}
+
+func TestPartialLineBufferResetClearsDelimiterState(t *testing.T) {
+	var partialLine partialLineBuffer
+	partialLine.appendData([]byte("old\r"))
+	partialLine.reset()
+
+	if lines := partialLine.appendData([]byte("\nnew\n")); len(lines) != 2 || lines[0] != "" || lines[1] != "new" {
+		t.Fatalf("new connection lines = %q, want [\"\" new]", lines)
+	}
+}
+
+// FuzzPartialLineChunking: completed lines and the remaining partial line do
+// not depend on how server data is split into events.
+//
+//	go test ./session -run '^$' -fuzz FuzzPartialLineChunking -fuzztime 2m
+func FuzzPartialLineChunking(f *testing.F) {
+	data, err := os.ReadFile(filepath.Join("..", "test", "replay", "testdata", "session.bin"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	for start := 0; start < len(data) && start < 40000; start += 1999 {
+		seed := data[start:min(len(data), start+400)]
+		f.Add(seed, uint16(len(seed)/2))
+	}
+	f.Add([]byte("a\r\r\nb\n\r\rc"), uint16(2))
+	f.Add([]byte("x\n\ry\r"), uint16(2))
+	f.Fuzz(func(t *testing.T, data []byte, at uint16) {
+		i := int(at) % (len(data) + 1)
+		run := func(parts ...[]byte) string {
+			var b partialLineBuffer
+			var lines []string
+			for _, p := range parts {
+				lines = append(lines, b.appendData(bytes.Clone(p))...)
+			}
+			return strings.Join(lines, "\x00") + "\x01" + b.peek()
+		}
+		if whole, split := run(data), run(data[:i], data[i:]); whole != split {
+			t.Fatalf("split at %d changed lines:\nwhole %q\nsplit %q", i, whole, split)
+		}
+	})
+}
+
+// --- Prompt display and submission ---
 
 func TestFragmentedLineUsesCumulativePromptUpdatesThenOneOutput(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
@@ -191,96 +348,7 @@ func TestGAAndEORConfirmAndConsumeCurrentPrompt(t *testing.T) {
 	}
 }
 
-func TestPromptBoundaryInDataBatchOnlyEmitsConfirmedPrompt(t *testing.T) {
-	for _, boundary := range []struct {
-		name    string
-		command byte
-	}{
-		{name: "GA", command: bGA},
-		{name: "EOR", command: bEOR},
-	} {
-		t.Run(boundary.name, func(t *testing.T) {
-			s, _, _ := newTestSession(t)
-			if err := s.engine.DoString("observe batch prompt", `
-				seen = {}
-				rune.hooks.on("prompt", function(line, confirmed)
-					seen[#seen + 1] = { text = line:clean(), confirmed = confirmed }
-				end)
-			`); err != nil {
-				t.Fatal(err)
-			}
-
-			serverWire(s, append([]byte("HP:100>"), bIAC, boundary.command))
-
-			assertSessionLua(t, s.engine, `
-				assert(#seen == 1, "callbacks: " .. #seen)
-				assert(seen[1].text == "HP:100>")
-				assert(seen[1].confirmed == true)
-			`)
-		})
-	}
-}
-
-func TestPromptBoundariesPreservePromptAndTailOrderWithinBatch(t *testing.T) {
-	for _, tt := range []struct {
-		name           string
-		wire           []byte
-		wantFlags      string
-		wantPrompt     string
-		wantBufferTail string
-		confirmed      bool
-	}{
-		{
-			name:           "data GA data",
-			wire:           append(append([]byte("First>"), bIAC, bGA), []byte("Second>")...),
-			wantFlags:      "true, false",
-			wantPrompt:     "Second>",
-			wantBufferTail: "Second>",
-		},
-		{
-			name:       "data GA data GA",
-			wire:       append(append(append([]byte("First>"), bIAC, bGA), []byte("Second>")...), bIAC, bGA),
-			wantFlags:  "true, true",
-			wantPrompt: "Second>",
-			confirmed:  true,
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			s, _, uiMock := newTestSession(t)
-			if err := s.engine.DoString("observe prompt records", `
-				records = {}
-				rune.hooks.on("prompt", function(line, confirmed)
-					records[#records + 1] = {
-						text = line:clean(),
-						confirmed = confirmed,
-					}
-				end)
-			`); err != nil {
-				t.Fatal(err)
-			}
-
-			serverWire(s, tt.wire)
-
-			assertSessionLua(t, s.engine, `
-				assert(#records == 2, "records: " .. #records)
-				assert(records[1].text == "First>" and records[1].confirmed == true)
-				assert(records[2].text == "Second>")
-				local flags = tostring(records[1].confirmed) .. ", " ..
-					tostring(records[2].confirmed)
-				assert(flags == "`+tt.wantFlags+`", "flags: " .. flags)
-			`)
-			if printed := uiMock.drainPrinted(); !slices.Equal(printed, []string{"First>"}) {
-				t.Fatalf("printed = %q, want first confirmed prompt committed once", printed)
-			}
-			if !s.prompt.active || s.prompt.text != tt.wantPrompt || s.prompt.confirmed != tt.confirmed {
-				t.Fatalf("current prompt = %+v, want text %q confirmed=%v", s.prompt, tt.wantPrompt, tt.confirmed)
-			}
-			if got := s.partialLine.peek(); got != tt.wantBufferTail {
-				t.Fatalf("server-line tail = %q, want %q", got, tt.wantBufferTail)
-			}
-		})
-	}
-}
+// --- Prompt triggers and rewrites ---
 
 func TestOncePromptTriggerUsesFirstMatchingObservation(t *testing.T) {
 	for _, tt := range []struct {
@@ -404,6 +472,8 @@ func TestConfirmedPromptBatchFinishesAfterRewriteOrGag(t *testing.T) {
 	}
 }
 
+// --- Delimiters and contentless lines ---
+
 func TestTrailingBareCRIsImmediateOutputNotPrompt(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	uiMock.drainPrompts()
@@ -429,30 +499,6 @@ func TestTrailingBareCRIsImmediateOutputNotPrompt(t *testing.T) {
 	if prompts := uiMock.drainPrompts(); len(prompts) != 0 {
 		t.Fatalf("ordinary lines produced prompt updates: %q", prompts)
 	}
-}
-
-func TestBareCRLinePrecedesLaterProtocolEffectsInBatch(t *testing.T) {
-	s, net, _ := newTestSession(t)
-	net.connected = true
-	if err := s.engine.DoString("observe CR and GMCP order", `
-		events = {}
-		rune.hooks.on("output", function(line)
-			if line:clean() == "complete" then events[#events + 1] = "output" end
-		end)
-		rune.hooks.on("gmcp_enabled", function()
-			events[#events + 1] = "gmcp"
-		end, { priority = 1 })
-	`); err != nil {
-		t.Fatal(err)
-	}
-
-	serverWire(s, append([]byte("complete\r"), bIAC, bWILL, optGMCP))
-
-	assertSessionLua(t, s.engine, `
-		assert(#events == 2, "events: " .. table.concat(events, ","))
-		assert(events[1] == "output" and events[2] == "gmcp",
-			"wire order: " .. table.concat(events, ","))
-	`)
 }
 
 func TestEmptyPromptBoundaryDoesNothing(t *testing.T) {

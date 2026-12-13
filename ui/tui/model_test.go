@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mmcdole/rune/input"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -120,4 +121,48 @@ func TestMouseNonWheelEventsIgnored(t *testing.T) {
 	if !m.output.live {
 		t.Fatal("non-wheel mouse event moved the output window")
 	}
+}
+
+func TestStartupWaitsForConfiguredBindings(t *testing.T) {
+	b := NewBubbleTeaUI()
+	m := b.newModel()
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(setInputMsg{text: "look"})
+	m.Update(textPress("x"))
+	m.Update(tea.PasteMsg{Content: "y"})
+	m.Update(keyPress(tea.KeyEnter))
+	if m.input.value() != "look" || m.View().Content != "Loading..." {
+		t.Fatal("startup accepted input or displayed an unfinished layout")
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatal("Ctrl+C should cancel startup")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("Ctrl+C did not request exit")
+	}
+	b.UpdateBinds(input.Bindings{"f9": {Action: "input.submit", Enabled: true}})
+	b.EnableInput()
+	m.Update(<-b.msgQueue)
+	m.Update(keyPress(tea.KeyF9))
+	if m.input.value() != "look" {
+		t.Fatal("accepted a binding before startup finished")
+	}
+	m.Update(<-b.msgQueue)
+	if m.View().Content == "Loading..." {
+		t.Fatal("loading view survived startup")
+	}
+	m.Update(keyPress(tea.KeyF9))
+	if m.input.value() != "" {
+		t.Fatal("configured binding did not submit")
+	}
+	for len(b.events) > 0 {
+		if e, ok := (<-b.events).(ui.InputSubmittedMsg); ok {
+			if e.Submission.Text != "look" {
+				t.Fatalf("submitted %q", e.Submission.Text)
+			}
+			return
+		}
+	}
+	t.Fatal("submission missing")
 }

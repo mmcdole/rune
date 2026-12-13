@@ -17,9 +17,9 @@ import (
 
 // BubbleTeaUI implements ui.UI with Bubble Tea.
 type BubbleTeaUI struct {
-	program      *tea.Program // Published by closing programReady; never changed afterward.
-	programReady chan struct{}
-	output       io.Writer
+	program    *tea.Program // Available to the editor after the model closes inputReady.
+	inputReady chan struct{}
+	output     io.Writer
 
 	// Message queue - buffered channel drained by a single goroutine.
 	// This decouples callers from tea.Program.Send() which can block.
@@ -109,27 +109,32 @@ type setInputCursorMsg struct {
 // NewBubbleTeaUI creates a new Bubble Tea-based UI.
 func NewBubbleTeaUI() *BubbleTeaUI {
 	return &BubbleTeaUI{
-		msgQueue:     make(chan tea.Msg, 4096),
-		events:       make(chan ui.UIEvent, 2048),
-		programReady: make(chan struct{}),
-		done:         make(chan struct{}),
-		output:       os.Stdout,
+		msgQueue:   make(chan tea.Msg, 4096),
+		events:     make(chan ui.UIEvent, 2048),
+		inputReady: make(chan struct{}),
+		done:       make(chan struct{}),
+		output:     os.Stdout,
 	}
+}
+
+func (b *BubbleTeaUI) newModel() *model {
+	m := newModel(b.events)
+	m.renderInterval = defaultRenderInterval
+	m.loading = b.inputReady
+	return m
 }
 
 // Run starts the TUI and blocks until exit.
 func (b *BubbleTeaUI) Run() (err error) {
 	select {
 	case <-b.done:
-		return nil // Quit during boot; do not open the TUI.
+		return nil // Quit won the race with Run.
 	default:
 	}
 
-	m := newModel(b.events)
-	m.renderInterval = defaultRenderInterval
+	m := b.newModel()
 	program := tea.NewProgram(m, tea.WithOutput(b.output), tea.WithFPS(flushFPS))
 	b.program = program
-	close(b.programReady)
 
 	defer func() {
 		if resetErr := b.writeKeypadMode(false); err == nil {
@@ -167,6 +172,11 @@ func (b *BubbleTeaUI) Run() (err error) {
 	_, err = program.Run()
 	return err
 }
+
+// EnableInput follows the initial settings, bindings, layout and bars in the queue.
+func (b *BubbleTeaUI) EnableInput() { b.send(inputReadyMsg{}) }
+
+type inputReadyMsg struct{}
 
 // Quit signals the TUI to exit.
 func (b *BubbleTeaUI) Quit() {
@@ -274,7 +284,7 @@ func (b *BubbleTeaUI) SetClipboard(text string) {
 func (b *BubbleTeaUI) OpenEditor(initial string) (string, bool) {
 	// This is synchronous - we need to suspend the TUI
 	select {
-	case <-b.programReady:
+	case <-b.inputReady:
 	default:
 		return "", false
 	}

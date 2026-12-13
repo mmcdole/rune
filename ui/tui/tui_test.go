@@ -2,12 +2,20 @@ package tui
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mmcdole/rune/network"
+	"github.com/mmcdole/rune/session"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -113,5 +121,67 @@ func TestReplacePaneQueuesOneMessage(t *testing.T) {
 	}
 	if got := len(b.msgQueue); got != 0 {
 		t.Fatalf("ReplacePane queued %d extra messages", got+1)
+	}
+}
+
+// Exercise the real Session, bounded queue and Bubble Tea model without a TTY.
+func TestStartupDrainsOutputBeforeEnablingInput(t *testing.T) {
+	// Exceed the queue capacity, then fail. Both the diagnostic and the
+	// ready hook's binding should reach the model before it accepts keys.
+	const script = `
+		for i = 1, 10000 do rune.echo("startup-" .. i) end
+		rune.hooks.on("ready", function() rune.bind("f9", "input.submit") end)
+		error("broken init")
+	`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	display := &replayUI{BubbleTeaUI: NewBubbleTeaUI(), term: newTerminalRecorder(), width: 80, height: 24}
+	s := session.New(network.NewTCPClient(), display, session.Config{ConfigDir: dir})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	select {
+	case <-display.inputReady:
+	case err := <-done:
+		t.Fatalf("session stopped before enabling input: %v", err)
+	case <-ctx.Done():
+		t.Fatal("startup stalled")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown stalled")
+	}
+	m := display.probe.model
+	sb := m.output.scrollback
+	if m.input.keys["f9"].Action != "input.submit" {
+		t.Fatal("ready hook binding missing")
+	}
+	var diagnostic bool
+	count := 0
+	for i := 0; i < sb.len(); i++ {
+		line := sb.at(i)
+		if strings.Contains(line, "[Script Error]") {
+			diagnostic = true
+		}
+		if strings.HasPrefix(line, "startup-") {
+			count++
+			if line != fmt.Sprintf("startup-%d", count) {
+				t.Fatalf("unexpected line %d: %q", count, line)
+			}
+		}
+	}
+	if count != 10000 {
+		t.Fatalf("received %d startup lines", count)
+	}
+	if !diagnostic {
+		t.Fatal("missing startup diagnostic")
 	}
 }

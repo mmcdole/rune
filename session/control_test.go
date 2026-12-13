@@ -648,8 +648,8 @@ func TestControlBatchSkipsConsumedLinesAndStopsAfterDispatchFailure(t *testing.T
 	if got := net.drainSent(); len(got) != 1 || got[0] != "first!" {
 		t.Fatalf("sent %q", got)
 	}
-	if len(s.historyEntries) != 0 {
-		t.Fatalf("IPC added history: %v", s.historyEntries)
+	if len(s.history) != 0 {
+		t.Fatalf("IPC added history: %v", s.history)
 	}
 	if printed := uiMock.drainPrinted(); !contains(printed, "[ipc] >>> first!") || contains(printed, "[ipc] >>> skip") {
 		t.Fatalf("unexpected echoes %q", printed)

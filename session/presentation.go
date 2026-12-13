@@ -1,12 +1,32 @@
 package session
 
-import "github.com/mmcdole/rune/input"
+import (
+	"github.com/mmcdole/rune/input"
+	"github.com/mmcdole/rune/ui"
+)
+
+type presentationState struct {
+	config      ui.Config // last settings sent to the UI
+	bindsDirty  bool
+	layoutDirty bool
+	barsDirty   bool
+}
+
+func (s *Session) resize(width, height int) {
+	s.clientState.Width, s.clientState.Height = width, height
+	if frame := s.protocol.SetWindowSize(width, height); len(frame) > 0 {
+		_ = s.net.SendFrame(s.connectionID, frame)
+	}
+	// Resize hooks must see the new dimensions in rune.state.
+	s.publishClientState()
+	s.engine.NotifyWindowSizeChanged(width, height)
+}
 
 // publishClientState mirrors clientState into rune.state and marks bars
 // stale, since renderers commonly display it.
 func (s *Session) publishClientState() {
 	s.engine.UpdateState(s.clientState)
-	s.barsDirty = true
+	s.presentation.barsDirty = true
 }
 
 // flushPresentation publishes each changed snapshot once. Config is compared
@@ -15,20 +35,20 @@ func (s *Session) publishClientState() {
 // dirty flag is cleared before its push: a bar renderer that marks a snapshot
 // stale again leaves that change for the next event instead of looping here.
 func (s *Session) flushPresentation() {
-	if next := s.engine.Config(); next != s.uiConfig {
-		s.uiConfig = next
+	if next := s.engine.Config(); next != s.presentation.config {
+		s.presentation.config = next
 		s.ui.UpdateConfig(next)
 	}
-	if s.bindsDirty {
-		s.bindsDirty = false
+	if s.presentation.bindsDirty {
+		s.presentation.bindsDirty = false
 		s.pushBinds()
 	}
-	if s.layoutDirty {
-		s.layoutDirty = false
+	if s.presentation.layoutDirty {
+		s.presentation.layoutDirty = false
 		s.ui.UpdateLayout(s.engine.Layout())
 	}
-	if s.barsDirty {
-		s.barsDirty = false
+	if s.presentation.barsDirty {
+		s.presentation.barsDirty = false
 		s.pushBars()
 	}
 }

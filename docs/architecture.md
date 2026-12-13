@@ -64,40 +64,60 @@ graph TD
     Session -->|Exec| Lua
 ```
 
-## 2.1 The Session (The Orchestrator)
+## 2.1 The Session
 
-The `Session` struct runs the main application event loop.
+Start in [session.go](../session/session.go). `New` prepares the client without
+starting goroutines. `Run` owns one lifetime for the event loop and its workers.
+It binds the optional control socket first so a name conflict appears in the shell.
+The UI drains output while `runEventLoop` loads Lua, starts serving control
+requests and enters `processEvents`. When the UI returns, `Run` cancels the
+loop and waits for it to finish before closing the socket and Lua VM.
 
-- **Responsibility:** It serializes application-state changes and Lua calls.
-  Network events, UI events, and timers all enter through the Session loop.
-- **Thread Safety:** Because Session and Lua mutations happen sequentially in
-  this loop, Lua scripts do not need locks. Network I/O and UI rendering keep
-  their own goroutines without sharing that mutable state.
-- **State:** Owns the Lua Engine, Network Client, Timer Service, and the one
-  mutable partial server line.
+The terminal shows `Loading...` while scripts run. After the Lua `ready` hook,
+Session queues the initial presentation followed by a message enabling input.
+Until the model handles that message it ignores typing, pastes and scrolling.
+Ctrl+C still requests shutdown. A broken `init.lua` leaves input available for
+`/reload`.
 
-### The Inner Loop
+[boot.go](../session/boot.go) loads the core and user scripts on startup and
+reload. The first successful core load also runs the update check and handles
+the CLI connection target. If the core fails to load, a successful reload
+can finish those steps. Later reloads leave the current connection alone.
 
-`Session.processEvents` (`session/session.go`) is the single dispatch point. Its `select` is the complete inventory of application work in the client - each channel is a typed lane with one handler, plus context cancellation for shutdown:
+### The event loop
+
+After boot, only `Session.processEvents` and its handlers mutate session state
+or call Lua. Workers send typed results back to the loop. The first `select`
+gives pending UI events priority during server floods. The second waits for
+any source or cancellation. Each channel preserves FIFO order.
 
 | Lane | Carries | Handler |
 |---|---|---|
 | `ui.Events()` | One ordered stream of `ui.UIEvent`: draft changes, `InputSubmittedMsg`, binds, picker results, and view state | `handleUIEvent` |
 | `net.Inbound()` | One owned `network.EventBatch` or disconnect, tagged with its connection ID (`network.Inbound`) | `handleInbound` |
-| `timerEvents` | Due Lua timers | `engine.OnTimer` |
+| `timerEvents` | Due Lua timers | `handleTimer` |
 | `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
 | `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
 
-Session-owned background work publishes inert data through `internalEvents`; it
-never sends closures that hide later state mutations. Session applies those
-results on its event loop like every other event. `/reload` is not a lane: it
-runs inside a Lua dispatch it would destroy, so it marks the reload pending and
-the loop rebuilds the VM before taking the next event. Each lane is FIFO. Pending UI
-events are handled before any other lane, so keystrokes and submissions never
-wait behind a server flood; ordering among the other lanes is undefined. The single UI lane also preserves order among all
-accepted UI events: for example, a draft change cannot be observed after the
-submission made from that draft. To answer "what can this client react to?",
-read the `select`.
+[input.go](../session/input.go) reconciles UI edits with Lua changes, runs
+submitted lines, and records command history.
+[inbound.go](../session/inbound.go) applies Telnet events and uses
+[prompt.go](../session/prompt.go) to track partial lines and displayed prompts.
+
+Each handler [publishes changed UI snapshots](../session/presentation.go)
+once when it returns. A Lua callback can request a reload while it runs.
+The loop waits for that callback and its event to finish before replacing
+the VM. The reload publishes its own snapshots before the next event.
+
+### Shutdown
+
+During startup, cancellation quits the UI so a script waiting for space
+in the output queue can finish.
+Once the loop is running, it finishes the current handler before quitting
+the UI. An external editor can therefore delay shutdown until it restores
+the terminal.
+The loop signals completion separately from cancellation so an IPC `/quit`
+can still deliver its reply. Session joins its workers before closing Lua.
 
 ## 2.2 The UI (Presentation and Input Mechanics)
 
@@ -133,7 +153,7 @@ implements by default and the LuaJIT backend implements under `-tags luajit`.
 
 - **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) that delegates to Session and its storage services. Tests substitute a mock Host.
 - **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
-- **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/submission.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
+- **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/input.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
 - **Config publication:** Go owns the typed config schema and defaults. Session compares the UI-facing settings from `Engine.Config()` against what the UI last received at the end of each event, publishing an update only when they differ. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 

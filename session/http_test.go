@@ -65,7 +65,7 @@ func TestHTTPWithoutCallbackSkipsDelivery(t *testing.T) {
 		rune.http.post("`+srv.URL+`", "ping")
 		rune.http.get("unsupported://example/")
 	`)
-	s.backgroundWork.Wait()
+	s.workers.Wait()
 	select {
 	case body := <-received:
 		if body != "ping" {

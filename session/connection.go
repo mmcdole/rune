@@ -7,6 +7,14 @@ import (
 	"github.com/mmcdole/rune/network"
 )
 
+type connectFinished struct {
+	connectionID uint64
+	address      string
+	err          error
+}
+
+func (connectFinished) isInternalEvent() {}
+
 // connect starts a dial without blocking the Session loop.
 func (s *Session) connect(addr string) {
 	// The connecting hook runs against the existing connection, so it may
@@ -17,21 +25,19 @@ func (s *Session) connect(addr string) {
 		return // the hook replaced the connection
 	}
 
-	s.connectionID++
+	if !s.resetConnectionState() {
+		return
+	}
 	connectionID = s.connectionID
-	s.resetConnectionState()
 	s.net.BeginConnect(connectionID)
 	// The old socket is retired now, not when the dial resolves.
-	s.clientState.Connected = false
-	s.clientState.Address = ""
-	s.publishClientState()
-	backgroundCtx := s.backgroundCtx
-	s.backgroundWork.Go(func() {
-		ctx, cancel := context.WithTimeout(backgroundCtx, 10*time.Second)
+	s.publishConnection(false, "")
+	s.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 		defer cancel()
 
 		err := s.net.Connect(ctx, addr, connectionID)
-		s.postInternalEvent(backgroundCtx, connectFinished{
+		s.postInternalEvent(connectFinished{
 			connectionID: connectionID,
 			address:      addr,
 			err:          err,
@@ -44,16 +50,18 @@ func (s *Session) handleConnectFinished(event connectFinished) {
 		return
 	}
 	if event.err != nil {
-		s.clientState.Connected = false
-		s.clientState.Address = ""
-		s.publishClientState()
+		s.publishConnection(false, "")
 		s.engine.NotifyError(event.err.Error())
-	} else {
-		s.clientState.Connected = true
-		s.clientState.Address = event.address
-		s.publishClientState()
-		s.engine.NotifyConnected(event.address)
+		return
 	}
+	s.publishConnection(true, event.address)
+	s.engine.NotifyConnected(event.address)
+}
+
+func (s *Session) publishConnection(connected bool, address string) {
+	s.clientState.Connected = connected
+	s.clientState.Address = address
+	s.publishClientState()
 }
 
 func (s *Session) disconnect() {
@@ -72,11 +80,10 @@ func (s *Session) disconnect() {
 // finishDisconnect invalidates old work and publishes the closed state before
 // notifying scripts, which may start a new connection from disconnected.
 func (s *Session) finishDisconnect() {
-	s.connectionID++
-	s.resetConnectionState()
-	s.clientState.Connected = false
-	s.clientState.Address = ""
-	s.publishClientState()
+	if !s.resetConnectionState() {
+		return
+	}
+	s.publishConnection(false, "")
 	s.engine.NotifyDisconnected()
 }
 
@@ -101,19 +108,19 @@ func (s *Session) gmcpSend(pkg, data string) error {
 	return s.net.SendFrame(s.connectionID, frame)
 }
 
-func (s *Session) gmcpActive() bool {
-	return s.protocol.GMCPActive()
-}
-
-// resetConnectionState ends the previous connection's output and drops
-// everything scoped to it. Visible partial-line text is committed to
-// scrollback, as on submission, so a farewell or final prompt survives the
-// close; then the partial line, batch state, Telnet state, and any open spans
-// with no committed text are dropped.
-func (s *Session) resetConnectionState() {
+// resetConnectionState retires the old connection and commits its last
+// visible prompt. Flushing an open span can start another connection from
+// Lua. If it does, that transition owns the reset and its notifications.
+func (s *Session) resetConnectionState() bool {
+	s.connectionID++
+	id := s.connectionID
 	s.finishPartialLine()
+	if s.connectionID != id {
+		return false
+	}
 	s.partialLine.reset()
 	s.activeBatch = nil
 	s.protocol = network.NewProtocol(s.clientState.Width, s.clientState.Height)
 	s.engine.DiscardSpans()
+	return s.connectionID == id
 }
