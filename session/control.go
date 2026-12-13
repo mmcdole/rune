@@ -63,6 +63,14 @@ type ctlUnsubscribe struct {
 
 func (ctlUnsubscribe) isInternalEvent() {}
 
+func (s *Session) listenControl(loopDone <-chan struct{}) (*ctl.Server, error) {
+	if s.config.ControlName == "" {
+		return nil, nil
+	}
+	backend := ctlBackend{s: s, loopDone: loopDone}
+	return ctl.Listen(s.config.StateDir, s.config.ControlName, backend)
+}
+
 // ctlBackend adapts *Session to ctl.Backend without exporting IPC methods on
 // Session.
 type ctlBackend struct {

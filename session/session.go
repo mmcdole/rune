@@ -109,51 +109,60 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 	return s
 }
 
-// Run starts the session once and blocks until the UI, loop and workers stop.
+// Run starts a session once and waits for the UI, Lua and workers to stop.
 func (s *Session) Run(ctx context.Context) error {
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.shutdown()
-
-	// Reject invalid or duplicate control names before taking the terminal.
-	loopDone := make(chan struct{})
-	var server *ctl.Server
-	if s.config.ControlName != "" {
-		backend := ctlBackend{s: s, loopDone: loopDone}
-		var err error
-		server, err = ctl.Listen(s.config.StateDir, s.config.ControlName, backend)
-		if err != nil {
-			return err
-		}
-		defer server.Close()
-	}
-
-	// Boot can block on a full UI queue before the event loop starts.
-	stopBootQuit := context.AfterFunc(ctx, s.ui.Quit)
-	if err := s.startup(); err != nil {
-		s.printLocal(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
-	}
-
-	if !stopBootQuit() {
+	if s.ctx.Err() != nil {
 		return nil
 	}
 
-	go func() {
-		s.processEvents()
-		// An editor opened by a handler must restore the terminal before Quit.
-		s.ui.Quit()
-		if s.ctlBuf != nil {
-			s.ctlBuf.CloseAll()
-		}
-		close(loopDone)
-	}()
+	// Report a duplicate control name in the shell before opening the UI.
+	loopDone := make(chan struct{})
+	server, err := s.listenControl(loopDone)
+	if err != nil {
+		return err
+	}
+	if server != nil {
+		defer server.Close()
+	}
+
+	go s.runSession(server, loopDone)
+	err = s.ui.Run()
+	s.cancel()
+	<-loopDone // Wait for the last Lua call before closing the VM.
+	return err
+}
+
+// runSession owns Lua from the first startup script through the last event.
+func (s *Session) runSession(server *ctl.Server, done chan<- struct{}) {
+	defer close(done)
+	if s.ctlBuf != nil {
+		defer s.ctlBuf.CloseAll()
+	}
+	defer s.ui.Quit()
+
+	if s.ctx.Err() != nil {
+		return
+	}
+	// Quitting the UI frees a startup script blocked on a full output queue.
+	stopBootQuit := context.AfterFunc(s.ctx, s.ui.Quit)
+	if err := s.startup(); err != nil {
+		s.printLocal(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
+	}
+	// The Lua ready hook can change bindings. Enable input after the final flush.
+	if display, ok := s.ui.(interface{ EnableInput() }); ok && s.ctx.Err() == nil {
+		display.EnableInput()
+	}
+	// During normal use an editor must restore the terminal before the UI quits.
+	stopBootQuit()
+	if s.ctx.Err() != nil {
+		return
+	}
 	if server != nil {
 		server.Start()
 	}
-
-	err := s.ui.Run()
-	s.cancel()
-	<-loopDone // The loop may still be inside Lua. Join before closing the VM.
-	return err
+	s.processEvents()
 }
 
 func (s *Session) shutdown() {

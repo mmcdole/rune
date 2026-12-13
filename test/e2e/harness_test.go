@@ -143,6 +143,7 @@ func (m *fakeMUD) readAnything() bool {
 
 // mockUI implements ui.UI, capturing display calls for assertions.
 type mockUI struct {
+	quitOnce sync.Once
 	mu       sync.Mutex
 	printed  []string
 	prompts  []string // every SetPrompt call, including clears
@@ -161,14 +162,8 @@ func newMockUI() *mockUI {
 	}
 }
 
-func (m *mockUI) Run() error { <-m.done; return nil }
-func (m *mockUI) Quit() {
-	select {
-	case <-m.done:
-	default:
-		close(m.done)
-	}
-}
+func (m *mockUI) Run() error                { <-m.done; return nil }
+func (m *mockUI) Quit()                     { m.quitOnce.Do(func() { close(m.done) }) }
 func (m *mockUI) Events() <-chan ui.UIEvent { return m.events }
 
 func (m *mockUI) Print(text string) {

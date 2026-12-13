@@ -91,6 +91,7 @@ type model struct {
 	mouseEnabled bool
 	numpadMode   bool
 	initialized  bool
+	loading      chan struct{} // closed once startup settings have reached the model
 }
 
 // newModel creates a new TUI model.
@@ -129,6 +130,23 @@ func (m *model) Init() tea.Cmd {
 // user's own typing is where latency is felt, and keys arrive at human rate,
 // so the window still bounds rendering under a server flood.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.loading != nil {
+		switch msg := msg.(type) {
+		case tea.KeyPressMsg:
+			if matchesKey(msg, 'c', tea.ModCtrl) {
+				return m, tea.Quit
+			}
+			return m, nil
+		case tea.PasteMsg, tea.MouseWheelMsg:
+			return m, nil
+		case inputReadyMsg:
+			close(m.loading)
+			m.loading = nil
+			m.render()
+			m.dirty = false
+			return m, nil
+		}
+	}
 	beforeInput := m.input.layoutState()
 	beforeSize := m.windowSize()
 	wasSearching := beforeInput.mode == modeSearch
@@ -174,7 +192,7 @@ func (m *model) View() tea.View {
 		view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
 		view.KeyboardEnhancements.ReportAssociatedText = true
 	}
-	if !m.initialized {
+	if m.loading != nil || !m.initialized {
 		view.Content = "Loading..."
 		return view
 	}

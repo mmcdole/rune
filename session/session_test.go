@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -215,13 +216,10 @@ func TestRunWaitsForBackgroundIO(t *testing.T) {
 
 type runningUI struct {
 	*mockUI
-	started chan struct{}
+	ready chan struct{}
 }
 
-func (u *runningUI) Run() error {
-	close(u.started)
-	return u.mockUI.Run()
-}
+func (u *runningUI) EnableInput() { close(u.ready) }
 
 type blockedBootUI struct {
 	*mockUI
@@ -239,7 +237,7 @@ func (u *blockedBootUI) Print(string) {
 
 func TestRunStopsOnParentCancellation(t *testing.T) {
 	display := &runningUI{newMockUI(), make(chan struct{})}
-	checkCancellation(t, display, display.started)
+	checkCancellation(t, display, display.ready)
 }
 
 func TestParentCancellationUnblocksBootOutput(t *testing.T) {
@@ -298,5 +296,39 @@ func TestCancellationWaitsForEditorToRestoreTerminal(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		display.Quit()
 		t.Fatal("Run did not stop after editor returned")
+	}
+}
+
+func TestAlreadyCancelledRunSkipsStartup(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "init.lua"), []byte(`assert(rune.store.set("ran",true))`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(newMockNetwork(), newMockUI(), Config{ConfigDir: dir})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "store.json")); !os.IsNotExist(err) {
+		t.Fatalf("startup script wrote store.json despite pre-cancellation (stat=%v)", err)
+	}
+}
+
+type failedUI struct {
+	*mockUI
+	failure error
+}
+
+func (u *failedUI) Run() error { return u.failure }
+
+func TestRunReturnsUIFailure(t *testing.T) {
+	display := &failedUI{newMockUI(), errors.New("UI failed")}
+	s := New(newMockNetwork(), display, Config{ConfigDir: t.TempDir()})
+	if err := s.Run(t.Context()); err != display.failure {
+		t.Fatalf("lost UI error: %v", err)
+	}
+	if s.ctx.Err() == nil {
+		t.Fatal("session still active")
 	}
 }

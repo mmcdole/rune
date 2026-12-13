@@ -140,8 +140,7 @@ type replayUI struct {
 }
 
 func (u *replayUI) Run() error {
-	model := newModel(u.events)
-	model.renderInterval = defaultRenderInterval
+	model := u.newModel()
 	probe := &replayProbe{model: model, sentinel: &u.sentinel, recentSnapshot: &u.recent}
 	u.probe = probe
 	program := tea.NewProgram(probe,
@@ -150,7 +149,6 @@ func (u *replayUI) Run() error {
 		tea.WithEnvironment([]string{"TERM=xterm-256color"}), tea.WithFPS(flushFPS),
 	)
 	u.BubbleTeaUI.program = program
-	close(u.programReady)
 	u.program.Store(program)
 	bridgeDone := make(chan struct{})
 	go func() {
@@ -271,9 +269,10 @@ func runPipeline(tb testing.TB, corpus []byte, repeat int, withUser, probes bool
 		if !probes {
 			return
 		}
-		// The dial can complete before Session starts the UI.
-		for u.program.Load() == nil {
-			time.Sleep(time.Millisecond)
+		select {
+		case <-u.inputReady:
+		case <-u.done:
+			return
 		}
 		offset := 0
 		for i := 0; ; i++ {
