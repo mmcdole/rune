@@ -218,6 +218,7 @@ func (s *Session) Run(ctx context.Context) error {
 			close(eventLoopDone)
 		}()
 		s.processEvents(ctx)
+		s.ui.Quit() // Parent cancellation must also unblock ui.Run.
 	}()
 
 	if s.ctlServer != nil {
@@ -337,7 +338,7 @@ func (s *Session) applyPendingReload() {
 func (s *Session) processEvents(ctx context.Context) {
 	barTicker := time.NewTicker(250 * time.Millisecond)
 	defer barTicker.Stop()
-	for {
+	for ctx.Err() == nil {
 		s.applyPendingReload()
 
 		select {

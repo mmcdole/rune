@@ -671,3 +671,50 @@ func TestQueuedTextSurvivesCursorPush(t *testing.T) {
 		t.Fatal("stale cursor replaced the script cursor")
 	}
 }
+
+type runningUI struct {
+	*mockUI
+	started chan struct{}
+}
+
+func (u *runningUI) Run() error {
+	close(u.started)
+	return u.mockUI.Run()
+}
+
+func TestRunStopsOnParentCancellation(t *testing.T) {
+	display := &runningUI{newMockUI(), make(chan struct{})}
+	s := New(newMockNetwork(), display, Config{ConfigDir: t.TempDir()})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	select {
+	case <-display.started:
+	case err := <-done:
+		t.Fatalf("Run exited before UI started: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("UI never started")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		display.Quit()
+		t.Fatal("canceling Run did not stop the UI")
+	}
+}
+
+func TestCancelledLoopLeavesQueuedInputAlone(t *testing.T) {
+	s, _, display := newTestSession(t)
+	display.events <- ui.InputChangedMsg{Text: "queued"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.processEvents(ctx)
+	if len(display.events) != 1 {
+		t.Fatal("processed queued input after shutdown")
+	}
+}
