@@ -7,13 +7,12 @@ import (
 	"github.com/mmcdole/rune/network"
 )
 
-type connectFinished struct {
+type connectFailed struct {
 	connectionID uint64
-	address      string
 	err          error
 }
 
-func (connectFinished) isInternalEvent() {}
+func (connectFailed) isInternalEvent() {}
 
 // connect starts a dial without blocking the Session loop.
 func (s *Session) connect(addr string) {
@@ -30,32 +29,15 @@ func (s *Session) connect(addr string) {
 	}
 	connectionID = s.connectionID
 	s.net.BeginConnect(connectionID)
-	// The old socket is retired now, not when the dial resolves.
 	s.publishConnection(false, "")
 	s.workers.Go(func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 		defer cancel()
 
-		err := s.net.Connect(ctx, addr, connectionID)
-		s.postInternalEvent(connectFinished{
-			connectionID: connectionID,
-			address:      addr,
-			err:          err,
-		})
+		if err := s.net.Connect(ctx, addr, connectionID); err != nil {
+			s.postInternalEvent(connectFailed{connectionID: connectionID, err: err})
+		}
 	})
-}
-
-func (s *Session) handleConnectFinished(event connectFinished) {
-	if s.connectionID != event.connectionID {
-		return
-	}
-	if event.err != nil {
-		s.publishConnection(false, "")
-		s.engine.NotifyError(event.err.Error())
-		return
-	}
-	s.publishConnection(true, event.address)
-	s.engine.NotifyConnected(event.address)
 }
 
 func (s *Session) publishConnection(connected bool, address string) {
@@ -65,8 +47,7 @@ func (s *Session) publishConnection(connected bool, address string) {
 }
 
 func (s *Session) disconnect() {
-	// The disconnecting hook runs against the live connection, so it may
-	// still send farewells on it.
+	// The hook can queue writes, but closing the socket does not wait for them.
 	connectionID := s.connectionID
 	s.engine.NotifyDisconnecting()
 	if s.connectionID != connectionID {

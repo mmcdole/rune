@@ -93,7 +93,7 @@ func TestCLITargetConnectsOnStartup(t *testing.T) {
 		ConfigDir:     t.TempDir(),
 		ConnectTarget: "mud.example.com 4000",
 	})
-	awaitInternalEvent(t, s)
+	awaitInbound(t, s)
 
 	if dialed := net.dialed(); len(dialed) != 1 || dialed[0] != "mud.example.com:4000" {
 		t.Fatalf("dialed %v, want [mud.example.com:4000]", dialed)
@@ -113,7 +113,7 @@ func TestCLITargetResolvesWorldNames(t *testing.T) {
 	}
 
 	s, net, _ := bootTestSession(t, Config{ConfigDir: dir, ConnectTarget: "arctic"})
-	awaitInternalEvent(t, s)
+	awaitInbound(t, s)
 
 	if dialed := net.dialed(); len(dialed) != 1 || dialed[0] != "tls://mud.arcticmud.org:2701" {
 		t.Fatalf("dialed %v, want the saved world address", dialed)
@@ -127,7 +127,7 @@ func TestCLITargetNotRepeatedOnReload(t *testing.T) {
 		ConfigDir:     t.TempDir(),
 		ConnectTarget: "mud.example.com:4000",
 	})
-	awaitInternalEvent(t, s)
+	awaitInbound(t, s)
 
 	reloadNow(s)
 
@@ -259,7 +259,7 @@ func TestFirstSuccessfulReloadCompletesStartupOnce(t *testing.T) {
 	}
 	s.engine.CallTimeout = timeout
 	reloadNow(s)
-	awaitInternalEvent(t, s)
+	awaitInbound(t, s)
 	reloadNow(s)
 	s.workers.Wait()
 	if got := net.dialed(); !slices.Equal(got, []string{"mud.example.com:4000"}) {

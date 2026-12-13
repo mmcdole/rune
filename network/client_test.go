@@ -17,6 +17,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -207,6 +208,9 @@ func driveProtocol(t *testing.T, client *TCPClient, connectionID uint64, width, 
 	go func() {
 		for inbound := range client.Inbound() {
 			if inbound.ConnectionID != connectionID {
+				continue
+			}
+			if inbound.Kind == InboundConnected {
 				continue
 			}
 			if inbound.Kind == InboundDisconnect {
@@ -505,10 +509,13 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 				conn: conn, connectionID: 1, parser: parser,
 				raw: source, done: make(chan struct{}),
 			}
-			// Capacity bounds every possible byte-sized batch plus EOF, so
+			// Capacity bounds every byte-sized batch plus connect and EOF, so
 			// the real read loop can run synchronously to completion.
-			c := &TCPClient{current: cx, inboundChan: make(chan Inbound, wire.Len()+1)}
-			c.readLoop(cx)
+			c := &TCPClient{current: cx, inboundChan: make(chan Inbound, wire.Len()+2)}
+			c.readLoop(cx, "mud:4000")
+			if first := <-c.Inbound(); first.Kind != InboundConnected || first.Address != "mud:4000" {
+				t.Fatalf("expected connection before data, got %+v", first)
+			}
 			close(c.inboundChan)
 
 			var got bytes.Buffer
@@ -583,6 +590,45 @@ func TestServerCloseClosesClientSocket(t *testing.T) {
 	}
 	if err := <-clientClosed; err != nil {
 		t.Fatalf("client socket still open after server close: %v", err)
+	}
+}
+
+func TestBlockedRemoteClose(t *testing.T) {
+	for _, action := range []string{"disconnect", "reconnect", "drain"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn, peer := net.Pipe()
+				cx := &connection{
+					conn:         conn,
+					raw:          conn,
+					connectionID: 1,
+					sendQueue:    make(chan []byte, 1),
+					done:         make(chan struct{}),
+				}
+				c := &TCPClient{current: cx, inboundChan: make(chan Inbound, 1)}
+				go c.readLoop(cx, "mud:4000")
+				go cx.writeLoop()
+				peer.Close()
+				// The connected event fills the queue, so EOF cannot be published.
+				synctest.Wait()
+				if err := c.SendLine(1, "look"); !errors.Is(err, ErrNotConnected) {
+					t.Fatalf("send after EOF: %v", err)
+				}
+
+				// synctest requires both workers to exit in every case.
+				switch action {
+				case "disconnect":
+					c.Disconnect()
+				case "reconnect":
+					c.BeginConnect(2)
+				case "drain":
+					<-c.Inbound()
+					if msg := <-c.Inbound(); msg.Kind != InboundDisconnect || msg.ConnectionID != 1 {
+						t.Fatalf("expected disconnect after queue drained, got %+v", msg)
+					}
+				}
+			})
+		})
 	}
 }
 

@@ -51,6 +51,7 @@ type connection struct {
 
 	// writeLoop is the sole socket writer; other goroutines enqueue here.
 	sendQueue chan []byte
+	closed    bool // protected by TCPClient.mu, rejects sends while reporting EOF
 
 	// Signal to stop internal goroutines
 	done      chan struct{}
@@ -147,7 +148,7 @@ func (c *TCPClient) Connect(ctx context.Context, address string, connectionID ui
 	if old != nil {
 		old.close()
 	}
-	go c.readLoop(cx)
+	go c.readLoop(cx, address)
 	go cx.writeLoop()
 
 	return nil
@@ -185,9 +186,7 @@ func (c *TCPClient) SendFrame(connectionID uint64, frame []byte) error {
 	return c.enqueue(connectionID, bytes.Clone(frame))
 }
 
-// Inbound returns event batches and disconnect notifications from every
-// connection. Each message carries its connection ID so Session can reject
-// stale work.
+// Inbound delivers connection, data, and disconnect events in order per connection.
 func (c *TCPClient) Inbound() <-chan Inbound {
 	return c.inboundChan
 }
@@ -261,21 +260,23 @@ func (c *TCPClient) enqueue(connectionID uint64, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cx := c.current
-	if cx == nil || cx.connectionID != connectionID {
+	if cx == nil || cx.connectionID != connectionID || cx.closed {
 		return ErrNotConnected
 	}
 	select {
 	case cx.sendQueue <- data:
 		return nil
-	case <-cx.done:
-		return ErrNotConnected
 	default:
 		return fmt.Errorf("send buffer full (network stalled?)")
 	}
 }
 
-// readLoop reads from cx; blocking on publication is the TCP backpressure.
-func (c *TCPClient) readLoop(cx *connection) {
+// A single publisher orders connection, data and EOF. A full queue pauses reads.
+func (c *TCPClient) readLoop(cx *connection, address string) {
+	if !c.publish(cx, Inbound{Kind: InboundConnected, Address: address}) {
+		return
+	}
+
 	buf := make([]byte, 4096)
 
 	for {
@@ -296,21 +297,32 @@ func (c *TCPClient) readLoop(cx *connection) {
 				continue
 			}
 
-			c.mu.Lock()
-			isCurrent := (c.current == cx)
-			if isCurrent {
-				c.current = nil
-			}
-			c.mu.Unlock()
-
-			cx.conn.Close()
-			if isCurrent {
-				c.publish(cx, InboundDisconnect, EventBatch{})
-				cx.shutdown()
-			}
+			c.remoteClose(cx)
 			return
 		}
 	}
+}
+
+// Keep the connection reachable so Disconnect or BeginConnect can cancel
+// the final notification if the inbound queue is full.
+func (c *TCPClient) remoteClose(cx *connection) {
+	c.mu.Lock()
+	if c.current != cx {
+		c.mu.Unlock()
+		return
+	}
+	cx.closed = true
+	c.mu.Unlock()
+
+	cx.conn.Close()
+	c.publish(cx, Inbound{Kind: InboundDisconnect})
+	cx.shutdown()
+
+	c.mu.Lock()
+	if c.current == cx {
+		c.current = nil
+	}
+	c.mu.Unlock()
 }
 
 // processIncoming publishes any Session-facing events from one parser call as
@@ -322,10 +334,8 @@ func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
 		for i := range events {
 			events[i].data = bytes.Clone(events[i].data)
 		}
-		if !c.publish(cx, InboundBatch, EventBatch{
-			secure: cx.secure,
-			events: events,
-		}) {
+		batch := EventBatch{secure: cx.secure, events: events}
+		if !c.publish(cx, Inbound{Kind: InboundBatch, Batch: batch}) {
 			return false
 		}
 	}
@@ -344,9 +354,10 @@ func (c *TCPClient) processIncoming(cx *connection, data []byte) bool {
 
 // publish sends one message tagged with cx's connection ID. It reports
 // whether the connection is still alive to keep reading.
-func (c *TCPClient) publish(cx *connection, kind InboundKind, batch EventBatch) bool {
+func (c *TCPClient) publish(cx *connection, msg Inbound) bool {
+	msg.ConnectionID = cx.connectionID
 	select {
-	case c.inboundChan <- Inbound{Kind: kind, ConnectionID: cx.connectionID, Batch: batch}:
+	case c.inboundChan <- msg:
 		return true
 	case <-cx.done:
 		return false
