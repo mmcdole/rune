@@ -150,32 +150,31 @@ func wrapCells(s string, width int) []string {
 	return append(rows, row.String())
 }
 
-// carrySGR prefixes each continuation row with the SGR sequences in effect
-// where the previous row ended. Sequences before the last reset are dropped.
+// carrySGR lets each wrapped row render independently. Carry just the
+// current style, since replaying every previous color change grows with each row.
 func carrySGR(rows []string) []string {
-	var active string
+	if len(rows) < 2 {
+		return rows
+	}
+	parser := ansi.GetParser()
+	defer ansi.PutParser(parser)
+
+	var style uv.Style
 	for i, row := range rows {
-		if i > 0 && active != "" {
-			rows[i] = active + row
+		if !style.IsZero() {
+			rows[i] = style.String() + row
 		}
-		for rest := row; ; {
-			start := strings.Index(rest, "\x1b[")
+		for {
+			start := strings.Index(row, "\x1b[")
 			if start < 0 {
 				break
 			}
-			end := start + 2
-			for end < len(rest) && (rest[end] >= '0' && rest[end] <= '9' || rest[end] == ';' || rest[end] == ':') {
-				end++
+			row = row[start:]
+			_, _, n, _ := ansi.DecodeSequence(row, 0, parser)
+			if parser.Command() == 'm' {
+				uv.ReadStyle(parser.Params(), &style)
 			}
-			if end < len(rest) && rest[end] == 'm' {
-				seq := rest[start : end+1]
-				if seq == "\x1b[m" || seq == "\x1b[0m" {
-					active = ""
-				} else {
-					active += seq
-				}
-			}
-			rest = rest[end:]
+			row = row[n:]
 		}
 	}
 	return rows

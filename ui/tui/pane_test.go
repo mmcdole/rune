@@ -1418,3 +1418,35 @@ func TestDenseSearchHighlight(t *testing.T) {
 		}
 	}
 }
+
+func TestWrappedSearchHighlightKeepsOnlyActiveStyle(t *testing.T) {
+	p := newPane("output", 1, defaultStyles())
+	p.setSize(8, 32)
+	p.write("\x1b[31m" + strings.Repeat("xy", 128) + "\x1b[m")
+	match, ok := matchBufferRow(p.scrollback, 0, substringMatcher("x"))
+	if !ok {
+		t.Fatal("no match")
+	}
+	p.setHighlight(match.seq, match.ranges)
+	highlight := styledCell(p.styles.overlayMatch.Render("x"))
+	plain := styledCell("\x1b[31my")
+	for i, row := range strings.Split(p.view(), "\n") {
+		if len(row) > 512 {
+			t.Fatalf("row %d carried excess style history (%d bytes)", i, len(row))
+		}
+		if ansi.Strip(row) != "xyxyxyxy" {
+			t.Fatalf("row %d lost content: %q", i, row)
+		}
+		canvas := newCanvas(8, 1)
+		drawStyled(canvas, row, canvas.Bounds())
+		for x := range 8 {
+			want := plain
+			if x%2 == 0 {
+				want = highlight
+			}
+			if !canvas.CellAt(x, 0).Equal(want) {
+				t.Fatalf("row %d column %d lost style: %q", i, x, row)
+			}
+		}
+	}
+}

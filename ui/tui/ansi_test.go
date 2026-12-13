@@ -147,7 +147,7 @@ func TestWrapSpans(t *testing.T) {
 
 func TestCarrySGR(t *testing.T) {
 	rows := carrySGR([]string{"\x1b[31maaa", "bb\x1b[1mb", "ccc\x1b[0m", "ddd"})
-	want := []string{"\x1b[31maaa", "\x1b[31mbb\x1b[1mb", "\x1b[31m\x1b[1mccc\x1b[0m", "ddd"}
+	want := []string{"\x1b[31maaa", "\x1b[31mbb\x1b[1mb", "\x1b[1;31mccc\x1b[0m", "ddd"}
 	if !slices.Equal(rows, want) {
 		t.Fatalf("CarrySGR = %q, want %q", rows, want)
 	}
