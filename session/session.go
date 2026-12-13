@@ -128,15 +128,19 @@ func (s *Session) Run(ctx context.Context) error {
 	}
 
 	// Boot can block on a full UI queue before the event loop starts.
-	stopQuit := context.AfterFunc(ctx, s.ui.Quit)
-	defer stopQuit()
-
+	stopBootQuit := context.AfterFunc(ctx, s.ui.Quit)
 	if err := s.startup(); err != nil {
 		s.printLocal(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
 	}
 
+	if !stopBootQuit() {
+		return nil
+	}
+
 	go func() {
 		s.processEvents()
+		// An editor opened by a handler must restore the terminal before Quit.
+		s.ui.Quit()
 		if s.ctlBuf != nil {
 			s.ctlBuf.CloseAll()
 		}
@@ -169,10 +173,11 @@ func (s *Session) processEvents() {
 	barTicker := time.NewTicker(250 * time.Millisecond)
 	defer barTicker.Stop()
 	for s.ctx.Err() == nil {
-		s.applyPendingReload() // Reload scripts can call rune.quit.
+		s.applyPendingReload()
 		if s.ctx.Err() != nil {
-			return
+			return // Reload scripts can call rune.quit.
 		}
+
 		select {
 		case event := <-events:
 			s.handleUIEvent(event)

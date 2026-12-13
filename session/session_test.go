@@ -776,3 +776,31 @@ func TestQuitDuringReloadLeavesQueuedInputAlone(t *testing.T) {
 		t.Fatal("processed input after reload quit")
 	}
 }
+
+func TestCancellationWaitsForEditorToRestoreTerminal(t *testing.T) {
+	display := newMockUI()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	display.openEditorFn = func(string) (string, bool) {
+		cancel()
+		select {
+		case <-display.done:
+			t.Error("UI quit while the editor owned the terminal")
+		case <-time.After(100 * time.Millisecond):
+		}
+		return "", false
+	}
+	display.events <- ui.OpenEditorMsg{}
+	s := New(newMockNetwork(), display, Config{ConfigDir: t.TempDir()})
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		display.Quit()
+		t.Fatal("Run did not stop after editor returned")
+	}
+}
