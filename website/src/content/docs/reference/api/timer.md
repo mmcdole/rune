@@ -9,7 +9,7 @@ task-oriented introduction, see [Timers](/scripting/timers/).
 ## Quick reference
 
 ```lua
-rune.timer.after(seconds, action, opts?)   -- one-shot: fires once, then removes itself
+rune.timer.after(seconds, action, opts?)   -- one-shot
 rune.timer.every(seconds, action, opts?)   -- repeating: fires every interval
 rune.timer.cancel(name)                    -- alias of rune.timer.remove
 rune.timer.list()                          -- all timers with remaining seconds
@@ -25,6 +25,9 @@ and `h:remaining()` to read the time left.
 ```lua
 rune.timer.after(seconds, action, opts?) -> handle
 ```
+
+Rune removes a one-shot timer before running its action. The callback can
+schedule another timer with the same name.
 
 - `seconds` (number) — non-negative delay in seconds. Zero is allowed. The maximum delay is about 292 years.
   `0` schedules the action to run on the next turn after the current handler

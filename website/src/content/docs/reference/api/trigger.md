@@ -173,7 +173,7 @@ Behavior:
   the previous message fires and a new span starts.
 - If the first line also matches `to`, the message is complete
   immediately — single-line messages work with no special casing.
-- `once` removes the trigger after its first completed span.
+- `once` removes the trigger when its first span completes, before the action runs.
 
 ## Managing
 
