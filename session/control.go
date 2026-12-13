@@ -63,19 +63,19 @@ type ctlUnsubscribe struct {
 
 func (ctlUnsubscribe) isInternalEvent() {}
 
-func (s *Session) listenControl(loopDone <-chan struct{}) (*ctl.Server, error) {
+func (s *Session) openControlSocket() error {
 	if s.config.ControlName == "" {
-		return nil, nil
+		return nil
 	}
-	backend := ctlBackend{s: s, loopDone: loopDone}
-	return ctl.Listen(s.config.StateDir, s.config.ControlName, backend)
+	var err error
+	s.control, err = ctl.Listen(s.config.StateDir, s.config.ControlName, ctlBackend{s})
+	return err
 }
 
 // ctlBackend adapts *Session to ctl.Backend without exporting IPC methods on
 // Session.
 type ctlBackend struct {
-	s        *Session
-	loopDone <-chan struct{}
+	s *Session
 }
 
 var _ ctl.Backend = ctlBackend{}
@@ -95,7 +95,7 @@ func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) interna
 	case b.s.internalEvents <- makeReq(reply):
 	case <-b.s.ctx.Done():
 		return zero, nil, ctl.ErrSessionClosed
-	case <-b.loopDone:
+	case <-b.s.loopDone:
 		return zero, nil, ctl.ErrSessionClosed
 	case <-ctx.Done():
 		return zero, nil, ctx.Err()
@@ -104,7 +104,7 @@ func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) interna
 	select {
 	case res := <-reply:
 		return res, reply, nil
-	case <-b.loopDone:
+	case <-b.s.loopDone:
 		select {
 		case res := <-reply:
 			return res, reply, nil

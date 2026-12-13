@@ -243,14 +243,16 @@ func TestReloadRequestsInOneEventRebuildOnce(t *testing.T) {
 
 func TestFirstSuccessfulReloadCompletesStartupOnce(t *testing.T) {
 	net := newMockNetwork()
-	s := New(net, newMockUI(), Config{ConfigDir: t.TempDir(), ConnectTarget: "mud.example.com:4000"})
+	display := newMockUI()
+	s := New(net, display, Config{ConfigDir: t.TempDir(), ConnectTarget: "mud.example.com:4000"})
 	startTestSession(t, s)
 
 	// Expire the first core script's execution budget before it can run.
 	timeout := s.engine.CallTimeout
 	s.engine.CallTimeout = -time.Second
-	if err := s.startup(); err == nil {
-		t.Fatal("expected core load failure")
+	s.startup()
+	if s.started || !strings.Contains(joinedPrinted(display), "[System] Boot Error:") {
+		t.Fatal("expected core load failure to be reported")
 	}
 	if got := net.dialed(); len(got) != 0 {
 		t.Fatalf("dialed before recovery: %v", got)

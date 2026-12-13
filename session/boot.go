@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,13 +10,25 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-// Startup and each reload publish one presentation snapshot, even on failure.
-func (s *Session) startup() error {
-	defer s.flushPresentation()
+func (s *Session) startup() {
+	// During startup, quitting the UI frees scripts blocked on a full output
+	// queue. Later, the event loop must let an active editor restore the terminal.
+	stop := context.AfterFunc(s.ctx, s.ui.Quit)
+	defer stop()
+
 	if s.storeLoadErr != nil {
 		s.printLocal(text.Red("[System] " + s.storeLoadErr.Error()))
 	}
-	return s.loadScripts()
+	err := s.loadScripts()
+	s.flushPresentation()
+	if err != nil {
+		s.printLocal(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
+	}
+
+	// The ready hook can change bindings. Queue input behind those changes.
+	if display, ok := s.ui.(interface{ EnableInput() }); ok && s.ctx.Err() == nil {
+		display.EnableInput()
+	}
 }
 
 func (s *Session) loadScripts() error {

@@ -350,8 +350,9 @@ func bootTestSession(t *testing.T, cfg Config) (*Session, *mockNetwork, *mockUI)
 	uiMock := newMockUI()
 	s := New(net, uiMock, cfg)
 	startTestSession(t, s)
-	if err := s.startup(); err != nil {
-		t.Fatalf("boot failed: %v", err)
+	s.startup()
+	if !s.started {
+		t.Fatalf("boot failed: %v", uiMock.drainPrinted())
 	}
 
 	return s, net, uiMock

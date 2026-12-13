@@ -69,8 +69,9 @@ graph TD
 Start in [session.go](../session/session.go). `New` prepares the client without
 starting goroutines. `Run` owns one lifetime for the event loop and its workers.
 It binds the optional control socket first so a name conflict appears in the shell.
-The UI then drains output while a single goroutine loads Lua and enters the
-event loop. Control requests are served only after startup.
+The UI drains output while `runEventLoop` loads Lua, starts serving control
+requests and enters `processEvents`. When the UI returns, `Run` cancels the
+loop and waits for it to finish before closing the socket and Lua VM.
 
 The terminal shows `Loading...` while scripts run. After the Lua `ready` hook,
 Session queues the initial presentation followed by a message enabling input.
@@ -114,7 +115,7 @@ During startup, cancellation quits the UI so a script waiting for space
 in the output queue can finish.
 Once the loop is running, it finishes the current handler before quitting
 the UI. An external editor can therefore delay shutdown until it restores
-the terminal. If the UI exits first, `Run` cancels the loop and waits for it.
+the terminal.
 The loop signals completion separately from cancellation so an IPC `/quit`
 can still deliver its reply. Session joins its workers before closing Lua.
 

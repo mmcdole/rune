@@ -3,7 +3,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/mmcdole/rune/lua"
 	"github.com/mmcdole/rune/network"
 	"github.com/mmcdole/rune/storage"
-	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/timer"
 	"github.com/mmcdole/rune/ui"
 )
@@ -52,6 +50,7 @@ type Session struct {
 	// Run owns the lifetime of the event loop and all I/O workers.
 	ctx            context.Context
 	cancel         context.CancelFunc
+	loopDone       chan struct{}
 	workers        sync.WaitGroup
 	internalEvents chan internalEvent
 	timerEvents    chan timer.Event
@@ -77,6 +76,7 @@ type Session struct {
 	profiles     *storage.Profiles
 	log          *storage.Log
 	update       updatePolicy
+	control      *ctl.Server
 	ctlBuf       *ctl.OutputBuffer
 }
 
@@ -94,6 +94,7 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 		timer:          timer.NewService(timerEvents),
 		timerEvents:    timerEvents,
 		internalEvents: make(chan internalEvent, 256),
+		loopDone:       make(chan struct{}),
 		protocol:       network.NewProtocol(0, 0),
 		prompt:         newPromptOverlay(display),
 		log:            storage.NewLog(cfg.StateDir),
@@ -113,29 +114,25 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 func (s *Session) Run(ctx context.Context) error {
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.shutdown()
+
 	if s.ctx.Err() != nil {
 		return nil
 	}
-
-	loopDone := make(chan struct{})
-	server, err := s.listenControl(loopDone)
-	if err != nil {
+	if err := s.openControlSocket(); err != nil {
 		return err
 	}
-	if server != nil {
-		defer server.Close()
-	}
 
-	go s.runSession(server, loopDone)
-	err = s.ui.Run()
+	go s.runEventLoop()
+	err := s.ui.Run()
+
 	s.cancel()
-	<-loopDone // Wait for the last Lua call before closing the VM.
+	<-s.loopDone
 	return err
 }
 
-// runSession owns Lua from the first startup script through the last event.
-func (s *Session) runSession(server *ctl.Server, done chan<- struct{}) {
-	defer close(done)
+// runEventLoop owns Lua from the first startup script through the last event.
+func (s *Session) runEventLoop() {
+	defer close(s.loopDone)
 	if s.ctlBuf != nil {
 		defer s.ctlBuf.CloseAll()
 	}
@@ -144,27 +141,21 @@ func (s *Session) runSession(server *ctl.Server, done chan<- struct{}) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	// Quitting the UI frees a startup script blocked on a full output queue.
-	stopBootQuit := context.AfterFunc(s.ctx, s.ui.Quit)
-	if err := s.startup(); err != nil {
-		s.printLocal(text.Red(fmt.Sprintf("[System] Boot Error: %v", err)))
-	}
-	// The Lua ready hook can change bindings. Enable input after the final flush.
-	if display, ok := s.ui.(interface{ EnableInput() }); ok && s.ctx.Err() == nil {
-		display.EnableInput()
-	}
-	// During normal use an editor must restore the terminal before the UI quits.
-	stopBootQuit()
+	s.startup()
 	if s.ctx.Err() != nil {
 		return
 	}
-	if server != nil {
-		server.Start()
+
+	if s.control != nil {
+		s.control.Start()
 	}
 	s.processEvents()
 }
 
 func (s *Session) shutdown() {
+	if s.control != nil {
+		s.control.Close()
+	}
 	s.cancel()
 	s.net.Disconnect()
 	s.workers.Wait()

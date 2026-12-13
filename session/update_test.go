@@ -23,8 +23,9 @@ func bootSessionWithUpdate(t *testing.T, cfg Config, policy updatePolicy) (*Sess
 	s := New(net, uiMock, cfg)
 	s.update = policy
 	startTestSession(t, s)
-	if err := s.startup(); err != nil {
-		t.Fatalf("startup: %v", err)
+	s.startup()
+	if !s.started {
+		t.Fatalf("startup: %v", uiMock.drainPrinted())
 	}
 	return s, uiMock
 }
