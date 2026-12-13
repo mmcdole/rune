@@ -124,6 +124,24 @@ func TestWatchdogStateUsableAfterInterrupt(t *testing.T) {
 	}
 }
 
+func TestWatchdogKeepsRemainingBudgetAfterEditor(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.OpenEditorFn = func(string) (string, bool) { return "", false }
+	engine.CallTimeout = time.Minute
+	finish := engine.BeginExecution()
+	defer finish(nil)
+
+	// Simulate a script that spent all but one second before opening the editor.
+	if err := engine.setDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	assertLua(t, engine, `rune.input.open_editor("")`)
+	if left := time.Until(engine.deadline); left <= 0 || left > time.Second {
+		t.Fatalf("editor returned with %v left, expected at most one second", left)
+	}
+}
+
 // TestWatchdogPausedDuringBlockingHostCall verifies that time spent in
 // a blocking host call (the user sitting in $EDITOR) does not count
 // against the watchdog deadline: the handler must survive an editor
