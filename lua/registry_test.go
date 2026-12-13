@@ -119,6 +119,20 @@ func TestRegistryOnceRemovesAfterFirstFire(t *testing.T) {
 	assertLua(t, engine, `assert(#rune.trigger.list() == 0, "once trigger should be removed")`)
 }
 
+func TestRegistryOnceTriggerCannotReenterItself(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		local calls = 0
+		rune.trigger.contains("gong", function()
+			calls = calls + 1
+			if calls == 1 then rune.hooks._call("output", rune.line.new("gong")) end
+		end, {once = true})
+		rune.hooks._call("output", rune.line.new("gong"))
+		assert(calls == 1, tostring(calls))
+	`)
+}
+
 func TestRegistryOnceAlias(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
@@ -138,6 +152,21 @@ func TestRegistryOnceAlias(t *testing.T) {
 	if len(sent) != 2 || sent[0] != "cast gate" || sent[1] != "gg" {
 		t.Fatalf("expected [cast gate, gg], got %v", sent)
 	}
+}
+
+func TestRegistryOnceAliasCannotReenterItself(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		local calls = 0
+		rune.alias.exact("look", function()
+			calls = calls + 1
+			if calls == 1 then rune.send("look") end
+		end, {once = true})
+		rune.send("look")
+		assert(calls == 1)
+	`)
+	assertCommands(t, host, []string{"look"})
 }
 
 func TestRegistryRemovalDuringDispatchIsHonored(t *testing.T) {

@@ -230,6 +230,9 @@ end
 -- Run one trigger action with context prepared by its caller. Returns whether
 -- the line is gagged and the action's rewrite, if any.
 local function fire_trigger(data, matches, ctx)
+    if data.once then
+        data._handle:remove()
+    end
     local gagged = data.gag
     local replacement = nil
 
@@ -248,9 +251,6 @@ local function fire_trigger(data, matches, ctx)
         end
     end
 
-    if data.once then
-        data._handle:remove()
-    end
     return gagged, replacement
 end
 

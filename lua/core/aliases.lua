@@ -175,15 +175,16 @@ end
 -- string action yields `expansion`. A once alias is removed. Returns true and
 -- the result: a replacement command, or nil when the command was consumed.
 local function fire(data, input, arg, field, expansion)
+    -- The callback can send the same command again.
+    if data.once then
+        data._handle:remove()
+    end
     local result = expansion
     if type(data.action) == "function" then
         local ctx = { line = input, name = data.name, group = data.group, type = "alias" }
         ctx[field] = arg
         local _, value = registry:call(data, arg, ctx)
         result = value
-    end
-    if data.once then
-        data._handle:remove()
     end
     return true, result
 end

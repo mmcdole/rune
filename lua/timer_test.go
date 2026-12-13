@@ -9,6 +9,16 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
+func TestOneShotTimerRemovedEvenIfInterrupted(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `rune.timer.after(1, function() `+runawayLoop()+` end, {name = "spent"})`)
+	engine.CallTimeout = 100 * time.Millisecond
+	engine.OnTimer(host.nextTimerID)
+	engine.CallTimeout = defaultCallTimeout
+	assertLua(t, engine, `assert(rune.timer.get("spent") == nil)`)
+}
+
 func TestTimerRangeCheckedBeforeReplacement(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
