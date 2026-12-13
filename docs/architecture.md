@@ -522,7 +522,9 @@ line-local errors are reported and later lines continue; deadline exhaustion
 stops the submission. Ordinary command errors are isolated in Lua. An internal
 execution failure stops the remaining lines and is never retried, since it may
 already have sent commands. Missing Lua entry points retain the small recovery
-fallback. `/quit` stops subsequent lines; `/reload` waits until submission ends.
+fallback. Without the dispatcher, only `/quit` and `/reload` work locally. Other
+slash commands are withheld even at password prompts. Verbatim input stays literal.
+`/quit` stops subsequent lines; `/reload` waits until submission ends.
 History is saved after execution, even if a send failed. Hooks do not see the
 current entry; expansion and public reads do see explicit script additions.
 

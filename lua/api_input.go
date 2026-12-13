@@ -247,13 +247,19 @@ func (e *Engine) registerHistoryFuncs() {
 
 // The caller has already split physical lines for both modes.
 func (e *Engine) executeInputLineFallback(line input.Line) {
-	if line.Mode == input.ModeCommand {
-		switch line.Text {
+	if line.Mode == input.ModeCommand && strings.HasPrefix(line.Text, "/") {
+		switch strings.TrimRight(line.Text, " \t") {
 		case "/quit":
 			e.host.Quit()
 			return
 		case "/reload":
 			e.host.Reload()
+			return
+		}
+		// Without the dispatcher we cannot distinguish a local command
+		// from a slash-prefixed password. Verbatim mode stays literal.
+		if len(line.Text) > 1 && line.Text[1] != ' ' && line.Text[1] != '\t' {
+			e.host.Print("Slash command withheld while Lua is unavailable. Use /reload or verbatim mode.")
 			return
 		}
 	}

@@ -503,11 +503,21 @@ func TestMissingInputDispatcherUsesGoFallback(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
+	dispatchTestCommand(engine, "/lua local_result = 42")
+	assertLua(t, engine, "assert(local_result == 42)")
+
 	if err := engine.DoString("remove dispatcher", `rune.input._execute_input_line = nil`); err != nil {
 		t.Fatal(err)
 	}
 
 	dispatchTestCommand(engine, "north")
+	dispatchTestCommand(engine, "/lua local_result = 0")
+	dispatchTestCommand(engine, "/load private.lua")
+	dispatchTestCommand(engine, "/unknown")
+	assertLua(t, engine, "assert(local_result == 42)")
+	if err := engine.ExecuteInputLine(input.Line{Mode: input.ModeCommand, Text: "/lua secret"}, true); err != nil {
+		t.Fatal(err)
+	}
 	dispatchTestLine(engine, input.Line{Text: "/quit", Mode: input.ModeVerbatim})
 	dispatchTestCommand(engine, "/quit")
 	dispatchTestCommand(engine, "/reload")
