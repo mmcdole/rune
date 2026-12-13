@@ -117,7 +117,6 @@ func (s *Session) Run(ctx context.Context) error {
 		return nil
 	}
 
-	// Report a duplicate control name in the shell before opening the UI.
 	loopDone := make(chan struct{})
 	server, err := s.listenControl(loopDone)
 	if err != nil {
