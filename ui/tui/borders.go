@@ -158,10 +158,26 @@ func insetBorders(rect image.Rectangle, edges borderEdges) image.Rectangle {
 	return rect
 }
 
+// Center the divider in the gap. With no gap, reuse the preceding
+// child's final border if present, otherwise use the next child's edge.
+func (g borderGrid) markDivider(rect image.Rectangle, axis splitAxis, offset, gap int, preceding borderEdges) {
+	_, end, _ := axisEdges(axis)
+	if gap > 0 {
+		offset += (gap - 1) / 2
+	} else if preceding&end != 0 {
+		offset--
+	}
+	if axis == axisHorizontal {
+		g.markVertical(rect.Min.X+offset, rect.Min.Y, rect.Max.Y)
+	} else {
+		g.markHorizontal(rect.Min.Y+offset, rect.Min.X, rect.Max.X)
+	}
+}
+
 // markLeafBorders adds a leaf's own borders and any internal input separator
 // to the border grid. Shared coordinates merge in borderGrid, including T and
 // cross junctions.
-func (borders *borderGrid) markLeafBorders(leaf *resolvedNode) {
+func (borders borderGrid) markLeafBorders(leaf *resolvedNode) {
 	if input, ok := leaf.widget.(*inputField); ok {
 		if row := input.separatorRow(leaf.content.Dx(), leaf.content.Dy()); row >= 0 {
 			// Extend the internal separator to the surrounding side borders.

@@ -26,7 +26,8 @@ func childBoundaries(node ui.LayoutNode, children []*resolvedNode, axis splitAxi
 	boundaries := make([]boundary, max(0, len(children)-1))
 	start, end, _ := axisEdges(axis)
 	for i := range boundaries {
-		before, after := seamBorders(children, i, axis)
+		before := children[i].edges&end != 0
+		after := children[i+1].edges&start != 0
 		gap := node.Gap
 		if node.Dividers && gap == 0 && !before && !after {
 			gap = 1
@@ -345,24 +346,19 @@ func intrinsicMinimum(node *resolvedNode, axis splitAxis) int {
 	return widest
 }
 
+func (b boundary) space() int {
+	if b.overlap {
+		return -1
+	}
+	return b.gap
+}
+
 func boundarySpace(boundaries []boundary) int {
 	total := 0
 	for _, b := range boundaries {
-		total += b.gap
-		if b.overlap {
-			total--
-		}
+		total += b.space()
 	}
 	return total
-}
-
-func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, after bool) {
-	start, end, _ := axisEdges(axis)
-	return children[index].hasBorder(end), children[index+1].hasBorder(start)
-}
-
-func (n *resolvedNode) hasBorder(edge borderEdges) bool {
-	return n != nil && n.edges&edge != 0
 }
 
 // axisEdges returns the edges that begin and end a run along axis, and the
@@ -406,9 +402,11 @@ func crossExtent(rect image.Rectangle, axis splitAxis) int {
 	return rect.Dx()
 }
 
-func childRect(parent image.Rectangle, axis splitAxis, position, size int) image.Rectangle {
+func childRect(parent image.Rectangle, axis splitAxis, offset, size int) image.Rectangle {
 	if axis == axisHorizontal {
-		return image.Rect(position, parent.Min.Y, position+size, parent.Max.Y)
+		x := parent.Min.X + offset
+		return image.Rect(x, parent.Min.Y, x+size, parent.Max.Y)
 	}
-	return image.Rect(parent.Min.X, position, parent.Max.X, position+size)
+	y := parent.Min.Y + offset
+	return image.Rect(parent.Min.X, y, parent.Max.X, y+size)
 }
