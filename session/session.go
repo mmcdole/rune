@@ -110,7 +110,8 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 	return s
 }
 
-// Run starts a session once and waits for the UI, Lua and workers to stop.
+// Run manages the UI and event loop. When either exits,
+// Run stops the other and waits for both before releasing resources.
 func (s *Session) Run(ctx context.Context) error {
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.shutdown()
