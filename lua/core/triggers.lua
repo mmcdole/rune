@@ -234,24 +234,17 @@ local function fire_trigger(data, matches, ctx)
         data._handle:remove()
     end
     local gagged = data.gag
-    local replacement = nil
-
-    if data.action then
-        if type(data.action) == "function" then
-            local ok, result = registry:call(data, matches, ctx)
-            if ok then
-                if result == false then
-                    gagged = true
-                elseif type(result) == "string" then
-                    replacement = result
-                end
-            end
-        elseif type(data.action) == "string" and data.action ~= "" then
-            rune.send(rune._substitute_captures(data.action, matches))
+    if type(data.action) == "function" then
+        local _, result = registry:call(data, matches, ctx)
+        if result == false then
+            return true, nil
+        elseif type(result) == "string" then
+            return gagged, result
         end
+    elseif type(data.action) == "string" and data.action ~= "" then
+        rune.send(rune._substitute_captures(data.action, matches))
     end
-
-    return gagged, replacement
+    return gagged, nil
 end
 
 -- Inactive spans are dropped on the next output line or flush rather than

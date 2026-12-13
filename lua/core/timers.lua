@@ -118,16 +118,11 @@ local function fire_timer(data)
         return
     end
 
-    local ctx = {
-        name = data.name,
-        group = data.group,
-        type = "timer",
-    }
-    function ctx:remove()
-        handle:remove()
-    end
-
     if type(data.action) == "function" then
+        local ctx = { name = data.name, group = data.group, type = "timer" }
+        function ctx:remove()
+            handle:remove()
+        end
         registry:call(data, ctx)
     elseif type(data.action) == "string" and data.action ~= "" then
         rune.send(data.action)

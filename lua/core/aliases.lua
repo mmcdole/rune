@@ -170,22 +170,19 @@ end
 
 -- Dispatch
 
--- Run a matched alias. A function action is called protected (quarantined
--- after repeated failures) with arg and a ctx whose `field` holds arg; a
--- string action yields `expansion`. A once alias is removed. Returns true and
--- the result: a replacement command, or nil when the command was consumed.
+-- A match consumes the input. Its result can supply a replacement command.
 local function fire(data, input, arg, field, expansion)
     -- The callback can send the same command again.
     if data.once then
         data._handle:remove()
     end
-    local result = expansion
-    if type(data.action) == "function" then
-        local ctx = { line = input, name = data.name, group = data.group, type = "alias" }
-        ctx[field] = arg
-        local _, value = registry:call(data, arg, ctx)
-        result = value
+    if type(data.action) ~= "function" then
+        return true, expansion
     end
+
+    local ctx = { line = input, name = data.name, group = data.group, type = "alias" }
+    ctx[field] = arg
+    local _, result = registry:call(data, arg, ctx)
     return true, result
 end
 
