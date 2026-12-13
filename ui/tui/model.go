@@ -32,15 +32,6 @@ type searchViewState struct {
 	restore         bool
 }
 
-// Text reports include the cursor, so they supersede cursor-only reports.
-type draftChange uint8
-
-const (
-	draftUnchanged draftChange = iota
-	draftCursorChanged
-	draftTextChanged
-)
-
 // model is the main Bubble Tea model for the TUI. It routes messages
 // between the session and the widgets; input-mode policy lives in
 // inputField; layout planning and canvas rendering are separate.
@@ -76,18 +67,10 @@ type model struct {
 	needsClear  bool // layout changed; erase uncovered cells on the next render
 	borderCells map[string]*uv.Cell
 
-	// Last values accepted by Session. A full queue leaves them unchanged
-	// so the next tick retries with the latest state.
-	reportedSize     ui.WindowSizeChangedMsg
-	reportedSearch   bool
-	reportedScroll   ui.ScrollStateChangedMsg
-	pendingDraft     draftChange
-	cancelledPickers []int
-
 	// State
 	width        int
 	height       int
-	events       chan<- ui.UIEvent
+	events       sessionEvents
 	mouseEnabled bool
 	numpadMode   bool
 	initialized  bool
@@ -105,7 +88,7 @@ func newModel(events chan<- ui.UIEvent) *model {
 		output:      output,
 		input:       in,
 		panes:       map[string]*pane{ui.OutputPaneName: output},
-		events:      events,
+		events:      sessionEvents{out: events},
 		bars:        make(map[string]*bar),
 		borderCells: make(map[string]*uv.Cell),
 		styles:      styles,
@@ -157,7 +140,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// tick retries unchanged state during a flood of unrelated messages.
 	searching := m.input.mode == modeSearch
 	if m.throttled && (beforeSize != m.windowSize() || wasSearching != searching) {
-		m.reportState()
+		m.events.reportState(m.windowSize(), searching)
 	}
 	if !layout && (m.input.layoutState() != beforeInput ||
 		(m.output.scrollback.appended != beforeOutput && m.layoutPlan.autoPanes[ui.OutputPaneName])) {
@@ -282,22 +265,18 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 		m.input.showSearch(msg)
 		return true, false
 	case setInputMsg:
-		m.pendingDraft = draftUnchanged
+		m.events.supersede(draftTextChanged)
 		m.input.setText(msg.text, msg.rev)
 		return true, false
 	case setInputSubmissionMsg:
-		m.pendingDraft = draftUnchanged
+		m.events.supersede(draftTextChanged)
 		m.input.setSubmission(msg.submission, msg.rev)
 		return true, false
 
 	// Input primitives (from Lua)
 	case setInputCursorMsg:
-		// A cursor push supersedes only a pending move. Unsent text still
-		// needs to reach Session with this new cursor and revision.
 		m.input.setCursor(msg.pos, msg.rev)
-		if m.pendingDraft == draftCursorChanged {
-			m.pendingDraft = draftUnchanged
-		}
+		m.events.supersede(draftCursorChanged)
 		return true, false
 
 	// Clipboard (from Lua). OSC 52 asks the terminal emulator to set
@@ -430,15 +409,6 @@ func (m *model) wheelPane(x, y int) string {
 	return ""
 }
 
-func (m *model) tryPost(event ui.UIEvent) bool {
-	select {
-	case m.events <- event:
-		return true
-	default:
-		return false
-	}
-}
-
 func (m *model) showWarning(message string) {
 	m.output.write(text.Red("[WARNING] " + message))
 }
@@ -447,75 +417,6 @@ func (m *model) windowSize() ui.WindowSizeChangedMsg {
 	return ui.WindowSizeChangedMsg{Width: m.width, Height: m.height}
 }
 
-// The editor already owns the latest text, cursor and revision. Only build a
-// replacement message when there's room, especially for large pasted drafts.
-func (m *model) reportDraft() bool {
-	if m.pendingDraft == draftUnchanged {
-		return true
-	}
-	if cap(m.events) > 0 && len(m.events) == cap(m.events) {
-		return false
-	}
-	if !m.tryPost(m.input.draftEvent(m.pendingDraft)) {
-		return false
-	}
-	m.pendingDraft = draftUnchanged
-	return true
-}
-
-func (m *model) reportState() bool {
-	size := m.windowSize()
-	if size != m.reportedSize {
-		if !m.tryPost(size) {
-			return false
-		}
-		m.reportedSize = size
-	}
-	searching := m.input.mode == modeSearch
-	if searching != m.reportedSearch {
-		if !m.tryPost(ui.SearchStateChangedMsg(searching)) {
-			return false
-		}
-		m.reportedSearch = searching
-	}
-	return true
-}
-
-// reportScrollState posts the output window's scroll state when it differs
-// from the last value Session accepted. It is derived state with one reporter:
-// nothing else posts it. A full queue is not a dropped event - the value is
-// simply still unreported - so it reports false and the caller retries.
-func (m *model) reportScrollState() bool {
-	state := ui.ScrollStateChangedMsg{
-		Scrolled: !m.output.live,
-		NewLines: m.output.newLines,
-	}
-	if state == m.reportedScroll {
-		return true
-	}
-	if !m.tryPost(state) {
-		return false
-	}
-	m.reportedScroll = state
-	return true
-}
-
-// Escape and forced replacements can always dismiss a picker. Retain only
-// the IDs whose cancellation could not reach Session.
-func (m *model) reportCancellations() bool {
-	for len(m.cancelledPickers) > 0 {
-		if !m.tryPost(ui.PickerSelectMsg{CallbackID: m.cancelledPickers[0]}) {
-			return false
-		}
-		m.cancelledPickers = m.cancelledPickers[1:]
-	}
-	m.cancelledPickers = nil
-	return true
-}
-
-// postInput accepts the whole action or leaves it to the user to retry.
-// The model is the only sender. Once the events fit, Session can only
-// free more space, so the sends below cannot block.
 func (m *model) postInput(events ...ui.UIEvent) bool {
 	for _, event := range events {
 		msg, ok := event.(ui.InputSubmittedMsg)
@@ -531,30 +432,24 @@ func (m *model) postInput(events ...ui.UIEvent) bool {
 			return false
 		}
 	}
-	if !m.reportState() || !m.reportDraft() || cap(m.events)-len(m.events) < len(events) {
+	if !m.events.postInput(m.windowSize(), m.input, events...) {
 		m.showWarning("Input not sent - engine lagging")
 		return false
-	}
-	for _, e := range events {
-		m.events <- e
 	}
 	return true
 }
 
 func (m *model) draftChanged(change draftChange) {
-	if m.pendingDraft != draftTextChanged {
-		m.pendingDraft = change
-	}
-	if m.reportState() {
-		m.reportDraft()
-	}
+	m.events.draftChanged(m.windowSize(), m.input, change)
 }
 
 func (m *model) cancelPicker(id int) {
-	if len(m.cancelledPickers) == 0 && m.tryPost(ui.PickerSelectMsg{CallbackID: id}) {
-		return
-	}
-	m.cancelledPickers = append(m.cancelledPickers, id)
+	m.events.cancelPicker(id)
+}
+
+func (m *model) flushEvents() bool {
+	scroll := ui.ScrollStateChangedMsg{Scrolled: !m.output.live, NewLines: m.output.newLines}
+	return m.events.flush(m.windowSize(), m.input, scroll)
 }
 
 // handleScrollKey handles output window scrolling keys.

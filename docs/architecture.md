@@ -133,7 +133,8 @@ application policy.
   `ExecuteBindMsg`, `InputChangedMsg`, `PickerSelectMsg`, and `InputSubmittedMsg`)
   through one bounded `Events()` channel.
 
-The Bubble Tea model is the sole sender on this buffered channel. It checks
+The model sends through [sessionEvents](../ui/tui/events.go), which owns
+the buffered channel’s delivery and retry rules. It checks
 that the whole action fits before posting any of its events. Only Session can
 change the remaining capacity during the send, by freeing more space.
 If there is too little room, the UI keeps the draft and picker intact and

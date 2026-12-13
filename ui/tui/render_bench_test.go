@@ -181,7 +181,7 @@ func BenchmarkRenderUnchanged(b *testing.B) {
 func BenchmarkRenderResize(b *testing.B) {
 	m := renderFixture(80, 24, true)
 	events := make(chan ui.UIEvent, 8)
-	m.events = events
+	m.events.out = events
 	n := 0
 	b.ReportAllocs()
 	for b.Loop() {
@@ -285,7 +285,7 @@ func BenchmarkRenderDraftCursor(b *testing.B) {
 		b.Run(kind, func(b *testing.B) {
 			m := autoLayoutFixture(kind, 1000)
 			events := make(chan ui.UIEvent, 16)
-			m.events = events
+			m.events.out = events
 			b.ReportAllocs()
 			for b.Loop() {
 				m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
@@ -324,7 +324,7 @@ func BenchmarkRenderDraftEdit(b *testing.B) {
 		b.Run(kind, func(b *testing.B) {
 			m := autoLayoutFixture(kind, 1000)
 			events := make(chan ui.UIEvent, 16)
-			m.events = events
+			m.events.out = events
 			b.ReportAllocs()
 			for b.Loop() {
 				m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})

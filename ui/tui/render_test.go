@@ -214,7 +214,7 @@ func TestScrollReportRetryWaitsForPendingFrame(t *testing.T) {
 	m.Update(renderTick{})
 	events := make(chan ui.UIEvent, 1)
 	events <- ui.WindowSizeChangedMsg{Width: 80, Height: 24}
-	m.events = events
+	m.events.out = events
 	m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5})
 	rendered, screen := m.renders, m.screen
 	m.Update(printLineMsg("arrived while report was rejected"))
