@@ -228,11 +228,6 @@ func (e *Engine) NotifyConnected(address string) {
 	e.notify("connected", address)
 }
 
-// NotifyDisconnecting notifies Lua before the current connection is closed.
-func (e *Engine) NotifyDisconnecting() {
-	e.notify("disconnecting")
-}
-
 // NotifyDisconnected notifies Lua after the current connection has closed.
 func (e *Engine) NotifyDisconnected() {
 	e.notify("disconnected")

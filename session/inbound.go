@@ -25,8 +25,6 @@ func (s *Session) handleInbound(inbound network.Inbound) {
 
 	switch inbound.Kind {
 	case network.InboundDisconnect:
-		// The transport already closed the socket, so there is no live
-		// connection for a disconnecting hook to send on.
 		s.finishDisconnect()
 	case network.InboundBatch:
 		s.handleEventBatch(inbound.ConnectionID, inbound.Batch)

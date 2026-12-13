@@ -65,14 +65,6 @@ func (s *Session) publishConnection(connected bool, address string) {
 }
 
 func (s *Session) disconnect() {
-	// The disconnecting hook runs against the live connection, so it may
-	// still send farewells on it.
-	connectionID := s.connectionID
-	s.engine.NotifyDisconnecting()
-	if s.connectionID != connectionID {
-		return // the hook replaced the connection
-	}
-
 	s.net.Disconnect()
 	s.finishDisconnect()
 }

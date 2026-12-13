@@ -320,10 +320,9 @@ func TestInboundDisconnectUpdatesStateAndRunsHook(t *testing.T) {
 	serverNegotiatesGMCP(s)
 	serverData(s, "unfinished prompt")
 	assertSessionLua(t, s.engine, `
-		closedHooks = {}
-		rune.hooks.on("disconnecting", function() table.insert(closedHooks, "disconnecting") end)
+		closed = 0
 		rune.hooks.on("disconnected", function()
-			table.insert(closedHooks, "disconnected")
+			closed = closed + 1
 			connectedAtClose = rune.state.connected
 		end)
 	`)
@@ -343,7 +342,7 @@ func TestInboundDisconnectUpdatesStateAndRunsHook(t *testing.T) {
 		t.Errorf("remote closure called transport Disconnect %d times", net.disconnectCalls)
 	}
 	assertSessionLua(t, s.engine, `
-		assert(table.concat(closedHooks, ",") == "disconnected")
+		assert(closed == 1)
 		assert(connectedAtClose == false)
 	`)
 	if printed := uiMock.drainPrinted(); !contains(printed, "Disconnected") {

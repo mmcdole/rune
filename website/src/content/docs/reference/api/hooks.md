@@ -184,8 +184,7 @@ All handlers run; return values are ignored.
 | `ready` | none | After core and user scripts load during startup or `/reload`, before Rune applies their settings and UI state |
 | `connecting` | address | Dial started |
 | `connected` | address | Connection established |
-| `disconnecting` | none | Disconnect requested |
-| `disconnected` | none | Connection closed |
+| `disconnected` | none | Local or remote disconnect. The connection is closed and `rune.state.connected` is false. |
 | `reloading` / `reloaded` | none | Around `/reload` (order: `reloading`, `ready`, `reloaded`) |
 | `loaded` | path | After `/load` or `rune.load` loads a file (not for startup auto-load) |
 | `error` | message | On engine-level errors |
@@ -248,7 +247,7 @@ change between releases. These are public, for you to disable or replace:
 | `log-output` | `output` | Writes server lines to an open log (priority 200) |
 | `log-echo` | `echo` | Writes echoed input to an open log (priority 200) |
 | `gmcp-hello` | `gmcp_enabled` | Sends `Core.Hello` (priority 100); subscriptions are sent separately, after it |
-| `notice-<event>` | each of `connecting`, `connected`, `disconnecting`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error`, `callback_error` (`notice-callback-error`), `quarantined`, `update_available` (`notice-update-available`) | Prints the `[System]`, `[Error]`, `[Update]`, or callback error/quarantine notice for that event |
+| `notice-<event>` | each of `connecting`, `connected`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error`, `callback_error` (`notice-callback-error`), `quarantined`, `update_available` (`notice-update-available`) | Prints the `[System]`, `[Error]`, `[Update]`, or callback error/quarantine notice for that event |
 
 Replace one by registering a handler under the same name; `rune.hooks.clear()`
 brings the default back:

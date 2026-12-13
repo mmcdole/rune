@@ -50,7 +50,6 @@ end
 
 notice("connecting", function(addr) return "[System] Connecting to " .. addr .. "..." end)
 notice("connected", function(addr) return "[System] Connected to " .. addr end)
-notice("disconnecting", function() return "[System] Disconnecting..." end)
 notice("disconnected", function() return "[System] Disconnected" end)
 notice("reloading", function() return "[System] Reloading scripts..." end)
 notice("reloaded", function() return "[System] Scripts reloaded" end)

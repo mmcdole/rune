@@ -36,30 +36,24 @@ func TestConnectingHookSendsOnTheExistingConnection(t *testing.T) {
 	assertSessionLua(t, s.engine, `assert(rune.state.connected == false, "rune.state.connected still true while dialing")`)
 }
 
-func TestDisconnectingHookSendsOnTheLiveConnection(t *testing.T) {
+func TestLocalDisconnectClosesTransportAndNotifiesOnce(t *testing.T) {
 	s, net, _ := newTestSession(t)
 	net.connected = true
-
-	if err := s.engine.DoString("hook", `
-		localHooks = {}
-		rune.hooks.on("disconnecting", function()
-			table.insert(localHooks, "disconnecting")
-			rune.send_raw("farewell")
+	s.publishConnection(true, "mud.example:4000")
+	assertSessionLua(t, s.engine, `
+		closed = 0
+		rune.hooks.on("disconnected", function()
+			closed = closed + 1
+			connectedAtClose = rune.state.connected
 		end)
-		rune.hooks.on("disconnected", function() table.insert(localHooks, "disconnected") end)
-	`); err != nil {
-		t.Fatal(err)
-	}
+	`)
 
-	s.disconnect()
+	userInput(s, "/disconnect")
 
-	if sent := net.drainSent(); !slices.Equal(sent, []string{"farewell"}) {
-		t.Fatalf("disconnecting hook sent %q, want farewell on the live connection", sent)
-	}
 	if net.disconnectCalls != 1 || net.connected {
-		t.Fatalf("local disconnect did not close transport exactly once: calls=%d connected=%v", net.disconnectCalls, net.connected)
+		t.Fatalf("local disconnect: calls=%d connected=%v", net.disconnectCalls, net.connected)
 	}
-	assertSessionLua(t, s.engine, `assert(table.concat(localHooks, ",") == "disconnecting,disconnected")`)
+	assertSessionLua(t, s.engine, `assert(closed == 1 and connectedAtClose == false)`)
 }
 
 // Text the user can see when a connection ends stays in scrollback, however
