@@ -7,6 +7,14 @@ import (
 	"github.com/mmcdole/rune/network"
 )
 
+type connectFinished struct {
+	connectionID uint64
+	address      string
+	err          error
+}
+
+func (connectFinished) isInternalEvent() {}
+
 // connect starts a dial without blocking the Session loop.
 func (s *Session) connect(addr string) {
 	// The connecting hook runs against the existing connection, so it may

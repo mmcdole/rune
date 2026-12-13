@@ -19,6 +19,14 @@ const (
 	httpMaxBodyBytes = 5 << 20
 )
 
+type httpFinished struct {
+	callbackID int
+	response   *lua.HTTPResponse
+	errorText  string
+}
+
+func (httpFinished) isInternalEvent() {}
+
 // httpRequest runs req in a worker. Only requests with a callback post a
 // result for Session to deliver to Lua under the watchdog.
 // Session shutdown cancels both the request and any wait to publish its result,
