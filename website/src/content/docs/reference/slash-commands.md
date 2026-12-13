@@ -7,8 +7,8 @@ description: Every built-in /command.
 add. `/` on an empty line opens the fuzzy picker over the same registry.
 
 If the Lua input dispatcher is missing, `/reload` and `/quit` still work.
-Rune blocks other slash commands to keep them off the server. Use verbatim
-mode to send literal text such as a password starting with `/`.
+In command mode, Rune blocks every other line starting with `/`. Use verbatim
+mode to send a literal slash or a password starting with `/`.
 
 ## Connection
 

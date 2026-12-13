@@ -243,25 +243,20 @@ func (e *Engine) registerHistoryFuncs() {
 	}, nil)
 }
 
-// Without Lua dispatch, only /quit and /reload run locally. Keep other
-// slash commands off the wire, even at password prompts. Verbatim input
-// always goes to the server unchanged.
+// In command mode, reserve all slash-prefixed input for local use.
 func (e *Engine) executeInputLineFallback(line input.Line) {
 	if line.Mode == input.ModeCommand && strings.HasPrefix(line.Text, "/") {
-		switch strings.TrimRight(line.Text, " \t") {
+		switch strings.TrimSpace(line.Text) {
 		case "/quit":
 			e.host.Quit()
-			return
 		case "/reload":
 			e.host.Reload()
-			return
+		default:
+			e.host.Print("Commands unavailable. Use /reload to recover.")
 		}
-		// A slash starts a command only when followed by a name.
-		if len(line.Text) > 1 && line.Text[1] != ' ' && line.Text[1] != '\t' {
-			e.host.Print("Slash command withheld while Lua is unavailable. Use /reload or verbatim mode.")
-			return
-		}
+		return
 	}
+
 	if err := e.host.Send(line.Text); err != nil {
 		e.reportError("input fallback", err)
 	}
