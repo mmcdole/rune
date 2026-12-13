@@ -20,7 +20,7 @@ const historyLimit = 10000
 func (s *Session) submit(event ui.InputSubmittedMsg) {
 	// Store the draft left after Enter. Finish the server prompt before any
 	// draft callback can print output or send another command.
-	draftChanged := s.currentInput != event.NextDraft
+	draftChanged := s.draft.text != event.NextDraft
 	// A picker callback may have replaced the draft since Enter. Keep that
 	// replacement while still executing the original submission.
 	applied := s.applyUIDraft(event.Rev, event.NextDraft, len(event.NextDraft))
@@ -67,7 +67,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 // and before dispatch, which may already have effects when it fails.
 func (s *Session) runInputLines(lines []string, mode input.SubmissionMode, beforeExecute func(text string, hidden bool)) error {
 	for index, authored := range lines {
-		if s.backgroundCtx.Err() != nil {
+		if s.ctx.Err() != nil {
 			break
 		}
 		// While the server hides input (a password prompt), the line is
@@ -102,13 +102,13 @@ func (s *Session) addHistorySubmission(entry input.Submission) {
 	if entry.Text == "" {
 		return
 	}
-	if len(s.historyEntries) > 0 && s.historyEntries[len(s.historyEntries)-1] == entry {
+	if len(s.history) > 0 && s.history[len(s.history)-1] == entry {
 		return
 	}
 	// Pickers can retain a view of these entries. Append and reslice only:
 	// clearing or shifting existing slots would change an open picker.
-	s.historyEntries = append(s.historyEntries, entry)
-	if len(s.historyEntries) > historyLimit {
-		s.historyEntries = s.historyEntries[len(s.historyEntries)-historyLimit:]
+	s.history = append(s.history, entry)
+	if len(s.history) > historyLimit {
+		s.history = s.history[len(s.history)-historyLimit:]
 	}
 }

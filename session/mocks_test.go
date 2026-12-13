@@ -143,6 +143,7 @@ func (m *mockNetwork) drainSent() []string {
 
 // mockUI implements ui.UI, capturing display calls.
 type mockUI struct {
+	quitOnce      sync.Once
 	mu            sync.Mutex
 	printed       []string
 	displayEvents []string
@@ -171,14 +172,8 @@ func newMockUI() *mockUI {
 	}
 }
 
-func (m *mockUI) Run() error { <-m.done; return nil }
-func (m *mockUI) Quit() {
-	select {
-	case <-m.done:
-	default:
-		close(m.done)
-	}
-}
+func (m *mockUI) Run() error                { <-m.done; return nil }
+func (m *mockUI) Quit()                     { m.quitOnce.Do(func() { close(m.done) }) }
 func (m *mockUI) Events() <-chan ui.UIEvent { return m.events }
 
 func (m *mockUI) Print(text string) {
@@ -338,15 +333,10 @@ func (m *mockUI) drainDisplayEvents() []string {
 
 // --- Session test helpers ---
 
-func cleanupTestSession(t testing.TB, s *Session) {
-	t.Cleanup(func() {
-		s.cancelBackgroundWork()
-		s.net.Disconnect()
-		s.backgroundWork.Wait()
-		s.engine.Close()
-		s.timer.Stop()
-		s.log.Stop()
-	})
+// Synchronous tests drive handlers directly and own the same lifetime as Run.
+func startTestSession(t testing.TB, s *Session) {
+	s.ctx, s.cancel = context.WithCancel(t.Context())
+	t.Cleanup(s.shutdown)
 }
 
 // bootTestSession boots a Session against mocks with the real embedded core
@@ -359,10 +349,11 @@ func bootTestSession(t *testing.T, cfg Config) (*Session, *mockNetwork, *mockUI)
 	net := newMockNetwork()
 	uiMock := newMockUI()
 	s := New(net, uiMock, cfg)
+	startTestSession(t, s)
 	if err := s.startup(); err != nil {
 		t.Fatalf("boot failed: %v", err)
 	}
-	cleanupTestSession(t, s)
+
 	return s, net, uiMock
 }
 
@@ -433,7 +424,7 @@ func assertSessionLua(t *testing.T, engine *lua.Engine, code string) {
 }
 
 func submitTestSubmission(s *Session, submission input.Submission) {
-	s.handleUIEvent(ui.InputSubmittedMsg{Submission: submission, Rev: s.inputRev})
+	s.handleUIEvent(ui.InputSubmittedMsg{Submission: submission, Rev: s.draft.rev})
 }
 
 // awaitInternalEvent handles one asynchronous result exactly as the Session

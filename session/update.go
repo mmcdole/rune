@@ -59,11 +59,6 @@ func updateCheckDisabledByEnv() bool {
 //
 // Runs once per Session process (not on /reload).
 func (s *Session) checkUpdatesAtStartup() {
-	if s.updateCheckRan {
-		return
-	}
-	s.updateCheckRan = true
-
 	if updateCheckDisabledByEnv() || !s.engine.CheckForUpdates() {
 		return
 	}
@@ -103,9 +98,8 @@ func (s *Session) checkUpdatesAtStartup() {
 		}
 	}
 
-	backgroundCtx := s.backgroundCtx
-	s.backgroundWork.Go(func() {
-		rel, err := fetch(backgroundCtx)
+	s.workers.Go(func() {
+		rel, err := fetch(s.ctx)
 		if err != nil || rel.Draft || rel.Prerelease {
 			return
 		}

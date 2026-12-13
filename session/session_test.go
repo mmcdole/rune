@@ -267,11 +267,10 @@ func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 		}
 		uiMock.events <- ui.InputSubmittedMsg{Submission: input.Command("look")}
 
-		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			s.processEvents(ctx)
+			s.processEvents()
 		}()
 
 		var events []string
@@ -279,14 +278,14 @@ func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 		for !slices.Contains(events, "print:END") {
 			select {
 			case <-deadline:
-				cancel()
+				s.cancel()
 				<-done
 				t.Fatalf("round %d: END never printed; display events %q", round, events)
 			case <-time.After(time.Millisecond):
 				events = append(events, uiMock.drainDisplayEvents()...)
 			}
 		}
-		cancel()
+		s.cancel()
 		<-done
 
 		echo := slices.IndexFunc(events, func(e string) bool {
@@ -301,9 +300,9 @@ func TestEventLoopHandlesPendingUIEventsBeforeInbound(t *testing.T) {
 
 func TestPostAfterSessionEndsIsRejectedEvenWithQueueSpace(t *testing.T) {
 	s, _, _ := newTestSession(t)
-	s.cancelBackgroundWork()
+	s.cancel()
 
-	if s.postInternalEvent(s.backgroundCtx, httpFinished{}) {
+	if s.postInternalEvent(httpFinished{}) {
 		t.Fatal("posted an event on a cancelled context")
 	}
 	if len(s.internalEvents) != 0 {
@@ -319,14 +318,13 @@ func TestInternalEventProducerStopsWhenSessionEnds(t *testing.T) {
 
 	posted := make(chan bool, 1)
 	started := make(chan struct{})
-	backgroundCtx := s.backgroundCtx
 	go func() {
 		close(started)
-		posted <- s.postInternalEvent(backgroundCtx, httpFinished{})
+		posted <- s.postInternalEvent(httpFinished{})
 	}()
 	<-started
 
-	s.cancelBackgroundWork()
+	s.cancel()
 	select {
 	case ok := <-posted:
 		if ok {
@@ -439,10 +437,10 @@ func TestSetInputSubmissionForwardsExplicitMode(t *testing.T) {
 	if len(uiMock.submissions) != 1 || uiMock.submissions[0] != want {
 		t.Fatalf("explicit input updates = %+v, want [%+v]", uiMock.submissions, want)
 	}
-	if got := s.currentInput; got != want.Text {
+	if got := s.draft.text; got != want.Text {
 		t.Fatalf("Session input mirror = %q, want %q", got, want.Text)
 	}
-	if got, wantCursor := s.currentCursor, len(want.Text); got != wantCursor {
+	if got, wantCursor := s.draft.cursor, len(want.Text); got != wantCursor {
 		t.Fatalf("Session cursor mirror = %d, want %d", got, wantCursor)
 	}
 }
@@ -451,17 +449,17 @@ func TestInputCursorConvertsAtUIBoundary(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 
 	s.handleUIEvent(ui.InputChangedMsg{Text: "café gob", Cursor: 8})
-	if got, want := s.currentCursor, len("café gob"); got != want {
+	if got, want := s.draft.cursor, len("café gob"); got != want {
 		t.Fatalf("cursor after input change = %d, want %d", got, want)
 	}
 
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 4})
-	if got, want := s.currentCursor, len("café"); got != want {
+	if got, want := s.draft.cursor, len("café"); got != want {
 		t.Fatalf("cursor after UI move = %d, want %d", got, want)
 	}
 
 	s.setInputCursor(4)
-	if got, want := s.currentCursor, 3; got != want {
+	if got, want := s.draft.cursor, 3; got != want {
 		t.Fatalf("cursor inside UTF-8 sequence = %d, want %d", got, want)
 	}
 	if got, want := uiMock.inputCursor[len(uiMock.inputCursor)-1], 3; got != want {
@@ -502,7 +500,7 @@ func TestNamedEditorAppliesOnlySuccessfulResults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, display := newTestSession(t)
-			s.currentInput = "keep me"
+			s.draft.text = "keep me"
 			display.openEditorFn = func(initial string) (string, bool) {
 				if initial != "UI draft" {
 					t.Fatalf("editor received %q", initial)
@@ -514,8 +512,8 @@ func TestNamedEditorAppliesOnlySuccessfulResults(t *testing.T) {
 			if tc.ok {
 				want = tc.result
 			}
-			if s.currentInput != want {
-				t.Fatalf("draft %q, want %q", s.currentInput, want)
+			if s.draft.text != want {
+				t.Fatalf("draft %q, want %q", s.draft.text, want)
 			}
 		})
 	}
@@ -536,8 +534,8 @@ func TestScriptDraftChangesNotifyBeforeReturning(t *testing.T) {
   rune.input.set("second")
   assert(#seen == 2 and seen[2] == "second")
  `)
-	if s.currentInput != "second" {
-		t.Fatalf("draft = %q", s.currentInput)
+	if s.draft.text != "second" {
+		t.Fatalf("draft = %q", s.draft.text)
 	}
 }
 
@@ -553,8 +551,8 @@ func TestDraftObserverCanEditDraftSynchronously(t *testing.T) {
   assert(table.concat(seen, "|") == "first|second")
   assert(rune.input.get() == "second")
  `)
-	if s.currentInput != "second" {
-		t.Fatalf("draft = %q", s.currentInput)
+	if s.draft.text != "second" {
+		t.Fatalf("draft = %q", s.draft.text)
 	}
 }
 
@@ -567,8 +565,8 @@ func TestScriptDraftObserversSeeCanonicalText(t *testing.T) {
   assert(seen == "one\ntwo\nthree")
   assert(rune.input.get() == seen)
  `)
-	if s.currentInput != "one\ntwo\nthree" {
-		t.Fatalf("draft = %q", s.currentInput)
+	if s.draft.text != "one\ntwo\nthree" {
+		t.Fatalf("draft = %q", s.draft.text)
 	}
 }
 
@@ -585,8 +583,8 @@ func TestCompletionUsesDraftAfterEarlierHookEditsIt(t *testing.T) {
 	// presses must use the matches for the replacement draft.
 	for _, want := range []string{"kitchen ", "kitten "} {
 		s.engine.HandleKeyBind("tab")
-		if s.currentInput != want || s.currentCursor != len(want) {
-			t.Fatalf("after Tab: %q at %d, want %q at %d", s.currentInput, s.currentCursor, want, len(want))
+		if s.draft.text != want || s.draft.cursor != len(want) {
+			t.Fatalf("after Tab: %q at %d, want %q at %d", s.draft.text, s.draft.cursor, want, len(want))
 		}
 	}
 }
@@ -604,8 +602,8 @@ func TestSameTextRestoreAndEditorStillApplyDraft(t *testing.T) {
 		assert(#changes == 1 and changes[1] == "café\nlook")
 	`)
 	want := input.Verbatim("café\nlook")
-	if len(display.submissions) != 1 || display.submissions[0] != want || s.currentCursor != len(want.Text) || s.inputRev != 3 {
-		t.Fatalf("restore = %+v, cursor %d revision %d", display.submissions, s.currentCursor, s.inputRev)
+	if len(display.submissions) != 1 || display.submissions[0] != want || s.draft.cursor != len(want.Text) || s.draft.rev != 3 {
+		t.Fatalf("restore = %+v, cursor %d revision %d", display.submissions, s.draft.cursor, s.draft.rev)
 	}
 	display.openEditorFn = func(string) (string, bool) { return "café\r\nlook", true }
 	s.handleUIEvent(ui.OpenEditorMsg{})
@@ -625,8 +623,8 @@ func TestAppliedDraftSupersedesQueuedTypingWithoutNotifyingAgain(t *testing.T) {
 	// The UI had already queued typing before it received the script's edit,
 	// which then replaced that typing on screen. Observers never see it.
 	s.handleUIEvent(ui.InputChangedMsg{Text: "older typing", Cursor: 12})
-	if s.currentInput != "script edit" || s.currentCursor != 3 {
-		t.Fatalf("mirror = %q at %d", s.currentInput, s.currentCursor)
+	if s.draft.text != "script edit" || s.draft.cursor != 3 {
+		t.Fatalf("mirror = %q at %d", s.draft.text, s.draft.cursor)
 	}
 	assertSessionLua(t, s.engine, `assert(table.concat(changes, "|") == "script edit")`)
 
@@ -645,29 +643,29 @@ func TestStaleDraftReportKeepsNewerScriptEdit(t *testing.T) {
 	assertSessionLua(t, s.engine, `rune.input.set("go ")`)
 	// The UI reports a cursor move made after applying only the first edit.
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 9, Rev: 1})
-	if s.currentInput != "go " || s.currentCursor != 3 {
-		t.Fatalf("mirror = %q at %d, want %q at 3", s.currentInput, s.currentCursor, "go ")
+	if s.draft.text != "go " || s.draft.cursor != 3 {
+		t.Fatalf("mirror = %q at %d, want %q at 3", s.draft.text, s.draft.cursor, "go ")
 	}
 	assertSessionLua(t, s.engine, `rune.input.set(rune.input.get() .. "east")`)
-	if s.currentInput != "go east" {
-		t.Fatalf("third edit built on %q", s.currentInput)
+	if s.draft.text != "go east" {
+		t.Fatalf("third edit built on %q", s.draft.text)
 	}
 }
 
 func TestQueuedTextSurvivesCursorPush(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	s.handleUIEvent(ui.InputChangedMsg{Text: "ab", Cursor: 2})
-	rev := s.inputRev
+	rev := s.draft.rev
 	s.setInputCursor(1)
 	// Both edits were queued before the editor saw the cursor move. Clamp
 	// each independently, even when the first edit temporarily empties it.
 	s.handleUIEvent(ui.InputChangedMsg{Text: "", Cursor: 0, Rev: rev})
 	s.handleUIEvent(ui.InputChangedMsg{Text: "界b", Cursor: 2, Rev: rev})
-	if s.currentInput != "界b" || s.currentCursor != len("界") {
-		t.Fatalf("got %q cursor %d", s.currentInput, s.currentCursor)
+	if s.draft.text != "界b" || s.draft.cursor != len("界") {
+		t.Fatalf("got %q cursor %d", s.draft.text, s.draft.cursor)
 	}
 	s.handleUIEvent(ui.CursorMovedMsg{Cursor: 2, Rev: rev})
-	if s.currentCursor != len("界") {
+	if s.draft.cursor != len("界") {
 		t.Fatal("stale cursor replaced the script cursor")
 	}
 }
@@ -682,19 +680,43 @@ func (u *runningUI) Run() error {
 	return u.mockUI.Run()
 }
 
+type blockedBootUI struct {
+	*mockUI
+	printing chan struct{}
+}
+
+func (u *blockedBootUI) Print(string) {
+	select {
+	case <-u.printing:
+	default:
+		close(u.printing)
+	}
+	<-u.done
+}
+
 func TestRunStopsOnParentCancellation(t *testing.T) {
 	display := &runningUI{newMockUI(), make(chan struct{})}
+	checkCancellation(t, display, display.started)
+}
+
+func TestParentCancellationUnblocksBootOutput(t *testing.T) {
+	display := &blockedBootUI{newMockUI(), make(chan struct{})}
+	checkCancellation(t, display, display.printing)
+}
+
+func checkCancellation(t *testing.T, display ui.UI, ready <-chan struct{}) {
+	t.Helper()
 	s := New(newMockNetwork(), display, Config{ConfigDir: t.TempDir()})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
 	select {
-	case <-display.started:
+	case <-ready:
 	case err := <-done:
-		t.Fatalf("Run exited before UI started: %v", err)
+		t.Fatalf("Run exited before cancellation: %v", err)
 	case <-time.After(5 * time.Second):
-		t.Fatal("UI never started")
+		t.Fatal("UI never reached cancellation point")
 	}
 	cancel()
 	select {
@@ -711,10 +733,46 @@ func TestRunStopsOnParentCancellation(t *testing.T) {
 func TestCancelledLoopLeavesQueuedInputAlone(t *testing.T) {
 	s, _, display := newTestSession(t)
 	display.events <- ui.InputChangedMsg{Text: "queued"}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	s.processEvents(ctx)
+	s.cancel()
+	s.processEvents()
 	if len(display.events) != 1 {
 		t.Fatal("processed queued input after shutdown")
+	}
+}
+
+func TestFirstSuccessfulReloadCompletesStartupOnce(t *testing.T) {
+	net := newMockNetwork()
+	s := New(net, newMockUI(), Config{ConfigDir: t.TempDir(), ConnectTarget: "mud.example.com:4000"})
+	startTestSession(t, s)
+
+	// Expire the first core script's execution budget before it can run.
+	timeout := s.engine.CallTimeout
+	s.engine.CallTimeout = -time.Second
+	if err := s.startup(); err == nil {
+		t.Fatal("expected core load failure")
+	}
+	if got := net.dialed(); len(got) != 0 {
+		t.Fatalf("dialed before recovery: %v", got)
+	}
+	s.engine.CallTimeout = timeout
+	reloadNow(s)
+	awaitInternalEvent(t, s)
+	reloadNow(s)
+	s.workers.Wait()
+	if got := net.dialed(); !slices.Equal(got, []string{"mud.example.com:4000"}) {
+		t.Fatalf("dialed after recovery: %v", got)
+	}
+}
+
+func TestQuitDuringReloadLeavesQueuedInputAlone(t *testing.T) {
+	s, _, display := newTestSession(t)
+	if err := os.WriteFile(filepath.Join(s.config.ConfigDir, "init.lua"), []byte("rune.quit()"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.requestReload()
+	display.events <- ui.InputChangedMsg{Text: "queued"}
+	s.processEvents()
+	if len(display.events) != 1 {
+		t.Fatal("processed input after reload quit")
 	}
 }

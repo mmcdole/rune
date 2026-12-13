@@ -23,7 +23,7 @@ func (h luaHost) Send(data string) error          { return h.s.send(data) }
 func (h luaHost) Connect(addr string)             { h.s.connect(addr) }
 func (h luaHost) Disconnect()                     { h.s.disconnect() }
 func (h luaHost) GMCPSend(pkg, data string) error { return h.s.gmcpSend(pkg, data) }
-func (h luaHost) GMCPActive() bool                { return h.s.gmcpActive() }
+func (h luaHost) GMCPActive() bool                { return h.s.protocol.GMCPActive() }
 
 // UI
 
@@ -49,10 +49,10 @@ func (h luaHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {
 func (h luaHost) ShowPicker(opts ui.PickerOptions)         { h.s.ui.ShowPicker(opts) }
 func (h luaHost) ShowSearch(opts ui.SearchOptions)         { h.s.ui.ShowSearch(opts) }
 func (h luaHost) ClipboardSet(value string)                { h.s.ui.SetClipboard(value) }
-func (h luaHost) InputGet() string                         { return h.s.currentInput }
+func (h luaHost) InputGet() string                         { return h.s.draft.text }
 func (h luaHost) InputSet(value string)                    { h.s.setInput(value, nil) }
 func (h luaHost) InputSetSubmission(sub input.Submission)  { h.s.setInput(sub.Text, &sub.Mode) }
-func (h luaHost) InputGetCursor() int                      { return h.s.currentCursor }
+func (h luaHost) InputGetCursor() int                      { return h.s.draft.cursor }
 func (h luaHost) InputSetCursor(pos int)                   { h.s.setInputCursor(pos) }
 func (h luaHost) OpenEditor(initial string) (string, bool) { return h.s.ui.OpenEditor(initial) }
 
@@ -68,7 +68,7 @@ func (h luaHost) TimerCancelAll()                     { h.s.timer.CancelAll() }
 // System
 
 func (h luaHost) Quit() {
-	h.s.cancelBackgroundWork()
+	h.s.cancel()
 	h.s.ui.Quit()
 }
 
@@ -81,7 +81,7 @@ func (h luaHost) Reload() {
 // History
 
 func (h luaHost) HistoryEntries() []input.Submission {
-	return slices.Clip(h.s.historyEntries)
+	return slices.Clip(h.s.history)
 }
 
 // HistoryAdd records text-only rune.history.add entries as ordinary commands.
@@ -126,6 +126,6 @@ func (h luaHost) HTTPRequest(req lua.HTTPRequest) { h.s.httpRequest(req) }
 
 // State notifications
 
-func (h luaHost) OnBindsChange()  { h.s.bindsDirty = true }
-func (h luaHost) OnLayoutChange() { h.s.layoutDirty = true }
-func (h luaHost) OnBarsChange()   { h.s.barsDirty = true }
+func (h luaHost) OnBindsChange()  { h.s.presentation.bindsDirty = true }
+func (h luaHost) OnLayoutChange() { h.s.presentation.layoutDirty = true }
+func (h luaHost) OnBarsChange()   { h.s.presentation.barsDirty = true }

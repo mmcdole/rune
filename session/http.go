@@ -32,9 +32,8 @@ func (httpFinished) isInternalEvent() {}
 // Session shutdown cancels both the request and any wait to publish its result,
 // then waits for the worker to exit.
 func (s *Session) httpRequest(req lua.HTTPRequest) {
-	backgroundCtx := s.backgroundCtx
-	s.backgroundWork.Go(func() {
-		resp, err := doHTTPRequest(backgroundCtx, req)
+	s.workers.Go(func() {
+		resp, err := doHTTPRequest(s.ctx, req)
 		if req.CallbackID == 0 {
 			return
 		}
@@ -42,7 +41,7 @@ func (s *Session) httpRequest(req lua.HTTPRequest) {
 		if err != nil {
 			errMsg = err.Error()
 		}
-		s.postInternalEvent(backgroundCtx, httpFinished{
+		s.postInternalEvent(httpFinished{
 			callbackID: req.CallbackID,
 			response:   resp,
 			errorText:  errMsg,

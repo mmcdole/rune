@@ -218,7 +218,7 @@ func TestInboundDisconnectUpdatesStateAndRunsHook(t *testing.T) {
 	if s.clientState.Connected || s.clientState.Address != "" || s.connectionID == connectionID {
 		t.Errorf("connection state not cleared: id=%d state=%+v", s.connectionID, s.clientState)
 	}
-	if s.prompt.active || s.partialLine.peek() != "" || s.gmcpActive() {
+	if s.prompt.active || s.partialLine.peek() != "" || s.protocol.GMCPActive() {
 		t.Error("connection-scoped prompt or protocol state survived closure")
 	}
 	if net.disconnectCalls != 0 {
@@ -410,7 +410,7 @@ func TestGMCPBatchEffectsStayInWireOrderAcrossLuaCallbacks(t *testing.T) {
 	wire = append(wire, bIAC, bSE, bIAC, bWONT, optGMCP)
 	serverWire(s, wire)
 
-	if s.gmcpActive() {
+	if s.protocol.GMCPActive() {
 		t.Fatal("GMCP remained active after trailing WONT")
 	}
 	frames := net.drainFrames()

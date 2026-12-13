@@ -147,7 +147,7 @@ func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry,
 				select {
 				case late := <-reply:
 					if late.id != 0 {
-						b.s.postInternalEvent(b.ctx, ctlUnsubscribe{id: late.id})
+						b.s.postInternalEvent(ctlUnsubscribe{id: late.id})
 					}
 				case <-b.ctx.Done():
 				}
@@ -161,7 +161,7 @@ func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry,
 			if res.id == 0 {
 				return
 			}
-			b.s.postInternalEvent(b.ctx, ctlUnsubscribe{id: res.id})
+			b.s.postInternalEvent(ctlUnsubscribe{id: res.id})
 		})
 	}
 	return res.backlog, res.stream, unsub, nil

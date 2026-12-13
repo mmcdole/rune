@@ -33,13 +33,12 @@ func (s *Session) connect(addr string) {
 	s.clientState.Connected = false
 	s.clientState.Address = ""
 	s.publishClientState()
-	backgroundCtx := s.backgroundCtx
-	s.backgroundWork.Go(func() {
-		ctx, cancel := context.WithTimeout(backgroundCtx, 10*time.Second)
+	s.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 		defer cancel()
 
 		err := s.net.Connect(ctx, addr, connectionID)
-		s.postInternalEvent(backgroundCtx, connectFinished{
+		s.postInternalEvent(connectFinished{
 			connectionID: connectionID,
 			address:      addr,
 			err:          err,
@@ -107,10 +106,6 @@ func (s *Session) gmcpSend(pkg, data string) error {
 		return err
 	}
 	return s.net.SendFrame(s.connectionID, frame)
-}
-
-func (s *Session) gmcpActive() bool {
-	return s.protocol.GMCPActive()
 }
 
 // resetConnectionState ends the previous connection's output and drops

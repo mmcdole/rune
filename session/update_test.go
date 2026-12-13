@@ -22,13 +22,7 @@ func bootSessionWithUpdate(t *testing.T, cfg Config, policy updatePolicy) (*Sess
 	uiMock := newMockUI()
 	s := New(net, uiMock, cfg)
 	s.update = policy
-	t.Cleanup(func() {
-		s.cancelBackgroundWork()
-		s.backgroundWork.Wait()
-		s.engine.Close()
-		s.timer.Stop()
-		s.log.Stop()
-	})
+	startTestSession(t, s)
 	if err := s.startup(); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -70,7 +64,7 @@ func TestUpdateCheckCachesAsynchronouslyAndNotifiesNextStartup(t *testing.T) {
 	}
 	<-fetchStarted
 	close(releaseFetch)
-	s1.backgroundWork.Wait()
+	s1.workers.Wait()
 
 	if got := fetches.Load(); got != 1 {
 		t.Fatalf("fetches after launch 1 = %d, want 1", got)
@@ -99,7 +93,7 @@ func TestUpdateCheckCachesAsynchronouslyAndNotifiesNextStartup(t *testing.T) {
 			return githubRelease{TagName: "v0.16.0"}, nil
 		},
 	})
-	s2.backgroundWork.Wait()
+	s2.workers.Wait()
 
 	out := joinedPrinted(ui2)
 	for _, want := range []string{
@@ -116,7 +110,7 @@ func TestUpdateCheckCachesAsynchronouslyAndNotifiesNextStartup(t *testing.T) {
 
 	// /reload must not repeat the notice or check.
 	reloadNow(s2)
-	s2.backgroundWork.Wait()
+	s2.workers.Wait()
 	if out := joinedPrinted(ui2); strings.Contains(out, "[Update]") {
 		t.Errorf("/reload repeated update notice:\n%s", out)
 	}
@@ -133,7 +127,7 @@ func TestUpdateCheckCachesAsynchronouslyAndNotifiesNextStartup(t *testing.T) {
 			return githubRelease{TagName: "v0.16.0"}, nil
 		},
 	})
-	s3.backgroundWork.Wait()
+	s3.workers.Wait()
 	if out := joinedPrinted(ui3); !strings.Contains(out, "0.15.0") {
 		t.Errorf("expected cached notice before refresh:\n%s", out)
 	}
@@ -177,7 +171,7 @@ func TestUpdateCheckSkipsWhenCurrentNewerOrDev(t *testing.T) {
 					return githubRelease{TagName: "v0.99.0"}, nil
 				},
 			})
-			s.backgroundWork.Wait()
+			s.workers.Wait()
 			if out := joinedPrinted(uiMock); strings.Contains(out, "[Update]") {
 				t.Errorf("unexpected update notice for %s:\n%s", tc.running, out)
 			}
@@ -213,7 +207,7 @@ func TestUpdateCheckIgnoresDraftPrereleaseAndErrors(t *testing.T) {
 					return tc.rel, tc.err
 				},
 			})
-			s.backgroundWork.Wait()
+			s.workers.Wait()
 
 			if out := joinedPrinted(uiMock); strings.Contains(out, "[Update]") || strings.Contains(out, "[Error]") {
 				t.Errorf("failed/ignored check must be silent:\n%s", out)
@@ -250,7 +244,7 @@ func TestUpdateCheckOptOutViaConfigAndEnv(t *testing.T) {
 				return githubRelease{TagName: "v0.16.0"}, nil
 			},
 		})
-		s.backgroundWork.Wait()
+		s.workers.Wait()
 		if out := joinedPrinted(uiMock); strings.Contains(out, "[Update]") {
 			t.Errorf("opted-out config printed update notice:\n%s", out)
 		}
@@ -277,7 +271,7 @@ func TestUpdateCheckOptOutViaConfigAndEnv(t *testing.T) {
 				return githubRelease{TagName: "v0.16.0"}, nil
 			},
 		})
-		s.backgroundWork.Wait()
+		s.workers.Wait()
 		if out := joinedPrinted(uiMock); strings.Contains(out, "[Update]") {
 			t.Errorf("RUNE_NO_UPDATE_CHECK=1 printed update notice:\n%s", out)
 		}
@@ -310,7 +304,7 @@ func TestUpdateAvailableHookCanBeDisabledOrReplaced(t *testing.T) {
 		currentVersion: "0.14.0",
 		now:            func() time.Time { return now.Add(time.Minute) },
 	})
-	s.backgroundWork.Wait()
+	s.workers.Wait()
 
 	out := joinedPrinted(uiMock)
 	if !strings.Contains(out, "CUSTOM:0.14.0->0.15.0") {
