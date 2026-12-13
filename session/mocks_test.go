@@ -64,13 +64,19 @@ func (m *mockNetwork) BeginConnect(connectionID uint64) {
 
 func (m *mockNetwork) Connect(ctx context.Context, address string, connectionID uint64) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if connectionID != m.connectionID {
+		m.mu.Unlock()
 		return context.Canceled // superseded dial
 	}
 	m.connected = true
 	m.connectedTo = append(m.connectedTo, address)
-	return nil
+	m.mu.Unlock()
+	select {
+	case m.inbound <- network.Inbound{Kind: network.InboundConnected, ConnectionID: connectionID, Address: address}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (m *mockNetwork) dialed() []string {
@@ -426,6 +432,18 @@ func assertSessionLua(t *testing.T, engine *lua.Engine, code string) {
 
 func submitTestSubmission(s *Session, submission input.Submission) {
 	s.handleUIEvent(ui.InputSubmittedMsg{Submission: submission, Rev: s.draft.rev})
+}
+
+func awaitInbound(t *testing.T, s *Session) network.InboundKind {
+	t.Helper()
+	select {
+	case msg := <-s.net.Inbound():
+		s.handleInbound(msg)
+		return msg.Kind
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for network event")
+		return 0
+	}
 }
 
 // awaitInternalEvent handles one asynchronous result exactly as the Session

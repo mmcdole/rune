@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mmcdole/rune/network"
 )
@@ -80,7 +79,7 @@ func TestConnectionChangeLaterInBatchCancelsDeferredSendFinish(t *testing.T) {
 			wire = append(wire, []byte("stale data\r\n")...)
 			serverWire(s, wire)
 			if tt.finishConnect {
-				awaitInternalEvent(t, s)
+				awaitInbound(t, s)
 			}
 
 			if sent := net.drainSent(); !slices.Equal(sent, []string{"answer"}) {
@@ -362,12 +361,7 @@ func TestInboundDisconnectHookCanReconnectAndIgnoresStaleClosure(t *testing.T) {
 	`)
 	oldID := s.connectionID
 	s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: oldID})
-	select {
-	case event := <-s.internalEvents:
-		s.handleInternalEvent(event)
-	case <-time.After(time.Second):
-		t.Fatal("reconnect did not finish")
-	}
+	awaitInbound(t, s)
 	newID := s.connectionID
 	s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: oldID})
 	if s.connectionID != newID || !s.clientState.Connected || s.clientState.Address != "next.example:4000" {

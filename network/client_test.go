@@ -209,6 +209,9 @@ func driveProtocol(t *testing.T, client *TCPClient, connectionID uint64, width, 
 			if inbound.ConnectionID != connectionID {
 				continue
 			}
+			if inbound.Kind == InboundConnected {
+				continue
+			}
 			if inbound.Kind == InboundDisconnect {
 				close(driven.disconnected)
 				return
@@ -505,10 +508,13 @@ func TestMCCP2ReadChunkingPreservesDataAndPlainTrailer(t *testing.T) {
 				conn: conn, connectionID: 1, parser: parser,
 				raw: source, done: make(chan struct{}),
 			}
-			// Capacity bounds every possible byte-sized batch plus EOF, so
+			// Capacity bounds every byte-sized batch plus connect and EOF, so
 			// the real read loop can run synchronously to completion.
-			c := &TCPClient{current: cx, inboundChan: make(chan Inbound, wire.Len()+1)}
-			c.readLoop(cx)
+			c := &TCPClient{current: cx, inboundChan: make(chan Inbound, wire.Len()+2)}
+			c.readLoop(cx, "mud:4000")
+			if first := <-c.Inbound(); first.Kind != InboundConnected || first.Address != "mud:4000" {
+				t.Fatalf("expected connection before data, got %+v", first)
+			}
 			close(c.inboundChan)
 
 			var got bytes.Buffer

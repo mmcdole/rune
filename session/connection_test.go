@@ -2,11 +2,13 @@ package session
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mmcdole/rune/network"
 )
@@ -123,12 +125,73 @@ func TestSpanReconnectSupersedesConnectionReset(t *testing.T) {
 			if got := net.dialed(); !slices.Equal(got, []string{"inner.example:4000"}) {
 				t.Fatalf("dialed %v, want only the span's connection", got)
 			}
-			awaitInternalEvent(t, s)
+			awaitInbound(t, s)
 			if !s.clientState.Connected || s.clientState.Address != "inner.example:4000" {
 				t.Fatalf("replacement connection lost: %+v", s.clientState)
 			}
 			assertSessionLua(t, s.engine, `assert(disconnected == 0, "stale disconnected hook")`)
 		})
+	}
+}
+
+func TestConnectedPrecedesGreetingAndRemoteClose(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	s, _, _ := newTestSession(t)
+	s.net = network.NewTCPClient()
+	assertSessionLua(t, s.engine, `
+		events = {}
+		rune.hooks.on("connected", function(addr)
+			table.insert(events, "connected")
+			address = addr
+		end)
+		rune.trigger.contains("Welcome", function()
+			table.insert(events, "welcome")
+			ready = rune.state.connected and rune.state.address == address
+		end)
+		rune.hooks.on("disconnected", function()
+			table.insert(events, "disconnected")
+		end)
+	`)
+	s.connect(listener.Addr().String())
+	listener.SetDeadline(time.Now().Add(5 * time.Second))
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = peer.Write([]byte("Welcome\r\n"))
+	peer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for awaitInbound(t, s) != network.InboundDisconnect {
+	}
+	assertSessionLua(t, s.engine, `
+		assert(table.concat(events, ",") == "connected,welcome,disconnected", table.concat(events, ","))
+		assert(ready)
+	`)
+}
+
+func TestOnlyCurrentDialReportsFailure(t *testing.T) {
+	s, _, display := newTestSession(t)
+	s.net = network.NewTCPClient()
+	s.connect("first://mud")
+	s.workers.Wait()
+	s.connect("second://mud")
+	awaitInternalEvent(t, s)
+	awaitInternalEvent(t, s)
+
+	output := joinedPrinted(display)
+	if strings.Contains(output, `unknown scheme "first"`) || !strings.Contains(output, `unknown scheme "second"`) {
+		t.Fatalf("expected only the current dial error, got %q", output)
+	}
+	if s.clientState.Connected || s.clientState.Address != "" {
+		t.Fatalf("failed dial left connection state %+v", s.clientState)
 	}
 }
 
@@ -138,9 +201,10 @@ func TestStaleConnectCompletionCannotReplaceCurrentConnection(t *testing.T) {
 	s.clientState.Connected = true
 	s.clientState.Address = "current.example:4000"
 
-	s.handleInternalEvent(connectFinished{
-		connectionID: 1,
-		address:      "stale.example:4000",
+	s.handleInbound(network.Inbound{
+		Kind:         network.InboundConnected,
+		ConnectionID: 1,
+		Address:      "stale.example:4000",
 	})
 
 	if !s.clientState.Connected || s.clientState.Address != "current.example:4000" {

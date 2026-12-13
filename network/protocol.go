@@ -14,6 +14,8 @@ const (
 	InboundBatch InboundKind = iota
 	// InboundDisconnect reports that the connection can no longer be read.
 	InboundDisconnect
+	// InboundConnected precedes all data and the disconnect for this connection.
+	InboundConnected
 )
 
 // EventBatch owns the Session-facing events from one parser call.
@@ -22,12 +24,12 @@ type EventBatch struct {
 	events []telnetEvent
 }
 
-// Inbound is one transport message to Session: an event batch or a
-// disconnect, tagged with the connection that produced it.
+// Inbound carries the lifecycle and data of one connection in wire order.
 type Inbound struct {
 	Kind         InboundKind
 	ConnectionID uint64
-	Batch        EventBatch
+	Address      string     // InboundConnected
+	Batch        EventBatch // InboundBatch
 }
 
 // EffectKind identifies one ordered consequence of a Telnet event.
@@ -74,9 +76,7 @@ type Protocol struct {
 
 // NewProtocol creates the Telnet state for one connection, seeded with the
 // current window size for NAWS. Transport security rides on each EventBatch
-// instead of this constructor: Session builds the Protocol before the dial
-// resolves TLS, and a batch may reach Session before the dial's completion
-// event does.
+// because Session creates the protocol before dialing.
 func NewProtocol(width, height int) *Protocol {
 	return &Protocol{
 		width:     width,

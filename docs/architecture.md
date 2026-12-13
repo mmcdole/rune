@@ -94,10 +94,10 @@ any source or cancellation. Each channel preserves FIFO order.
 | Lane | Carries | Handler |
 |---|---|---|
 | `ui.Events()` | One ordered stream of `ui.UIEvent`: draft changes, `InputSubmittedMsg`, binds, picker results, and view state | `handleUIEvent` |
-| `net.Inbound()` | One owned `network.EventBatch` or disconnect, tagged with its connection ID (`network.Inbound`) | `handleInbound` |
+| `net.Inbound()` | Connection established, data batches and remote disconnect, in order for each connection ID | `handleInbound` |
 | `timerEvents` | Due Lua timers | `handleTimer` |
 | `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
-| `internalEvents` | Typed results of Session-owned background work (`connectFinished`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
+| `internalEvents` | Typed results of Session-owned background work (`connectFailed`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
 
 [input.go](../session/input.go) reconciles UI edits with Lua changes, runs
 submitted lines, and records command history.
@@ -302,9 +302,11 @@ Rune implements a bespoke Telnet parser (`network/telnet.go`) ported from
   publishes any remaining events from one read as one `EventBatch` of owned
   copies before switching the read source to zlib decompression. An MCCP-only
   read publishes no batch. Events are never expanded into independently
-  scheduled channel messages. An `Inbound` value attaches a batch, or a
-  disconnect, to the connection that produced it. The batch also carries the
-  transport's TLS status for identity negotiation.
+  scheduled channel messages. The reader publishes `InboundConnected` before
+  reading any bytes, so Lua sees the connected state and runs the `connected`
+  hook before the first greeting or prompt. Each batch carries the transport's
+  TLS status for identity negotiation. Failed dials have no reader and report
+  their error through `internalEvents`.
 - **Protocol:** Session creates one `network.Protocol` per connection and is
   the only goroutine that calls it. It owns application-visible Telnet state
   such as local echo, GMCP, identity negotiation, and NAWS. Its `Process`

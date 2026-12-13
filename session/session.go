@@ -245,8 +245,10 @@ type internalEvent interface {
 func (s *Session) handleInternalEvent(event internalEvent) {
 	defer s.flushPresentation()
 	switch event := event.(type) {
-	case connectFinished:
-		s.handleConnectFinished(event)
+	case connectFailed:
+		if event.connectionID == s.connectionID {
+			s.engine.NotifyError(event.err.Error())
+		}
 	case httpFinished:
 		s.engine.OnHTTPResult(event.callbackID, event.response, event.errorText)
 	case ctlStatusReq:
