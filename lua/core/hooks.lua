@@ -174,20 +174,33 @@ local function text_chain(_, handlers, text)
     return text, true
 end
 
--- Input chains physical lines. Reject newlines before subsequent handlers
--- can act on them, and isolate each handler's view of the canonical mode.
+local rewrite_error = rune._input.rewrite_error
+
+-- Skip hooks that raise errors. A bad rewrite must also stop this line,
+-- before another hook can act on it. Both count toward quarantine.
+local function call_input_hook(entry, text, mode, hidden)
+    local invalid
+    local _, result = rune._guarded_call(hook_label, entry, function()
+        local value = entry.action(text, input_context(mode, hidden))
+        if type(value) == "string" then
+            invalid = rewrite_error(value, mode)
+            if invalid then error(invalid, 0) end
+        end
+        return value
+    end)
+    if invalid then return false end
+    return result
+end
+
 local function input_chain(_, handlers, text, context)
     local mode = context and context.mode or "command"
     local hidden = context and context.hidden
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
-            local _, result = rune._guarded_call(hook_label, entry, entry.action, text, input_context(mode, hidden))
+            local result = call_input_hook(entry, text, mode, hidden)
             if result == false then
                 return false
             elseif type(result) == "string" then
-                if result:find("[\r\n]") then
-                    error("input rewrite must stay on one line", 0)
-                end
                 text = result
             end
         end

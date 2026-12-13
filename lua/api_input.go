@@ -25,11 +25,8 @@ func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line,
 				return nil
 			case value.Kind() == script.KindString:
 				s := value.Str()
-				if strings.ContainsAny(s, "\r\n") {
-					return fmt.Errorf("input rewrite must stay on one line")
-				}
-				if line.Mode == input.ModeCommand && !input.ValidCommandText(s) {
-					return fmt.Errorf("command rewrite must be valid command text; terminal controls are not allowed")
+				if err := validateRewrite(s, line.Mode == input.ModeCommand); err != nil {
+					return err
 				}
 				line.Text = s
 				keep = true
@@ -53,6 +50,18 @@ func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line,
 	return line, keep, nil
 }
 
+// Check each hook's rewrite and the final result, which can come from
+// a script that replaced the core dispatcher.
+func validateRewrite(text string, command bool) error {
+	if strings.ContainsAny(text, "\r\n") {
+		return fmt.Errorf("input rewrite must stay on one line")
+	}
+	if command && !input.ValidCommandText(text) {
+		return fmt.Errorf("command rewrite must be valid command text; terminal controls are not allowed")
+	}
+	return nil
+}
+
 // ExecuteInputLine executes one physical line without hooks, history, or echo.
 // Ordinary command errors are handled by Lua. An internal dispatcher failure
 // is returned to Session and must never be retried after possible side effects.
@@ -74,6 +83,13 @@ func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
 // The public rune.input API is defined in Lua (input.lua).
 func (e *Engine) registerInputFuncs() {
 	e.vm.RegisterModule("rune._input", map[string]script.GoFunc{
+		"rewrite_error": func(c *script.Call) error {
+			if err := validateRewrite(c.Str(1), c.Str(2) == "command"); err != nil {
+				c.Return(err.Error())
+			}
+			return nil
+		},
+
 		"get": func(c *script.Call) error {
 			c.Return(e.host.InputGet())
 			return nil
