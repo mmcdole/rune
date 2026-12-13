@@ -94,10 +94,6 @@ func (m *model) Init() tea.Cmd {
 // Update applies a message, resolves changed geometry, and renders when due.
 // Ordinary output only appends and marks pixels dirty. View returns the last
 // rendered screen and never changes session-visible scroll state.
-//
-// A key press renders at once even inside a throttle window: echo of the
-// user's own typing is where latency is felt, and keys arrive at human rate,
-// so the window still bounds rendering under a server flood.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.loading != nil {
 		switch msg := msg.(type) {
@@ -112,41 +108,37 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			close(m.loading)
 			m.loading = nil
 			m.render()
-			m.dirty = false
 			return m, nil
 		}
 	}
+
+	m.applyMessage(msg)
+	return m, m.renderIfDue(msg)
+}
+
+// A message can change geometry indirectly. For example, a key can open
+// an overlay or append output to an automatically sized pane.
+func (m *model) applyMessage(msg tea.Msg) {
 	beforeInput := m.input.layoutState()
 	beforeSize := m.windowSize()
-	wasSearching := beforeInput.mode == modeSearch
 	beforeOutput := m.output.scrollback.appended
-	render, layout := m.dispatch(msg)
 
-	// New state goes out immediately even between frames. Only the render
-	// tick retries unchanged state during a flood of unrelated messages.
+	render, layout := m.dispatch(msg)
+	m.dirty = m.dirty || render
+
+	// Report new state immediately. Only a tick retries unchanged state.
 	searching := m.input.mode == modeSearch
+	wasSearching := beforeInput.mode == modeSearch
 	if m.throttled && (beforeSize != m.windowSize() || wasSearching != searching) {
 		m.events.reportState(m.windowSize(), searching)
 	}
-	if !layout && (m.input.layoutState() != beforeInput ||
-		(m.output.scrollback.appended != beforeOutput && m.layoutPlan.autoPanes[ui.OutputPaneName])) {
-		layout = true
-	}
 
+	outputGrew := m.output.scrollback.appended != beforeOutput
 	previousOutput := m.layoutPlan.output
-	if layout {
+	if layout || m.input.layoutState() != beforeInput || (outputGrew && m.layoutPlan.autoPanes[ui.OutputPaneName]) {
 		m.applyLayout()
 	}
 	m.input.search.applyPosition(searching && previousOutput != m.layoutPlan.output)
-
-	if render {
-		m.dirty = true
-	}
-	if _, key := msg.(tea.KeyPressMsg); key && m.throttled && m.dirty {
-		m.render()
-		m.dirty = false
-	}
-	return m, m.renderIfDue()
 }
 
 // View implements tea.Model, returning the prepared screen and terminal options.

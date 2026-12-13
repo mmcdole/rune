@@ -28,6 +28,25 @@ func TestFirstChangeRendersImmediately(t *testing.T) {
 	}
 }
 
+func TestInputReadyRendersPendingStartupChangesOnce(t *testing.T) {
+	m := newThrottledModel(t)
+	m.loading = make(chan struct{})
+	m.Update(printLineMsg("first line"))
+	m.Update(printLineMsg("last startup line"))
+	before := m.renders
+
+	if _, cmd := m.Update(inputReadyMsg{}); cmd != nil {
+		t.Fatal("startup scheduled a second tick")
+	}
+	if !strings.Contains(m.View().Content, "last startup line") {
+		t.Fatal("first visible frame omitted pending output")
+	}
+	m.Update(renderTick{})
+	if m.renders != before+1 {
+		t.Fatalf("startup rendered %d times, want once", m.renders-before)
+	}
+}
+
 // TestKeyPressRendersInsideThrottleWindow: typing is drawn at once even while
 // a server flood keeps the throttle window open, and the window stays open,
 // so output that follows still waits for the tick.
