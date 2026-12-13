@@ -88,8 +88,9 @@ can finish those steps. Later reloads leave the current connection alone.
 
 After boot, only `Session.processEvents` and its handlers mutate session state
 or call Lua. Workers send typed results back to the loop. The first `select`
-gives pending UI events priority during server floods. The second waits for
-any source or cancellation. Each channel preserves FIFO order.
+prioritizes up to eight queued UI events. Then, or when no UI event is ready,
+the second `select` waits for any source or cancellation. Each channel
+preserves FIFO order.
 
 | Lane | Carries | Handler |
 |---|---|---|
@@ -401,11 +402,9 @@ finishing the partial line commits it as a prompt. Only transcript entries
 advance the replay cursor. The UI overlay keeps the Lua-processed display
 text and tracks whether it is active and confirmed.
 
-A submission's local echo is printed when Session handles the submission. Since
-UI events go first, that is after all server text already displayed and before
-any batch still queued: the echo marks what the user had seen when they acted.
-Session does not hold echoes to restore socket arrival order; like other MUD
-clients, it echoes at send time.
+Session echoes a submission when it handles the UI event. A queued submission
+usually goes ahead of pending server output. During sustained UI traffic,
+server output can appear between queued UI events.
 
 A connection change (server close, disconnect, or connect, including one a
 callback makes mid-batch) finishes the partial line before resetting

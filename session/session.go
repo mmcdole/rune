@@ -166,24 +166,31 @@ func (s *Session) shutdown() {
 	s.ui.Quit()
 }
 
-// processEvents serializes all calls into Lua. Prefer queued UI events so
-// server floods cannot hold up typing. Other sources have no relative order.
+// processEvents serializes all calls into Lua. Give typing a head start
+// during server floods, but let other sources compete under sustained UI traffic.
 func (s *Session) processEvents() {
 	events, inbound := s.ui.Events(), s.net.Inbound()
 	barTicker := time.NewTicker(250 * time.Millisecond)
 	defer barTicker.Stop()
+
+	const maxUIBurst = 8
+	uiBurst := 0
 	for s.ctx.Err() == nil {
 		s.applyPendingReload()
 		if s.ctx.Err() != nil {
 			return // Reload scripts can call rune.quit.
 		}
 
-		select {
-		case event := <-events:
-			s.handleUIEvent(event)
-			continue
-		default:
+		if uiBurst < maxUIBurst {
+			select {
+			case event := <-events:
+				uiBurst++
+				s.handleUIEvent(event)
+				continue
+			default:
+			}
 		}
+		uiBurst = 0
 
 		select {
 		case <-s.ctx.Done():
