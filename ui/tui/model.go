@@ -17,58 +17,45 @@ import (
 // paneCapacity bounds the logical lines a user-created pane retains.
 const paneCapacity = 1000
 
-// wheelScrollLines is how far one mouse-wheel tick scrolls the output window.
-// Matches the common terminal-emulator default.
 const wheelScrollLines = 3
 
-// model is the main Bubble Tea model for the TUI. It routes messages
-// between the session and the widgets; input-mode policy lives in
-// inputField; layout planning and canvas rendering are separate.
+// model routes Bubble Tea messages between Session and the widgets.
 type model struct {
-	// Layout
-	bars   map[string]*bar // bar namespace
-	styles styleSet
-
-	// Widgets
-	output *pane
-	input  *inputField
-	panes  map[string]*pane
-
-	// Push-based state from Session
-	layout     ui.LayoutTree
-	layoutPlan layoutPlan
-
-	// Render throttle. Dirty means undrawn changes. A zero renderInterval
-	// renders immediately during Update and schedules no ticks.
-	renderInterval time.Duration
-	throttled      bool
-	dirty          bool
-	screen         string
-	renders        int
-	layouts        int
-
-	// Renderer state reused between renders: the cell grid and the styled
-	// border cell for each junction glyph.
-	canvas      uv.ScreenBuffer
-	needsClear  bool // layout changed; erase uncovered cells on the next render
-	borderCells map[string]*uv.Cell
-
-	// State
-	width        int
-	height       int
 	events       sessionEvents
+	loading      chan struct{} // closed when startup settings have reached the model
 	mouseEnabled bool
 	numpadMode   bool
-	initialized  bool
-	loading      chan struct{} // closed once startup settings have reached the model
+
+	styles styleSet
+	bars   map[string]*bar
+	panes  map[string]*pane
+	output *pane
+	input  *inputField
+
+	// The first terminal size makes layout possible.
+	initialized   bool
+	width, height int
+	layout        ui.LayoutTree
+	layoutPlan    layoutPlan
+	layouts       int
+
+	// A zero interval draws every change without scheduling a tick.
+	renderInterval time.Duration
+	throttled      bool
+	dirty          bool // changes waiting to be drawn
+	renders        int
+
+	screen      string
+	canvas      uv.ScreenBuffer
+	needsClear  bool // layout changed, erase uncovered cells on the next render
+	borderCells map[string]*uv.Cell
 }
 
 // newModel creates a new TUI model.
 func newModel(events chan<- ui.UIEvent) *model {
 	styles := defaultStyles()
 	output := newPane(ui.OutputPaneName, 100000, styles)
-	s := newSearch(output)
-	in := newInputField(styles, s)
+	in := newInputField(styles, newSearch(output))
 
 	m := &model{
 		output:      output,
@@ -263,7 +250,7 @@ func (m *model) dispatch(msg tea.Msg) (render, layout bool) {
 	// Pane scrolling (from Lua). Every named pane follows the same pane
 	// contract.
 	case paneScrollMsg:
-		m.scrollPane(msg.name, msg.op, msg.lines)
+		m.scrollPane(m.panes[msg.name], msg.op, msg.lines)
 		return true, false
 
 	default:
@@ -316,9 +303,8 @@ func (m *model) dropOutputSearch(name string) {
 }
 
 // scrollPane applies one navigation operation to an existing pane.
-func (m *model) scrollPane(name string, op ui.PaneScrollOp, lines int) {
-	p, ok := m.panes[name]
-	if !ok {
+func (m *model) scrollPane(p *pane, op ui.PaneScrollOp, lines int) {
+	if p == nil {
 		return
 	}
 	if p == m.output {
@@ -336,47 +322,64 @@ func (m *model) scrollPane(name string, op ui.PaneScrollOp, lines int) {
 	}
 }
 
-// handleMouseWheel scrolls the pane under the pointer when it is not the
-// output window. Elsewhere it moves the search selection while search is open
-// and scrolls the output window otherwise.
+// handleScrollKey handles output window scrolling keys.
+// Returns true if the key was handled.
+func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
+	var move func()
+	switch {
+	case matchesKey(msg, tea.KeyPgUp, 0):
+		move = m.output.pageUp
+	case matchesKey(msg, tea.KeyPgDown, 0):
+		move = m.output.pageDown
+	case matchesKey(msg, tea.KeyHome, tea.ModCtrl):
+		move = m.output.scrollToTop
+	case matchesKey(msg, tea.KeyEnd, tea.ModCtrl):
+		move = m.output.scrollToBottom
+	default:
+		return false
+	}
+	m.clearCommittedSearchFocus()
+	move()
+	return true
+}
+
+func (m *model) clearCommittedSearchFocus() {
+	if m.input.mode != modeSearch && m.input.search.view.focus != nil {
+		m.input.search.setFocus(nil)
+	}
+}
+
+// The wheel navigates search results unless it points at another pane.
 func (m *model) handleMouseWheel(msg tea.MouseWheelMsg) {
-	if name := m.wheelPane(msg.X, msg.Y); name != "" {
+	target := m.wheelPane(msg.X, msg.Y)
+	if target == m.output && m.input.mode == modeSearch {
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			m.scrollPane(name, ui.PaneScrollUp, wheelScrollLines)
+			m.input.search.selectOlder()
 		case tea.MouseWheelDown:
-			m.scrollPane(name, ui.PaneScrollDown, wheelScrollLines)
+			m.input.search.selectNewer()
 		}
 		return
 	}
 	switch msg.Button {
 	case tea.MouseWheelUp:
-		if !m.input.selectOlderSearch() {
-			m.clearCommittedSearchFocus()
-			m.output.scrollUp(wheelScrollLines)
-		}
+		m.scrollPane(target, ui.PaneScrollUp, wheelScrollLines)
 	case tea.MouseWheelDown:
-		if !m.input.selectNewerSearch() {
-			m.clearCommittedSearchFocus()
-			m.output.scrollDown(wheelScrollLines)
-		}
+		m.scrollPane(target, ui.PaneScrollDown, wheelScrollLines)
 	}
 }
 
-// wheelPane returns the name of the pane under the pointer, or "" when the
-// pointer is over the output window or a leaf that is not a pane.
-func (m *model) wheelPane(x, y int) string {
+func (m *model) wheelPane(x, y int) *pane {
 	pt := image.Pt(x, y)
 	for _, leaf := range m.layoutPlan.leaves {
-		if !pt.In(leaf.outer) {
-			continue
+		if pt.In(leaf.outer) {
+			if p, ok := leaf.widget.(*pane); ok {
+				return p
+			}
+			break
 		}
-		if leaf.node.Type == ui.LayoutTypePane && leaf.node.Name != ui.OutputPaneName {
-			return leaf.node.Name
-		}
-		return ""
 	}
-	return ""
+	return m.output
 }
 
 func (m *model) showWarning(message string) {
@@ -420,31 +423,4 @@ func (m *model) cancelPicker(id int) {
 func (m *model) flushEvents() bool {
 	scroll := ui.ScrollStateChangedMsg{Scrolled: !m.output.live, NewLines: m.output.newLines}
 	return m.events.flush(m.windowSize(), m.input, scroll)
-}
-
-// handleScrollKey handles output window scrolling keys.
-// Returns true if the key was handled.
-func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
-	var move func()
-	switch {
-	case matchesKey(msg, tea.KeyPgUp, 0):
-		move = m.output.pageUp
-	case matchesKey(msg, tea.KeyPgDown, 0):
-		move = m.output.pageDown
-	case matchesKey(msg, tea.KeyHome, tea.ModCtrl):
-		move = m.output.scrollToTop
-	case matchesKey(msg, tea.KeyEnd, tea.ModCtrl):
-		move = m.output.scrollToBottom
-	default:
-		return false
-	}
-	m.clearCommittedSearchFocus()
-	move()
-	return true
-}
-
-func (m *model) clearCommittedSearchFocus() {
-	if m.input.mode != modeSearch && m.input.search.view.focus != nil {
-		m.input.search.setFocus(nil)
-	}
 }

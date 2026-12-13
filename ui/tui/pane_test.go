@@ -1252,6 +1252,18 @@ func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
 	if chat.view() == scrolled {
 		t.Fatal("wheel down over the chat pane should scroll it forward")
 	}
+
+	m.Update(ui.SearchOptions{Query: "line"})
+	selection := m.input.search.selected
+	before = chat.view()
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 70, Y: 5})
+	if chat.view() == before || m.input.search.selected != selection {
+		t.Fatal("wheel over chat should scroll chat and leave the search selection alone")
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 5, Y: 5})
+	if m.input.search.selected != selection-1 {
+		t.Fatal("wheel over output should select the previous match")
+	}
 }
 
 func TestOrderedPromptCommitThenLocalSubmissionOutput(t *testing.T) {
