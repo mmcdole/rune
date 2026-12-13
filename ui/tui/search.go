@@ -138,9 +138,6 @@ func (s *search) typeText(text string) {
 func (s *search) backspace() {
 	selected, selectedSet := s.selectedMatch()
 	s.pristine = false
-	if s.query == "" {
-		return
-	}
 	_, sz := utf8.DecodeLastRuneInString(s.query)
 	s.query = s.query[:len(s.query)-sz]
 	s.rescanFrom(selected, selectedSet)

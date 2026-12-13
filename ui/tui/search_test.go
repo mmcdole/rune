@@ -718,3 +718,16 @@ func searchInput(s *search, width, limit int) *inputField {
 	in.setSize(width, in.measureHeight(width, limit))
 	return in
 }
+
+func TestEmptySearchBackspaceRestoresPositionAfterExternalScroll(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(ui.SearchOptions{})
+	m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
+	if m.output.live {
+		t.Fatal("external scroll did not move output")
+	}
+	m.Update(keyPress(tea.KeyBackspace))
+	if !m.output.live {
+		t.Fatal("empty query did not restore the original live position")
+	}
+}
