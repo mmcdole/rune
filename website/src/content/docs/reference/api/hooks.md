@@ -184,7 +184,7 @@ All handlers run; return values are ignored.
 | `ready` | none | After core and user scripts load during startup or `/reload`, before Rune applies their settings and UI state |
 | `connecting` | address | Dial started |
 | `connected` | address | Connection established |
-| `disconnecting` | none | Disconnect requested |
+| `disconnecting` | none | Before Rune closes the connection on a local disconnect request |
 | `disconnected` | none | Connection closed |
 | `reloading` / `reloaded` | none | Around `/reload` (order: `reloading`, `ready`, `reloaded`) |
 | `loaded` | path | After `/load` or `rune.load` loads a file (not for startup auto-load) |
@@ -196,6 +196,14 @@ All handlers run; return values are ignored.
 | `window_size_changed` | width, height | On the first reported terminal size and every resize; `rune.state.width`/`height` already hold the new values |
 | `gmcp` | package, data, raw JSON | On every GMCP message, before package-specific `rune.gmcp.on` handlers |
 | `gmcp_enabled` | none | GMCP negotiated; the core handler sends `Core.Hello` |
+
+`/disconnect` and `rune.disconnect()` fire `disconnecting`. Rune also fires it
+if it cannot queue a required Telnet reply. A server-initiated close fires
+only `disconnected`.
+
+Rune closes the socket without waiting for sends queued by `disconnecting`
+handlers. To log out of a game, send its logout command while connected
+and let the server close the connection.
 
 `window_size_changed` receives the terminal columns and rows as numbers,
 so a script can adapt an identified layout region at its own breakpoint. This

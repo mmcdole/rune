@@ -47,8 +47,7 @@ func (s *Session) publishConnection(connected bool, address string) {
 }
 
 func (s *Session) disconnect() {
-	// The disconnecting hook runs against the live connection, so it may
-	// still send farewells on it.
+	// The hook can queue writes, but closing the socket does not wait for them.
 	connectionID := s.connectionID
 	s.engine.NotifyDisconnecting()
 	if s.connectionID != connectionID {
