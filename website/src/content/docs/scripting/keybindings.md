@@ -165,7 +165,7 @@ modified keypad Enter.
 | Context | Rune handles locally | Lua binds |
 |---|---|---|
 | Normal input | Configured input actions; paste is atomic | Non-printable binds run. A printable bind runs only when the input is empty or fully selected; otherwise the character is typed |
-| Inline picker | Configured cancel or `ctrl+c` closes; `up`/`down` navigate; `tab` accepts; `enter` accepts; configured submit accepts and submits; newline starts the draft editor; editor closes the picker and edits the draft; unbound text filters | Any other bound key runs, including printable keys |
+| Inline picker | Configured cancel or `ctrl+c` closes; `up`/`down` navigate; `tab` accepts; `enter` accepts; configured submit accepts and submits; newline starts the draft editor; editor closes the picker and edits the draft; unbound text filters | Other bound keys run, including printable keys. The built-in `/` command picker keeps printable keys as text so shortcuts cannot interrupt a command. |
 | Modal picker | Configured cancel closes; all other keys stay in the picker | None |
 | Scrollback search | Configured cancel closes; all other keys stay in search | None |
 | Draft editor | Text entry, editing and navigation, literal `tab`, submit, newline, external editor, and two-step configured cancel | Unused chords can run |

@@ -366,6 +366,8 @@ func TestSlashTypingDoesNotWaitForCompletion(t *testing.T) {
 	for reply := 0; reply <= 5; reply++ {
 		h := newInputHarness()
 		h.in.keys["/"] = input.Binding{Action: "input.command_picker", Enabled: true}
+		h.in.keys["q"] = input.Binding{Enabled: true}
+		h.in.keys["u"] = input.Binding{Action: "input.cancel", Enabled: true}
 		h.in.handleKey(textPress("/"))
 		if h.in.value() != "/" || len(h.events) != 2 ||
 			h.events[0] != (ui.InputChangedMsg{Text: "/", Cursor: 1}) || h.events[1] != ui.ExecuteBindMsg("/") {
@@ -420,5 +422,19 @@ func TestCommandPickerFiltersCurrentDraft(t *testing.T) {
 	h.in.handleKey(keyPress(tea.KeyTab))
 	if got := h.in.value(); got != "/quit " {
 		t.Fatalf("completed %q", got)
+	}
+}
+
+func TestCommandPickerClosesWhenSlashIsDeleted(t *testing.T) {
+	h := newInputHarness()
+	h.in.setText("/q", 1)
+	h.in.showPicker(commandPicker())
+	h.in.handleKey(keyPress(tea.KeyHome))
+	h.in.handleKey(keyPress(tea.KeyDelete))
+	if h.in.value() != "q" || h.in.isPicker() {
+		t.Fatalf("after deleting prefix: %q, mode %v", h.in.value(), h.in.mode)
+	}
+	if got := h.pickerSelects(); len(got) != 1 || got[0] != (ui.PickerSelectMsg{CallbackID: 7}) {
+		t.Fatalf("picker cancellation = %+v", got)
 	}
 }

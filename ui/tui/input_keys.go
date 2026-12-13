@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +29,11 @@ var inlinePickerLocalKeys = map[string]bool{
 // Unbound scroll keys retain a Go fallback for degraded-core operation.
 func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	msg = normalizeNumpadText(msg)
+	// Opening command completion mid-word must not turn letters into hotkeys.
+	if i.mode == modePickerInline && i.pickerOptions.Prefix != "" && msg.Text != "" {
+		i.editInline(msg)
+		return
+	}
 	action := i.inputAction(msg)
 	cancel := action == "input.cancel"
 	if i.mode == modeDraftEditor && !cancel {
@@ -68,12 +72,12 @@ func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 		case "input.command_picker":
 			// Publish the edit before requesting choices. Lua never needs to
 			// replace the draft, even when more keys arrive before the picker.
-			i.forwardToInput(msg)
 			if i.mode == modePickerInline {
-				i.syncInlineFilter()
-			} else {
-				i.dispatchBind("/")
+				i.editInline(msg)
+				return
 			}
+			i.forwardToInput(msg)
+			i.dispatchBind("/")
 			return
 		case "input.newline":
 			// A newline is inserted like a pasted one: it opens the draft
@@ -265,6 +269,10 @@ func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
 		return
 	}
 
+	i.editInline(msg)
+}
+
+func (i *inputField) editInline(msg tea.KeyPressMsg) {
 	if i.forwardToInput(msg) {
 		i.syncInlineFilter()
 	}
@@ -436,7 +444,7 @@ func (i *inputField) pasteIntoDraft(text string) {
 // on to arguments.
 func (i *inputField) syncInlineFilter() {
 	val := i.value()
-	if val == "" || (i.pickerDismiss && strings.ContainsRune(val, ' ')) {
+	if !matchesPickerDraft(i.pickerOptions, val) {
 		i.cancelPicker()
 		return
 	}

@@ -54,8 +54,7 @@ type inputField struct {
 	height         int
 
 	// Session-facing interaction state
-	pickerCB      int  // Lua callback ID to settle on close
-	pickerDismiss bool // close inline picker once input contains a space
+	pickerOptions ui.PickerOptions
 	historyRecall bool // unmodified draft restored from history
 	keepOnSubmit  bool // keep_input: keep the sent command selected
 
@@ -163,8 +162,12 @@ func (i *inputField) canShowPicker(opts ui.PickerOptions) bool {
 	if i.mode != modeNormal || i.selected {
 		return false
 	}
-	text := i.value()
-	return strings.HasPrefix(text, opts.Prefix) && !(opts.DismissOnSpace && strings.ContainsRune(text, ' '))
+	return matchesPickerDraft(opts, i.value())
+}
+
+func matchesPickerDraft(opts ui.PickerOptions, text string) bool {
+	return text != "" && strings.HasPrefix(text, opts.Prefix) &&
+		(!opts.DismissOnSpace || !strings.ContainsRune(text, ' '))
 }
 
 func (i *inputField) showPicker(opts ui.PickerOptions) {
@@ -179,8 +182,7 @@ func (i *inputField) showPicker(opts ui.PickerOptions) {
 	i.closeSearchIfOpen()
 	i.closePickerIfOpen()
 
-	i.pickerCB = opts.CallbackID
-	i.pickerDismiss = opts.DismissOnSpace
+	i.pickerOptions = opts
 	i.picker.setItems(opts.Items, opts.MatchDesc)
 	if opts.Inline {
 		i.mode = modePickerInline
@@ -383,7 +385,7 @@ func (i *inputField) closePickerIfOpen() {
 
 func (i *inputField) pickerResult() ui.PickerSelectMsg {
 	item, ok := i.picker.selectedItem()
-	return ui.PickerSelectMsg{CallbackID: i.pickerCB, Accepted: ok, Value: item.Value}
+	return ui.PickerSelectMsg{CallbackID: i.pickerOptions.CallbackID, Accepted: ok, Value: item.Value}
 }
 
 func (i *inputField) acceptPicker() {
@@ -398,7 +400,7 @@ func (i *inputField) acceptPicker() {
 }
 
 func (i *inputField) cancelPicker() {
-	id := i.pickerCB
+	id := i.pickerOptions.CallbackID
 	i.hidePicker()
 	if i.host != nil {
 		i.host.cancelPicker(id)
@@ -412,8 +414,7 @@ func (i *inputField) hidePicker() {
 		i.mode = modeNormal
 	}
 	i.picker.reset()
-	i.pickerCB = 0
-	i.pickerDismiss = false
+	i.pickerOptions = ui.PickerOptions{}
 }
 
 func (i *inputField) closeSearchIfOpen() {
