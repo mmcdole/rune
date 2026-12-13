@@ -164,8 +164,8 @@ func TestLeafPreferredMatchesBorderPlacement(t *testing.T) {
 								limit = min(limit, limits.maximum)
 							}
 							wantWidth, wantLimit := max(1, content.Dx()), max(0, limit-rows)
-							m := model{height: limits.terminal}
-							got := m.leafPreferredHeight(leaf, width)
+							plan := layoutPlan{terminalHeight: limits.terminal}
+							got := plan.leafPreferredHeight(leaf, width)
 							if measured.measuredWidth != wantWidth || measured.measuredLimit != wantLimit || got != rows+min(7, wantLimit) {
 								t.Fatalf("measurement (%d, %d) -> %d; want (%d, %d) -> %d", measured.measuredWidth, measured.measuredLimit, got, wantWidth, wantLimit, rows+min(7, wantLimit))
 							}
@@ -190,7 +190,7 @@ func TestOnlyAutoTracksRequestIntrinsicMeasurement(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			m := newModel(make(chan ui.UIEvent, 8))
+			plan := layoutPlan{terminalHeight: 12}
 			measured := &measuringWidget{preferred: func(int) int { return 2 }}
 			node := ui.LayoutNode{Type: ui.LayoutTypeBar, Name: "measured", Size: test.size}
 			child := &resolvedNode{node: node, widget: measured}
@@ -198,7 +198,7 @@ func TestOnlyAutoTracksRequestIntrinsicMeasurement(t *testing.T) {
 				node:     ui.LayoutNode{Type: ui.LayoutTypeColumn},
 				children: []*resolvedNode{child},
 			}
-			m.allocateChildren(root, 12, axisVertical, 20)
+			plan.allocateChildren(root, 12, axisVertical, 20)
 			if measured.preferredCalls != test.calls {
 				t.Fatalf("PreferredHeight calls = %d, want %d", measured.preferredCalls, test.calls)
 			}
@@ -223,11 +223,11 @@ func TestAutoRowMeasuresChildrenAtAllocatedWidths(t *testing.T) {
 		hasInput: true,
 	}
 	row.boundaries = childBoundaries(row.node, row.children, axisHorizontal)
-	if got := m.preferredHeight(row, 20); got != 3 {
+	plan := layoutPlan{terminalHeight: 24}
+	if got := plan.preferredHeight(row, 20); got != 3 {
 		t.Fatalf("auto row preferred height = %d, want 3", got)
 	}
-	plan := layoutPlan{}
-	m.placeNode(row, image.Rect(0, 0, 20, 3), axisVertical, 0, false, &plan)
+	plan.placeNode(row, image.Rect(0, 0, 20, 3), axisVertical, 0)
 	measured := findLeaf(t, plan, "", "wrapped")
 	input := findLeaf(t, plan, "", ui.LayoutTypeInput)
 	if got, want := measured.outer, image.Rect(0, 0, 10, 3); got != want {
@@ -251,7 +251,8 @@ func TestAutoColumnSumsNestedPreferredHeights(t *testing.T) {
 		hasInput: true,
 	}
 	column.boundaries = childBoundaries(column.node, column.children, axisVertical)
-	if got := m.preferredHeight(column, 30); got != 5 {
+	plan := layoutPlan{terminalHeight: 24}
+	if got := plan.preferredHeight(column, 30); got != 5 {
 		t.Fatalf("auto column preferred height = %d, want 5", got)
 	}
 }
@@ -777,3 +778,64 @@ func (w *measuringWidget) measureHeight(width, limit int) int {
 }
 
 func (w *measuringWidget) view() string { return w.text }
+
+func TestAutoPaneReusesLayoutUntilMeasuredHeightChanges(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 12, 24)
+	limit := 4
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: "chat", Size: ui.AutoSize(), MaxSize: &limit},
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}})
+	for _, step := range []struct {
+		msg     tea.Msg
+		height  int
+		rebuild bool
+	}{
+		{paneWriteMsg{name: "chat", text: "one"}, 3, true},
+		{paneReplaceMsg{name: "chat", text: "two"}, 3, false},
+		{paneReplaceMsg{name: "chat", text: "12345678901"}, 4, true},
+		{paneWriteMsg{name: "chat", text: "more"}, 4, false},
+		{paneReplaceMsg{name: "chat", text: "short"}, 3, true},
+		{paneClearMsg{name: "chat"}, 2, true},
+		{paneClearMsg{name: "chat"}, 2, false},
+	} {
+		before := m.layouts
+		m.Update(step.msg)
+		if got := findLeaf(t, m.layoutPlan, ui.LayoutTypePane, "chat").outer.Dy(); got != step.height {
+			t.Fatalf("%v: height %d, want %d", step.msg, got, step.height)
+		}
+		if (m.layouts != before) != step.rebuild {
+			t.Fatalf("%v: want layout rebuild = %v", step.msg, step.rebuild)
+		}
+	}
+}
+
+func TestNestedAutoPaneMatchesFreshLayout(t *testing.T) {
+	m := resizeModel(t, newModel(make(chan ui.UIEvent, 100)), 32, 16)
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypeRow, Size: ui.AutoSize(), Dividers: true, Children: []ui.LayoutNode{
+			{Type: ui.LayoutTypePane, Name: "chat"},
+			{Type: ui.LayoutTypePane, Name: ui.OutputPaneName},
+		}},
+		{Type: ui.LayoutTypeInput, Size: ui.AutoSize()},
+	}})
+	for _, msg := range []tea.Msg{
+		paneWriteMsg{name: "chat", text: "a longer line that wraps"},
+		paneReplaceMsg{name: "chat", text: "a new line that wraps"},
+		printLineMsg("one\ntwo"), setPromptMsg("HP>"), setPromptMsg("MP>"),
+		commitPromptMsg("MP> go"), setPromptMsg("HP>"), setPromptMsg(""),
+		tea.WindowSizeMsg{Width: 8, Height: 3},
+		paneClearMsg{name: "chat"}, paneWriteMsg{name: "chat", text: "界界"},
+		tea.WindowSizeMsg{Width: 20, Height: 12},
+		paneClearMsg{name: ui.OutputPaneName},
+	} {
+		m.Update(msg)
+		view, output := m.View().Content, m.layoutPlan.output
+		m.applyLayout()
+		m.render()
+		if view != m.View().Content || output != m.layoutPlan.output {
+			t.Fatalf("%T (%v) differed from a fresh layout", msg, msg)
+		}
+	}
+}

@@ -94,7 +94,7 @@ func startOutputProbe(b *testing.B, draftLines int, layout string) (*BubbleTeaUI
 		m = autoLayoutFixture(layout, 0)
 		m.throttled = false
 	}
-	m.events = adapter.events
+	m.events.out = adapter.events
 	if draftLines > 0 {
 		m.input.setValue(strings.Repeat("say This is a representative pasted command.\n", draftLines))
 	}

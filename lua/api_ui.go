@@ -145,6 +145,7 @@ func (e *Engine) registerUIFuncs() {
 				Inline:         inline,
 				MatchDesc:      matchDesc,
 				DismissOnSpace: dismissOnSpace,
+				Prefix:         opts.Field("_prefix").Str(),
 			})
 			c.Return(callbackID)
 			return nil

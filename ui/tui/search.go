@@ -19,22 +19,19 @@ const searchPageSize = 250
 // searchMaxVisible is the maximum number of match rows shown at once.
 const searchMaxVisible = 5
 
-// searchScope anchors one search session. originSeq is the output window
-// position from which a new query starts; resumeSeq optionally identifies the
-// previously committed result when reopening a preserved query.
-type searchScope struct {
-	originSeq uint64
-	originSet bool
-	resumeSeq uint64
-	resumeSet bool
+type searchViewState struct {
+	snapshot   scrollPos
+	focus      *searchMatch
+	priorFocus *searchMatch
+	// Navigation waits until Update has applied the final output window size.
+	positionPending bool
+	restore         bool
 }
 
-// search is the scrollback-search navigator: a query line plus a small
-// chronological window of matching rows. It owns query, match paging, and
-// selection state; model owns the resulting output window position.
+// search owns the query, paged matches and their preview in the output pane.
 type search struct {
-	scrollback *scrollback
-	styles     styleSet
+	output     *pane
+	view       searchViewState
 	query      string
 	pristine   bool // reopened with a preserved query: first typed rune replaces it
 	matches    []searchMatch
@@ -42,64 +39,86 @@ type search struct {
 	scrollOff  int
 	olderMore  bool
 	newerMore  bool
-	originSeq  uint64
-	originSet  bool
 	frozenTail uint64
 	frozenSet  bool
 	notice     string
 }
 
-// newSearch creates a search overlay over the retained scrollback.
-func newSearch(scrollback *scrollback, styles styleSet) *search {
-	return &search{scrollback: scrollback, styles: styles}
+func newSearch(output *pane) *search {
+	return &search{output: output}
 }
 
-// open (re)opens the overlay over a frozen scrollback snapshot. An empty
-// query keeps the previous one; either way the first typed rune starts a
-// fresh query.
-func (s *search) open(query string, scope searchScope) {
-	preservingQuery := query == ""
-	if query != "" {
-		s.query = query
-	}
-	if s.scrollback.len() > 0 {
-		s.frozenTail = s.scrollback.seq(s.scrollback.len() - 1)
-		s.frozenSet = true
-	} else {
-		s.frozenSet = false
-	}
-	if scope.originSet {
-		s.originSeq = scope.originSeq
-		s.originSet = true
-	} else if s.frozenSet {
-		s.originSeq = s.frozenTail
-		s.originSet = true
-	} else {
-		s.originSet = false
-	}
-	s.pristine = true
-	anchor, anchorSet := s.originSeq, s.originSet
-	if preservingQuery && scope.resumeSet {
-		anchor, anchorSet = scope.resumeSeq, true
-	}
-	s.rescan(anchor, anchorSet)
+func (s *search) reset() {
+	*s = search{output: s.output, query: s.query}
 }
 
-// reopen updates an already-visible navigator without replacing its cancel
-// snapshot or admitting rows appended after the session opened.
+// Capture the position to restore on cancel and exclude incoming lines
+// until the user closes search.
+func (s *search) open(query string) {
+	s.view.snapshot = s.output.saveScroll()
+	s.view.priorFocus = s.view.focus
+	buf := s.output.scrollback
+	s.frozenSet = buf.len() > 0
+	if s.frozenSet {
+		s.frozenTail = buf.seq(buf.len() - 1)
+	}
+	s.reopen(query)
+}
+
+// An empty query resumes the current match. A new query starts at the
+// original position, even when the user is already previewing a result.
 func (s *search) reopen(query string) {
-	preservingQuery := query == ""
+	anchor := s.view.snapshot.bottomSeq
 	if query != "" {
 		s.query = query
+	} else if s.view.focus != nil {
+		anchor = s.view.focus.seq
 	}
 	s.pristine = true
-	anchor, anchorSet := s.originSeq, s.originSet
-	if preservingQuery {
-		if selected, ok := s.selectedMatch(); ok {
-			anchor, anchorSet = selected.seq, true
-		}
+	s.rescan(anchor)
+}
+
+func (s *search) close(accepted bool) {
+	if !accepted {
+		s.view.restore = true
+		s.setFocus(s.view.priorFocus)
 	}
-	s.rescan(anchor, anchorSet)
+	s.view.priorFocus = nil
+	s.view.positionPending = true
+}
+
+func (s *search) preview() {
+	match, ok := s.selectedMatch()
+	s.view.positionPending = true
+	s.view.restore = !ok
+	if ok {
+		s.setFocus(&match)
+	} else {
+		s.setFocus(nil)
+	}
+}
+
+func (s *search) setFocus(focus *searchMatch) {
+	s.view.focus = focus
+	if focus == nil {
+		s.output.clearHighlight()
+	} else {
+		s.output.setHighlight(focus.seq, focus.ranges)
+	}
+}
+
+// Opening or closing search changes the available height. Wait for layout
+// before centering the selected row or restoring the previous position.
+func (s *search) applyPosition(recenter bool) {
+	if !s.view.positionPending && !recenter {
+		return
+	}
+	if s.view.restore {
+		s.output.restoreScroll(s.view.snapshot)
+	} else if focus := s.view.focus; focus != nil {
+		s.output.centerOn(focus.seq, focus.col())
+	}
+	s.view.positionPending, s.view.restore = false, false
 }
 
 // typeText appends typed text to the query, replacing a preserved
@@ -119,9 +138,6 @@ func (s *search) typeText(text string) {
 func (s *search) backspace() {
 	selected, selectedSet := s.selectedMatch()
 	s.pristine = false
-	if s.query == "" {
-		return
-	}
 	_, sz := utf8.DecodeLastRuneInString(s.query)
 	s.query = s.query[:len(s.query)-sz]
 	s.rescanFrom(selected, selectedSet)
@@ -130,6 +146,7 @@ func (s *search) backspace() {
 // selectOlder moves toward earlier scrollback, loading another result page
 // on demand. It stops rather than wrapping at the oldest match.
 func (s *search) selectOlder() {
+	defer s.preview()
 	if len(s.matches) == 0 {
 		return
 	}
@@ -143,7 +160,7 @@ func (s *search) selectOlder() {
 		s.notice = "Oldest match"
 		return
 	}
-	page, more := scanOlder(s.scrollback, substringMatcher(s.query), s.matches[0].seq-1, searchPageSize)
+	page, more := scanOlder(s.output.scrollback, substringMatcher(s.query), s.matches[0].seq-1, searchPageSize)
 	if len(page) == 0 {
 		s.olderMore = false
 		s.notice = "Oldest match"
@@ -158,6 +175,7 @@ func (s *search) selectOlder() {
 // selectNewer moves toward the live tail, loading another result page on
 // demand. It stops rather than wrapping at the newest match.
 func (s *search) selectNewer() {
+	defer s.preview()
 	if len(s.matches) == 0 {
 		return
 	}
@@ -171,7 +189,7 @@ func (s *search) selectNewer() {
 		s.notice = "Newest match"
 		return
 	}
-	page, more := scanNewer(s.scrollback, substringMatcher(s.query), s.matches[len(s.matches)-1].seq, s.frozenTail, searchPageSize)
+	page, more := scanNewer(s.output.scrollback, substringMatcher(s.query), s.matches[len(s.matches)-1].seq, s.frozenTail, searchPageSize)
 	if len(page) == 0 {
 		s.newerMore = false
 		s.notice = "Newest match"
@@ -201,7 +219,7 @@ func (s *search) resultRows(width, height int) []string {
 		return nil
 	}
 	if len(s.matches) == 0 {
-		return []string{clipRow(s.styles.muted.Render("  No matches"), width)}
+		return []string{clipRow(s.output.styles.muted.Render("  No matches"), width)}
 	}
 	visible := min(height, len(s.matches))
 	// scrollOff tracks the normal result window. A constrained layout can
@@ -227,10 +245,10 @@ func (s *search) queryLine(width int) string {
 		}
 	}
 
-	left, leftWidth := queryField(s.styles.muted, "Search: ", s.query, width)
+	left, leftWidth := queryField(s.output.styles.muted, "Search: ", s.query, width)
 
 	pad := max(1, width-leftWidth-len(count))
-	return clipRow(left+strings.Repeat(" ", pad)+s.styles.muted.Render(count), width)
+	return clipRow(left+strings.Repeat(" ", pad)+s.output.styles.muted.Render(count), width)
 }
 
 func (s *search) footerLine(width int, cancel string) string {
@@ -241,7 +259,7 @@ func (s *search) footerLine(width int, cancel string) string {
 	if s.notice != "" {
 		help = s.notice + "  ·  " + help
 	}
-	return clipRow(s.styles.muted.Render(help), width)
+	return clipRow(s.output.styles.muted.Render(help), width)
 }
 
 // --- Helpers ---
@@ -250,26 +268,27 @@ func (s *search) footerLine(width int, cancel string) string {
 // origin when there was none.
 func (s *search) rescanFrom(selected searchMatch, ok bool) {
 	if ok {
-		s.rescan(selected.seq, true)
+		s.rescan(selected.seq)
 		return
 	}
-	s.rescan(s.originSeq, s.originSet)
+	s.rescan(s.view.snapshot.bottomSeq)
 }
 
-func (s *search) rescan(anchor uint64, anchorSet bool) {
+func (s *search) rescan(anchor uint64) {
+	defer s.preview()
 	s.matches = nil
 	s.olderMore = false
 	s.newerMore = false
 	s.selected = 0
 	s.scrollOff = 0
 	s.notice = ""
-	if s.query == "" || !anchorSet || !s.frozenSet {
+	if s.query == "" || !s.frozenSet {
 		return
 	}
 
 	match := substringMatcher(s.query)
-	older, olderMore := scanOlder(s.scrollback, match, anchor, searchPageSize)
-	newer, newerMore := scanNewer(s.scrollback, match, anchor, s.frozenTail, searchPageSize)
+	older, olderMore := scanOlder(s.output.scrollback, match, anchor, searchPageSize)
+	newer, newerMore := scanNewer(s.output.scrollback, match, anchor, s.frozenTail, searchPageSize)
 	s.matches = append(older, newer...)
 	s.olderMore = olderMore
 	s.newerMore = newerMore
@@ -309,7 +328,7 @@ func (s *search) renderMatch(m searchMatch, width int, selected bool) string {
 		prefix = "> "
 	}
 
-	row := overlayRow{styles: s.styles, selected: selected}
+	row := overlayRow{styles: s.output.styles, selected: selected}
 	row.write(prefix, false)
 	from := matchWindowStart(m, width-len(prefix))
 	if from > 0 {

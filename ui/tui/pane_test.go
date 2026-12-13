@@ -165,7 +165,7 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	}
 	next, _ = m.Update(ui.SearchOptions{Query: "thief"})
 	m = next.(*model)
-	if m.input.mode != modeSearch || m.searchView.focus == nil {
+	if m.input.mode != modeSearch || m.input.search.view.focus == nil {
 		t.Fatal("test setup did not establish an active output search")
 	}
 	if m.layoutPlan.output == normalOutput {
@@ -177,8 +177,11 @@ func TestClearOutputPaneResetsSearchAndScrollingButPreservesPrompt(t *testing.T)
 	if got := m.output.scrollback.len(); got != 0 {
 		t.Fatalf("clear left %d scrollback rows", got)
 	}
-	if m.input.mode == modeSearch || m.searchView.focus != nil || m.searchView.priorFocus != nil {
-		t.Fatalf("clear retained search state: active=%v state=%+v", m.input.mode == modeSearch, m.searchView)
+	if m.input.mode == modeSearch || m.input.search.view.focus != nil || m.input.search.view.priorFocus != nil {
+		t.Fatalf("clear retained search state: active=%v state=%+v", m.input.mode == modeSearch, m.input.search.view)
+	}
+	if s := m.input.search; s.query != "thief" || len(s.matches) != 0 {
+		t.Fatal("clearing output should keep only the search query")
 	}
 	if m.layoutPlan.output != normalOutput {
 		t.Fatal("clear did not restore output geometry after closing search")
@@ -293,7 +296,7 @@ func TestReplaceOutputPaneIsOneClearAndWrite(t *testing.T) {
 	if got := m.output.scrollback.at(0) + "|" + m.output.scrollback.at(1); got != "first|second" {
 		t.Fatalf("replace rows = %q", got)
 	}
-	if m.input.mode == modeSearch || m.searchView.focus != nil {
+	if m.input.mode == modeSearch || m.input.search.view.focus != nil {
 		t.Fatal("replace retained search state")
 	}
 	if m.layoutPlan.output != normalOutput {
@@ -1249,6 +1252,18 @@ func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
 	if chat.view() == scrolled {
 		t.Fatal("wheel down over the chat pane should scroll it forward")
 	}
+
+	m.Update(ui.SearchOptions{Query: "line"})
+	selection := m.input.search.selected
+	before = chat.view()
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 70, Y: 5})
+	if chat.view() == before || m.input.search.selected != selection {
+		t.Fatal("wheel over chat should scroll chat and leave the search selection alone")
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 5, Y: 5})
+	if m.input.search.selected != selection-1 {
+		t.Fatal("wheel over output should select the previous match")
+	}
 }
 
 func TestOrderedPromptCommitThenLocalSubmissionOutput(t *testing.T) {
@@ -1399,4 +1414,69 @@ func newTestPane(width, height int, lines ...string) (*pane, *scrollback) {
 
 func viewRows(v *pane) []string {
 	return strings.Split(v.view(), "\n")
+}
+
+func TestDenseSearchHighlight(t *testing.T) {
+	for _, separator := range []string{"", " "} {
+		line := strings.Repeat("x"+separator, 12)
+		p := newPane("output", 1, defaultStyles())
+		p.setSize(80, 1)
+		p.write(line)
+		match, ok := matchBufferRow(p.scrollback, 0, substringMatcher("x"))
+		if !ok {
+			t.Fatal("no match")
+		}
+		p.setHighlight(match.seq, match.ranges)
+		got := p.view()
+		if ansi.Strip(got) != line || len(got) > len(line)+64*len(match.ranges) {
+			t.Errorf("highlighting %q produced %d bytes", line, len(got))
+		}
+	}
+}
+
+func TestWrappedSearchHighlightKeepsOnlyActiveStyle(t *testing.T) {
+	p := newPane("output", 1, defaultStyles())
+	p.setSize(8, 32)
+	p.write("\x1b[31m" + strings.Repeat("xy", 128) + "\x1b[m")
+	match, ok := matchBufferRow(p.scrollback, 0, substringMatcher("x"))
+	if !ok {
+		t.Fatal("no match")
+	}
+	p.setHighlight(match.seq, match.ranges)
+	highlight := styledCell(p.styles.overlayMatch.Render("x"))
+	plain := styledCell("\x1b[31my")
+	for i, row := range strings.Split(p.view(), "\n") {
+		if len(row) > 512 {
+			t.Fatalf("row %d carried excess style history (%d bytes)", i, len(row))
+		}
+		if ansi.Strip(row) != "xyxyxyxy" {
+			t.Fatalf("row %d lost content: %q", i, row)
+		}
+		canvas := newCanvas(8, 1)
+		drawStyled(canvas, row, canvas.Bounds())
+		for x := range 8 {
+			want := plain
+			if x%2 == 0 {
+				want = highlight
+			}
+			if !canvas.CellAt(x, 0).Equal(want) {
+				t.Fatalf("row %d column %d lost style: %q", i, x, row)
+			}
+		}
+	}
+}
+
+func TestSearchHighlightPreservesWrapPoints(t *testing.T) {
+	p, buf := newTestPane(3, 5, "abc  d")
+	before := p.wrapped(0).rows
+	p.setHighlight(buf.seq(0), []colRange{{2, 4}, {5, 6}})
+	after := p.wrapped(0).rows
+	if len(before) != len(after) {
+		t.Fatalf("highlight moved a line break: %q -> %q", before, after)
+	}
+	for i, row := range after {
+		if ansi.Strip(row) != before[i] || !strings.Contains(row, "\x1b[") {
+			t.Fatalf("highlighted row %d = %q, want styled %q", i, row, before[i])
+		}
+	}
 }

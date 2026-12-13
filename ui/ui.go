@@ -76,6 +76,8 @@ type PickerOptions struct {
 	// a space - for pickers over single-token items (slash commands) where
 	// a space means the user has committed and is typing arguments.
 	DismissOnSpace bool
+	// A delayed completion applies only while the draft still starts with this prefix.
+	Prefix string
 	// MatchDesc includes item descriptions in fuzzy matching.
 	MatchDesc bool
 }

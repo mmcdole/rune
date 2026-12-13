@@ -153,10 +153,10 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	m = next.(*model)
 	m.View()
 	assertOutputWindowRowCentered(t, m.output.view(), "SELECTED thief")
-	if m.searchView.focus == nil {
+	if m.input.search.view.focus == nil {
 		t.Fatal("accepted search should retain its active-result marker")
 	}
-	committedSeq := m.searchView.focus.seq
+	committedSeq := m.input.search.view.focus.seq
 	assertOutputWindowRowHighlighted(t, m.output.view(), "SELECTED thief")
 
 	// A replacement search may preview another row, but cancelling it restores
@@ -165,12 +165,12 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	m = next.(*model)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(*model)
-	if m.searchView.focus == nil || m.searchView.focus.seq == committedSeq {
+	if m.input.search.view.focus == nil || m.input.search.view.focus.seq == committedSeq {
 		t.Fatal("replacement search did not preview an older result")
 	}
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(*model)
-	if m.searchView.focus == nil || m.searchView.focus.seq != committedSeq {
+	if m.input.search.view.focus == nil || m.input.search.view.focus.seq != committedSeq {
 		t.Fatal("cancelled replacement search did not restore committed focus")
 	}
 	assertOutputWindowRowHighlighted(t, m.output.view(), "SELECTED thief")
@@ -180,7 +180,7 @@ func TestSearchFocusUsesFinalLayoutGeometry(t *testing.T) {
 	m = next.(*model)
 	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	m = next.(*model)
-	if m.searchView.focus != nil {
+	if m.input.search.view.focus != nil {
 		t.Fatal("manual scrolling should clear the accepted search marker")
 	}
 }
@@ -237,12 +237,12 @@ func TestManualOutputWindowEntryPointsClearCommittedSearchFocus(t *testing.T) {
 				m = next.(*model)
 			}
 			focus := searchMatch{seq: m.output.scrollback.seq(50)}
-			m.searchView.focus = &focus
+			m.input.search.view.focus = &focus
 			m.output.setHighlight(focus.seq, focus.ranges)
 
 			next, _ := m.Update(tt.msg)
 			m = next.(*model)
-			if m.searchView.focus != nil {
+			if m.input.search.view.focus != nil {
 				t.Fatal("manual output window navigation retained committed search focus")
 			}
 		})
@@ -269,7 +269,7 @@ func TestMouseWheelNavigatesActiveSearchMatches(t *testing.T) {
 	if !ok || middle.stripped != "thief middle" {
 		t.Fatalf("wheel up selection = (%q, %v), want older middle match", middle.stripped, ok)
 	}
-	if m.input.mode != modeSearch || m.searchView.focus == nil || m.searchView.focus.seq != middle.seq {
+	if m.input.mode != modeSearch || m.input.search.view.focus == nil || m.input.search.view.focus.seq != middle.seq {
 		t.Fatal("wheel navigation must keep search active and preview the selected match")
 	}
 
@@ -326,6 +326,14 @@ func TestScanOlderWideRuneColumns(t *testing.T) {
 	want := colRange{start: 5, end: 10}
 	if matches[0].ranges[0] != want {
 		t.Errorf("ranges[0] = %v, want %v", matches[0].ranges[0], want)
+	}
+}
+
+func TestMatchColumnsKeepsGraphemesIntact(t *testing.T) {
+	buf := newTestBuffer("1️⃣ 1")
+	m, ok := matchBufferRow(buf, 0, substringMatcher("1"))
+	if !ok || len(m.ranges) != 2 || m.ranges[0] != (colRange{0, 2}) || m.ranges[1] != (colRange{3, 4}) {
+		t.Fatalf("match columns = %v", m.ranges)
 	}
 }
 
@@ -396,13 +404,13 @@ func TestScanOlderPagesNearestMatches(t *testing.T) {
 func TestSearchOpenPreservesQueryAndTypingReplaces(t *testing.T) {
 	s := newTestSearch("a thief", "a guard")
 
-	s.open("thief", searchScope{})
+	s.open("thief")
 	if len(s.matches) != 1 {
 		t.Fatalf("open with query should scan: %d matches", len(s.matches))
 	}
 
 	// Reopen without a query: last query kept.
-	s.open("", searchScope{})
+	s.open("")
 	if s.query != "thief" {
 		t.Errorf("query = %q, want preserved %q", s.query, "thief")
 	}
@@ -428,7 +436,7 @@ func TestSearchOpenPreservesQueryAndTypingReplaces(t *testing.T) {
 
 func TestSearchSelectionUsesChronologicalOlderNewerWithoutWrapping(t *testing.T) {
 	s := newTestSearch("thief 1", "thief 2", "thief 3")
-	s.open("thief", searchScope{})
+	s.open("thief")
 
 	if m, ok := s.selectedMatch(); !ok || m.stripped != "thief 3" {
 		t.Fatalf("initial selection should be the newest match, got %+v", m)
@@ -449,7 +457,8 @@ func TestSearchSelectionUsesChronologicalOlderNewerWithoutWrapping(t *testing.T)
 }
 
 func TestSearchStartsAtScrolledOriginRatherThanNewestPage(t *testing.T) {
-	buf := newScrollback(1000)
+	s := newTestSearch()
+	buf := s.output.scrollback
 	for i := 0; i < 10; i++ {
 		text := "quiet"
 		if i == 5 {
@@ -462,8 +471,11 @@ func TestSearchStartsAtScrolledOriginRatherThanNewestPage(t *testing.T) {
 		buf.append(fmt.Sprintf("newer thief %d", i))
 	}
 
-	s := newSearch(buf, defaultStyles())
-	s.open("thief", searchScope{originSeq: origin, originSet: true})
+	s.output.scrollUp(searchPageSize + 20)
+	s.open("thief")
+	if s.view.snapshot.bottomSeq != origin {
+		t.Fatal("search lost scrolled origin")
+	}
 	m, ok := s.selectedMatch()
 	if !ok || m.stripped != "nearby thief" {
 		t.Fatalf("selected %+v, want closest older match at the output window origin", m)
@@ -471,12 +483,12 @@ func TestSearchStartsAtScrolledOriginRatherThanNewestPage(t *testing.T) {
 }
 
 func TestSearchLoadsAnotherOlderPageWithoutWrapping(t *testing.T) {
-	buf := newScrollback(1000)
+	s := newTestSearch()
+	buf := s.output.scrollback
 	for i := 0; i < 300; i++ {
 		buf.append(fmt.Sprintf("thief %d", i))
 	}
-	s := newSearch(buf, defaultStyles())
-	s.open("thief", searchScope{})
+	s.open("thief")
 
 	// The initial page covers 50..299 with 299 selected. The 250th older
 	// step crosses that loaded edge and selects 49 from the next page.
@@ -493,9 +505,9 @@ func TestSearchLoadsAnotherOlderPageWithoutWrapping(t *testing.T) {
 }
 
 func TestSearchFreezesCorpusUntilReopen(t *testing.T) {
-	buf := newTestBuffer("thief before open")
-	s := newSearch(buf, defaultStyles())
-	s.open("thief", searchScope{})
+	s := newTestSearch("thief before open")
+	buf := s.output.scrollback
+	s.open("thief")
 	buf.append("thief after open")
 
 	// First typing replaces the preserved query and forces a rescan. The row
@@ -507,13 +519,13 @@ func TestSearchFreezesCorpusUntilReopen(t *testing.T) {
 }
 
 func TestSearchReopenResumesCommittedSequence(t *testing.T) {
-	buf := newTestBuffer("thief 1", "quiet", "thief 2", "thief 3")
-	s := newSearch(buf, defaultStyles())
-	s.open("thief", searchScope{})
+	s := newTestSearch("thief 1", "quiet", "thief 2", "thief 3")
+	s.open("thief")
 	s.selectOlder()
 	committed, _ := s.selectedMatch()
 
-	s.open("", searchScope{originSeq: buf.seq(3), originSet: true, resumeSeq: committed.seq, resumeSet: true})
+	s.close(true)
+	s.open("")
 	resumed, ok := s.selectedMatch()
 	if !ok || resumed.seq != committed.seq {
 		t.Fatalf("resumed %+v, want committed sequence %d", resumed, committed.seq)
@@ -522,7 +534,7 @@ func TestSearchReopenResumesCommittedSequence(t *testing.T) {
 
 func TestSearchViewHeaderAndRows(t *testing.T) {
 	s := newTestSearch("one thief", "two", "THIEF two")
-	s.open("thief", searchScope{})
+	s.open("thief")
 
 	view := runetext.StripANSI(searchInput(s, 60, ui.MaxLayoutCells).view())
 	if !strings.Contains(view, "2/2") {
@@ -546,7 +558,7 @@ func TestSearchViewHeaderAndRows(t *testing.T) {
 
 func TestSearchViewNoMatches(t *testing.T) {
 	s := newTestSearch("nothing here")
-	s.open("zzz", searchScope{})
+	s.open("zzz")
 
 	view := runetext.StripANSI(searchInput(s, 60, ui.MaxLayoutCells).view())
 	if !strings.Contains(view, "0/0") || !strings.Contains(view, "No matches") {
@@ -563,7 +575,7 @@ func TestConstrainedSearchAlwaysRendersSelectedMatch(t *testing.T) {
 		lines[i] = fmt.Sprintf("thief %d", i+1)
 	}
 	s := newTestSearch(lines...)
-	s.open("thief", searchScope{})
+	s.open("thief")
 	if selected, ok := s.selectedMatch(); !ok || selected.stripped != "thief 8" {
 		t.Fatalf("test setup selected %+v, want newest match", selected)
 	}
@@ -577,12 +589,12 @@ func TestConstrainedSearchAlwaysRendersSelectedMatch(t *testing.T) {
 }
 
 func TestSearchViewPartialCount(t *testing.T) {
-	buf := newScrollback(1000)
+	s := newTestSearch()
+	buf := s.output.scrollback
 	for i := 0; i < 300; i++ {
 		buf.append("thief")
 	}
-	s := newSearch(buf, defaultStyles())
-	s.open("thief", searchScope{})
+	s.open("thief")
 
 	if view := runetext.StripANSI(searchInput(s, 60, ui.MaxLayoutCells).view()); !strings.Contains(view, "250+ matches") {
 		t.Errorf("partial scan should avoid a false ordinal, view:\n%s", view)
@@ -591,12 +603,12 @@ func TestSearchViewPartialCount(t *testing.T) {
 
 func TestSearchInputMeasuredHeight(t *testing.T) {
 	s := newTestSearch("thief 1", "thief 2")
-	s.open("thief", searchScope{})
+	s.open("thief")
 	// 2 results + help + query field + one internal separator
 	if got := searchInput(s, 60, ui.MaxLayoutCells).measureHeight(60, 100); got != 5 {
 		t.Errorf("input height = %d, want 5", got)
 	}
-	s.open("", searchScope{})
+	s.open("")
 	s.typeText("zzz")
 	// Placeholder + help + query field + one internal separator
 	if got := searchInput(s, 60, ui.MaxLayoutCells).measureHeight(60, 100); got != 4 {
@@ -610,7 +622,7 @@ func TestSearchInputMeasuredHeightCapsAtFiveResults(t *testing.T) {
 		lines[i] = fmt.Sprintf("thief %d", i)
 	}
 	s := newTestSearch(lines...)
-	s.open("thief", searchScope{})
+	s.open("thief")
 	// Five results + help + query field + one internal separator
 	if got := searchInput(s, 60, ui.MaxLayoutCells).measureHeight(60, 100); got != 8 {
 		t.Errorf("input height = %d, want 8", got)
@@ -618,13 +630,13 @@ func TestSearchInputMeasuredHeightCapsAtFiveResults(t *testing.T) {
 }
 
 func TestSearchSeqStableAcrossEviction(t *testing.T) {
-	buf := newScrollback(5)
+	s := newSearch(newPane(ui.OutputPaneName, 5, defaultStyles()))
+	buf := s.output.scrollback
 	buf.append("the thief")
 	for i := 0; i < 4; i++ {
 		buf.append("filler")
 	}
-	s := newSearch(buf, defaultStyles())
-	s.open("thief", searchScope{})
+	s.open("thief")
 	m, ok := s.selectedMatch()
 	if !ok {
 		t.Fatal("expected a match")
@@ -650,9 +662,9 @@ func TestSearchMatchesAcrossOutputSoftWrap(t *testing.T) {
 }
 
 func TestSearchListShowsMatchPastRowWidth(t *testing.T) {
-	buf := newTestBuffer(strings.Repeat("x", 60) + " thief")
+	s := newTestSearch(strings.Repeat("x", 60) + " thief")
+	buf := s.output.scrollback
 	matches, _ := scanOlder(buf, substringMatcher("thief"), buf.seq(0), searchPageSize)
-	s := newSearch(buf, defaultStyles())
 	row := runetext.StripANSI(s.renderMatch(matches[0], 30, false))
 	if !strings.Contains(row, "thief") || !strings.Contains(row, "…") {
 		t.Fatalf("list row = %q, want the match visible behind an ellipsis", row)
@@ -691,13 +703,31 @@ func assertOutputWindowRowHighlighted(t *testing.T, view, want string) {
 }
 
 func newTestSearch(lines ...string) *search {
-	return newSearch(newTestBuffer(lines...), defaultStyles())
+	output := newPane(ui.OutputPaneName, 1000, defaultStyles())
+	output.setSize(80, 1)
+	for _, line := range lines {
+		output.scrollback.append(line)
+	}
+	return newSearch(output)
 }
 
 // Preserve search state and allocate its inputField renderer within the limit.
 func searchInput(s *search, width, limit int) *inputField {
-	in := newInputField(s.styles, s)
+	in := newInputField(s.output.styles, s)
 	in.mode = modeSearch
 	in.setSize(width, in.measureHeight(width, limit))
 	return in
+}
+
+func TestEmptySearchBackspaceRestoresPositionAfterExternalScroll(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(ui.SearchOptions{})
+	m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollToTop})
+	if m.output.live {
+		t.Fatal("external scroll did not move output")
+	}
+	m.Update(keyPress(tea.KeyBackspace))
+	if !m.output.live {
+		t.Fatal("empty query did not restore the original live position")
+	}
 }

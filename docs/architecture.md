@@ -133,7 +133,8 @@ application policy.
   `ExecuteBindMsg`, `InputChangedMsg`, `PickerSelectMsg`, and `InputSubmittedMsg`)
   through one bounded `Events()` channel.
 
-The Bubble Tea model is the sole sender on this buffered channel. It checks
+The model sends through [sessionEvents](../ui/tui/events.go), which owns
+the buffered channel’s delivery and retry rules. It checks
 that the whole action fits before posting any of its events. Only Session can
 change the remaining capacity during the send, by freeing more space.
 If there is too little room, the UI keeps the draft and picker intact and
@@ -184,17 +185,26 @@ Session serializes Lua work. Presentation changes mark it dirty, and each event
 handler publishes its final snapshots on return. Config, layout, bars, and binds remain
 separate messages; the TUI never calls Lua during measurement or rendering.
 
-The TUI prunes inactive nodes, measures widgets without resizing them, and uses
-its private axis allocator to assign rectangles. It retains that layout until
-geometry can change: terminal size, layout declarations, draft edits, overlay geometry, bar
-visibility, or text in a pane whose size, or ancestor size, is auto. The layout records those
-pane names; writes to other panes reuse the geometry. Geometry changes are applied
-before subsequent messages wrap output or move the search selection. Cursor
+The TUI prunes inactive nodes and measures widgets without resizing them.
+The layout plan allocates rectangles and records each pane height used to
+size an automatic track. When text changes, the plan checks that height at
+the original width and row limit. A pane that still fills its limit can
+repaint without rebuilding the layout. Fixed panes need no check unless
+a parent uses their content to determine its own height.
+
+Terminal size, layout declarations, draft edits, overlay geometry and bar
+visibility can also trigger layout. The TUI applies new geometry before
+moving the search selection or handling the next message. Cursor
 movement updates the input window without rebuilding layout; ordinary single-line
 edits and bar text changes repaint using the existing rectangles. Input compares
 overlay/result geometry and draft text revisions without copying or reshaping
 the draft. Draft edits remain conservative because layout may measure them at
 several widths.
+
+Search saves the output position and highlight when it opens. It previews
+matches against the history available at that point. Enter keeps the preview
+and Escape restores the saved view. Both moves wait for the final layout
+because closing search changes the height of the output pane.
 
 Rendering builds the screen from that layout. `Model` renders the first change
 after idle immediately, then coalesces changes inside a 16ms window. Its timer
@@ -476,6 +486,11 @@ older one: they describe text that the newer edit replaces on screen. Applying
 a script edit sends nothing back, since Session already mirrors it. Built-in
 editing actions such as `input.delete_word` run in the UI and need no round
 trip at all.
+
+The default `/` binding inserts the slash locally and then asks Lua for command
+choices. The picker filters the current draft when it arrives. It is discarded
+if the user has already submitted, moved on to arguments, or left the command.
+A script that rebinds `/` controls the key as usual.
 
 For an accepted keyboard submission, `Session.submit` runs these steps.
 

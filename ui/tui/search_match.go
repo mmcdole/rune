@@ -21,7 +21,7 @@ type rowMatcher func(stripped string) [][2]int
 // navigation steps lines.
 type searchMatch struct {
 	seq      uint64     // absolute line sequence number
-	ranges   []colRange // occurrences as visible columns (output window splice)
+	ranges   []colRange // occurrences as visible columns (output pane)
 	byteRuns [][2]int   // occurrences as byte offsets into stripped (list render)
 	stripped string     // ANSI-stripped line text
 }
@@ -192,15 +192,40 @@ func matchBufferRow(buf *scrollback, index int, match rowMatcher) (searchMatch, 
 		return searchMatch{}, false
 	}
 
-	m := searchMatch{seq: buf.seq(index), byteRuns: runs, stripped: stripped}
-	for _, r := range runs {
-		// Columns measured the same way the output window splice cuts
-		// (ansi.StringWidth), so wide runes stay aligned.
-		start := ansi.StringWidth(stripped[:r[0]])
-		end := start + ansi.StringWidth(stripped[r[0]:r[1]])
-		m.ranges = append(m.ranges, colRange{start: start, end: end})
+	return searchMatch{
+		seq: buf.seq(index), stripped: stripped,
+		byteRuns: runs, ranges: matchColumns(stripped, runs),
+	}, true
+}
+
+// matchColumns walks the original text once. A match inside a grapheme
+// highlights the whole cell without shifting subsequent matches.
+func matchColumns(line string, runs [][2]int) []colRange {
+	cols := make([]colRange, len(runs))
+	if isASCII(line) {
+		for i, r := range runs {
+			cols[i] = colRange{r[0], r[1]}
+		}
+		return cols
 	}
-	return m, true
+
+	pos, col := 0, 0
+	for i := 0; i < len(runs) && pos < len(line); {
+		cluster, width := ansi.FirstGraphemeCluster(line[pos:], ansi.GraphemeWidth)
+		next := pos + len(cluster)
+		for i < len(runs) && runs[i][0] < next {
+			if runs[i][0] >= pos {
+				cols[i].start = col
+			}
+			if runs[i][1] > next {
+				break
+			}
+			cols[i].end = col + width
+			i++
+		}
+		pos, col = next, col+width
+	}
+	return cols
 }
 
 func indexAtOrBefore(buf *scrollback, seq uint64) int {

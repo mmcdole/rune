@@ -794,7 +794,7 @@ func TestInputBorderModesAndExpandedRestore(t *testing.T) {
 	if leaf.edges != borderTop|borderBottom {
 		t.Fatalf("search overlay edges = %v, want top|bottom", leaf.edges)
 	}
-	m.input.closeSearchIfOpen()
+	m.input.closeSearch(false)
 	m.applyLayout()
 	leaf = findLeaf(t, m.layoutPlan, "", ui.LayoutTypeInput)
 	if leaf.outer.Dy() != 1 || leaf.edges != 0 {

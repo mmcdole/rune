@@ -100,8 +100,13 @@ end
 function rune.binds._bindings()
     local bindings = {}
     for _, data in ipairs(registry:snapshot()) do
+        local action = type(data.action) == "string" and data.action or ""
+        -- Only the built-in slash callback also inserts text locally.
+        if data.core and data.name == "/" then
+            action = "input.command_picker"
+        end
         bindings[data.name] = {
-            action = type(data.action) == "string" and data.action or "",
+            action = action,
             enabled = registry:active(data),
             order = data.id,
         }

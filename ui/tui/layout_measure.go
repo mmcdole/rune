@@ -26,7 +26,8 @@ func childBoundaries(node ui.LayoutNode, children []*resolvedNode, axis splitAxi
 	boundaries := make([]boundary, max(0, len(children)-1))
 	start, end, _ := axisEdges(axis)
 	for i := range boundaries {
-		before, after := seamBorders(children, i, axis)
+		before := children[i].edges&end != 0
+		after := children[i+1].edges&start != 0
 		gap := node.Gap
 		if node.Dividers && gap == 0 && !before && !after {
 			gap = 1
@@ -92,7 +93,7 @@ func childSharedEdges(node *resolvedNode, index int, inherited borderEdges, boun
 	return shared
 }
 
-func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis, cross int) childAllocation {
+func (plan *layoutPlan) allocateChildren(node *resolvedNode, extent int, axis splitAxis, cross int) childAllocation {
 	boundaries := node.boundaries
 	space := boundarySpace(boundaries)
 	effectiveExtent := max(0, extent) - space
@@ -104,7 +105,7 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 			max:  nodeMaximum(child.node),
 		}
 		if axis == axisVertical && track.size.Kind == ui.LayoutSizeAuto {
-			track.auto = m.preferredHeight(child, cross)
+			track.auto = plan.preferredHeight(child, cross)
 		}
 		tracks[i] = track
 	}
@@ -120,7 +121,7 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 		}
 		used += size
 		child := node.children[i]
-		if child.widget == m.input {
+		if input, ok := child.widget.(*inputField); ok {
 			width, height := cross, size
 			start, end, _ := axisEdges(axis)
 			if axis == axisHorizontal {
@@ -133,7 +134,7 @@ func (m *model) allocateChildren(node *resolvedNode, extent int, axis splitAxis,
 			if i < len(boundaries) && boundaries[i].overlap {
 				required |= end
 			}
-			if required&^m.input.outerBorders(width, height) != 0 {
+			if required&^input.outerBorders(width, height) != 0 {
 				return fallbackAllocation(node.children, extent, axis, tracks)
 			}
 		}
@@ -218,9 +219,9 @@ func interactionMinimum(node *resolvedNode, axis splitAxis) int {
 	return minSize
 }
 
-func (m *model) preferredHeight(node *resolvedNode, width int) int {
+func (plan *layoutPlan) preferredHeight(node *resolvedNode, width int) int {
 	if node.widget != nil {
-		return m.leafPreferredHeight(node, width)
+		return plan.leafPreferredHeight(node, width)
 	}
 
 	if nodeAxis(node.node) == axisVertical {
@@ -234,7 +235,7 @@ func (m *model) preferredHeight(node *resolvedNode, width int) int {
 				// An auto container asks every non-fixed child for its
 				// intrinsic preference. Fraction and percent rules take
 				// effect later if the container is assigned a different size.
-				desired = m.preferredHeight(child, width)
+				desired = plan.preferredHeight(child, width)
 			}
 			desired = max(desired, minimum(child, axisVertical))
 			if maximum := nodeMaximum(child.node); maximum > 0 {
@@ -248,26 +249,55 @@ func (m *model) preferredHeight(node *resolvedNode, width int) int {
 	// A row's preferred height depends on the widths assigned to its children;
 	// wrapped input, search, and multiline widgets are then measurable side by
 	// side.
-	widths := m.allocateChildren(node, max(0, width), axisHorizontal, 1).sizes
+	widths := plan.allocateChildren(node, max(0, width), axisHorizontal, 1).sizes
 	preferred := 0
 	for i, child := range node.children {
-		preferred = max(preferred, m.preferredHeight(child, widths[i]))
+		preferred = max(preferred, plan.preferredHeight(child, widths[i]))
 	}
 	return preferred
 }
 
-func (m *model) leafPreferredHeight(leaf *resolvedNode, width int) int {
+func (plan *layoutPlan) leafPreferredHeight(leaf *resolvedNode, width int) int {
 	insets := leaf.edges | leaf.shared
 	contentWidth := max(1, max(0, width)-countEdges(insets, borderLeft|borderRight))
 	borderRows := countEdges(insets, borderTop|borderBottom)
 	limit := ui.MaxLayoutCells
-	if m.height > 0 {
-		limit = min(limit, m.height)
+	if plan.terminalHeight > 0 {
+		limit = min(limit, plan.terminalHeight)
 	}
 	if maximum := nodeMaximum(leaf.node); maximum > 0 {
 		limit = min(limit, maximum)
 	}
-	return borderRows + leaf.widget.measureHeight(contentWidth, max(0, limit-borderRows))
+	limit = max(0, limit-borderRows)
+	height := leaf.widget.measureHeight(contentWidth, limit)
+	if p, ok := leaf.widget.(*pane); ok {
+		plan.measurements = append(plan.measurements, paneMeasurement{
+			pane: p, revision: p.revision, width: contentWidth, limit: limit, height: height,
+		})
+	}
+	return borderRows + height
+}
+
+// An auto track can measure a nested pane at a different width than its
+// final placement. Recheck the same measurement when the pane changes.
+type paneMeasurement struct {
+	pane                 *pane
+	revision             uint64
+	width, limit, height int
+}
+
+func (plan *layoutPlan) paneHeightChanged() bool {
+	for i := range plan.measurements {
+		m := &plan.measurements[i]
+		if m.revision == m.pane.revision {
+			continue
+		}
+		if m.pane.measureHeight(m.width, m.limit) != m.height {
+			return true
+		}
+		m.revision = m.pane.revision
+	}
+	return false
 }
 
 func minimum(node *resolvedNode, axis splitAxis) int {
@@ -316,24 +346,19 @@ func intrinsicMinimum(node *resolvedNode, axis splitAxis) int {
 	return widest
 }
 
+func (b boundary) space() int {
+	if b.overlap {
+		return -1
+	}
+	return b.gap
+}
+
 func boundarySpace(boundaries []boundary) int {
 	total := 0
 	for _, b := range boundaries {
-		total += b.gap
-		if b.overlap {
-			total--
-		}
+		total += b.space()
 	}
 	return total
-}
-
-func seamBorders(children []*resolvedNode, index int, axis splitAxis) (before, after bool) {
-	start, end, _ := axisEdges(axis)
-	return children[index].hasBorder(end), children[index+1].hasBorder(start)
-}
-
-func (n *resolvedNode) hasBorder(edge borderEdges) bool {
-	return n != nil && n.edges&edge != 0
 }
 
 // axisEdges returns the edges that begin and end a run along axis, and the
@@ -377,9 +402,11 @@ func crossExtent(rect image.Rectangle, axis splitAxis) int {
 	return rect.Dx()
 }
 
-func childRect(parent image.Rectangle, axis splitAxis, position, size int) image.Rectangle {
+func childRect(parent image.Rectangle, axis splitAxis, offset, size int) image.Rectangle {
 	if axis == axisHorizontal {
-		return image.Rect(position, parent.Min.Y, position+size, parent.Max.Y)
+		x := parent.Min.X + offset
+		return image.Rect(x, parent.Min.Y, x+size, parent.Max.Y)
 	}
-	return image.Rect(parent.Min.X, position, parent.Max.X, position+size)
+	y := parent.Min.Y + offset
+	return image.Rect(parent.Min.X, y, parent.Max.X, y+size)
 }

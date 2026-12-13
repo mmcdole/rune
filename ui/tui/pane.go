@@ -5,6 +5,8 @@ import (
 	"image"
 	"strings"
 
+	uv "github.com/charmbracelet/ultraviolet"
+
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -16,6 +18,7 @@ import (
 type pane struct {
 	name         string
 	scrollback   *scrollback
+	revision     uint64 // changes to text or prompt that may affect measured height
 	live         bool   // tailing the newest row; otherwise scrolled to the anchor
 	anchorSeq    uint64 // line holding the bottom visible row while scrolled
 	anchorCol    int    // column where that row starts within its line
@@ -39,6 +42,7 @@ type pane struct {
 type lineHighlight struct {
 	seq    uint64
 	ranges []colRange
+	style  uv.Style
 }
 
 // rowMemo caches how many rows one line wraps to at one width.
@@ -138,6 +142,10 @@ func (p *pane) measureHeight(width, limit int) int {
 	rows := 0
 	if p.prompt != "" {
 		rows++
+	}
+	// Every logical line occupies at least one row, even when empty.
+	if p.scrollback.len()+rows >= limit {
+		return limit
 	}
 	for i := p.scrollback.len() - 1; i >= 0 && rows < limit; i-- {
 		rows += rowCount(p.scrollback.at(i), width)
@@ -242,6 +250,7 @@ func (p *pane) setPrompt(text string) bool {
 		return false
 	}
 	p.prompt = text
+	p.revision++
 	p.cacheValid = false
 	return true
 }
@@ -259,6 +268,7 @@ func (p *pane) commitPrompt(text string) bool {
 // The live prompt remains visible.
 func (p *pane) clear() {
 	p.scrollback.clear()
+	p.revision++
 	clear(p.wrapCache)
 	p.live = true
 	p.newLines = 0
@@ -273,7 +283,8 @@ func (p *pane) setHighlight(seq uint64, ranges []colRange) {
 		delete(p.wrapCache, p.highlight.seq)
 	}
 	delete(p.wrapCache, seq)
-	p.highlight = &lineHighlight{seq: seq, ranges: ranges}
+	style := styledCell(p.styles.overlayMatch.Render("x")).Style
+	p.highlight = &lineHighlight{seq: seq, ranges: ranges, style: style}
 	p.cacheValid = false
 }
 
@@ -389,6 +400,7 @@ func (p *pane) resize(width, height int) {
 // onNewLines is called when lines are appended to the scrollback. A
 // scrolled window stays anchored to its line.
 func (p *pane) onNewLines(count int) {
+	p.revision++
 	if !p.live {
 		p.newLines += count
 	}
@@ -408,7 +420,7 @@ func (p *pane) lineRows(i int, single *[1]string) []string {
 
 func (p *pane) singleRow(raw string, seq uint64, single *[1]string) []string {
 	if p.highlight != nil && seq == p.highlight.seq {
-		raw = p.highlightLine(raw)
+		raw = highlightRanges(raw, 0, p.highlight.ranges, p.highlight.style)
 	}
 	single[0] = raw
 	return single[:]
@@ -444,19 +456,24 @@ func (p *pane) wrapped(i int) wrappedLine {
 		clear(p.wrapCache)
 	}
 	line := p.scrollback.at(i)
-	if p.highlight != nil && seq == p.highlight.seq {
-		// Highlighting preserves visible text, so wrap points do not move.
-		line = p.highlightLine(line)
+	w := wrappedLine{rows: wrapLine(line, p.width)}
+	if h := p.highlight; h != nil && h.seq == seq {
+		// Wrap before styling. Escape sequences inside a run of spaces
+		// can change which spaces the word wrapper drops at a line break.
+		w.spans = wrapSpans(line, w.rows)
+		ranges := h.ranges
+		for j, span := range w.spans {
+			for len(ranges) > 0 && ranges[0].end <= span.start {
+				ranges = ranges[1:]
+			}
+			if len(ranges) > 0 && ranges[0].start < span.end {
+				w.rows[j] = highlightRanges(w.rows[j], span.start, ranges, h.style)
+			}
+		}
 	}
-	rows := wrapLine(line, p.width)
-	p.memoizeRows(seq, len(rows))
-	w := wrappedLine{rows: rows}
+	p.memoizeRows(seq, len(w.rows))
 	p.wrapCache[seq] = w
 	return w
-}
-
-func (p *pane) highlightLine(line string) string {
-	return highlightRanges(line, p.highlight.ranges, func(s string) string { return p.styles.overlayMatch.Render(s) })
 }
 
 func (p *pane) memoizeRows(seq uint64, count int) {

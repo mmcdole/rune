@@ -27,20 +27,20 @@ const flushFPS = 120
 // reports. Bubble Tea owns the separate terminal flush clock.
 type renderTick struct{}
 
-// renderIfDue draws pending changes and reports the resulting scroll state.
-// Scroll reporting stays behind the throttle so it cannot run ahead of the screen.
-// A rejected report keeps the timer alive without requiring another redraw.
-// With a zero interval, a failed report waits for the next Update instead.
-func (m *model) renderIfDue() tea.Cmd {
+// Key presses echo immediately, even during a flood of server output.
+// Scroll reports and timer scheduling still wait for the current tick.
+func (m *model) renderIfDue(msg tea.Msg) tea.Cmd {
+	_, key := msg.(tea.KeyPressMsg)
+	rendered := m.dirty && (!m.throttled || key)
+	if rendered {
+		m.render()
+	}
 	if m.throttled {
 		return nil
 	}
-	rendered := m.dirty
-	if rendered {
-		m.render()
-		m.dirty = false
-	}
-	reported := m.reportState() && m.reportDraft() && m.reportCancellations() && m.reportScrollState()
+
+	// Retry rejected reports on the next tick, even with no pixels to draw.
+	reported := m.flushEvents()
 	if m.renderInterval <= 0 || (!rendered && reported) {
 		return nil
 	}
@@ -49,8 +49,8 @@ func (m *model) renderIfDue() tea.Cmd {
 }
 
 // render draws leaf content, resolved borders, and their labels.
-// renderIfDue decides when and owns the dirty flag.
 func (m *model) render() {
+	m.dirty = false
 	m.renders++
 	if m.width <= 0 || m.height <= 0 {
 		m.screen = ""

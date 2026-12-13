@@ -71,7 +71,8 @@ func BenchmarkRenderNestedLayout(b *testing.B) {
 				b.Fatal("nested fixture did not resolve")
 			}
 			assignSharedEdges(root, 0)
-			if constrained := m.allocateChildren(root, m.height, axisVertical, m.width).constrained; constrained != (m.height == 3) {
+			plan := layoutPlan{terminalHeight: m.height}
+			if constrained := plan.allocateChildren(root, m.height, axisVertical, m.width).constrained; constrained != (m.height == 3) {
 				b.Fatalf("unexpected fallback: %t", constrained)
 			}
 			b.ReportAllocs()
@@ -181,7 +182,7 @@ func BenchmarkRenderUnchanged(b *testing.B) {
 func BenchmarkRenderResize(b *testing.B) {
 	m := renderFixture(80, 24, true)
 	events := make(chan ui.UIEvent, 8)
-	m.events = events
+	m.events.out = events
 	n := 0
 	b.ReportAllocs()
 	for b.Loop() {
@@ -215,7 +216,8 @@ func BenchmarkRenderSearch(b *testing.B) {
 	for _, colored := range []bool{false, true} {
 		for _, query := range []string{"room", "not-present"} {
 			b.Run(fmt.Sprintf("colored=%t/query=%s", colored, query), func(b *testing.B) {
-				buffer := newScrollback(100000)
+				output := newPane(ui.OutputPaneName, 100000, defaultStyles())
+				buffer := output.scrollback
 				line := "You see an ordinary room with exits north and south."
 				if colored {
 					line = "\x1b[32m" + line + "\x1b[0m"
@@ -223,8 +225,8 @@ func BenchmarkRenderSearch(b *testing.B) {
 				for range 100000 {
 					buffer.append(line)
 				}
-				search := newSearch(buffer, defaultStyles())
-				search.open(query, searchScope{})
+				search := newSearch(output)
+				search.open(query)
 				b.ReportAllocs()
 				for b.Loop() {
 					search.reopen(query)
@@ -285,7 +287,7 @@ func BenchmarkRenderDraftCursor(b *testing.B) {
 		b.Run(kind, func(b *testing.B) {
 			m := autoLayoutFixture(kind, 1000)
 			events := make(chan ui.UIEvent, 16)
-			m.events = events
+			m.events.out = events
 			b.ReportAllocs()
 			for b.Loop() {
 				m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
@@ -324,7 +326,7 @@ func BenchmarkRenderDraftEdit(b *testing.B) {
 		b.Run(kind, func(b *testing.B) {
 			m := autoLayoutFixture(kind, 1000)
 			events := make(chan ui.UIEvent, 16)
-			m.events = events
+			m.events.out = events
 			b.ReportAllocs()
 			for b.Loop() {
 				m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
@@ -342,4 +344,21 @@ type renderByteCounter struct{ bytes int64 }
 func (w *renderByteCounter) Write(p []byte) (int, error) {
 	w.bytes += int64(len(p))
 	return len(p), nil
+}
+
+func BenchmarkAutoPaneWrite(b *testing.B) {
+	for _, kind := range []string{"auto_side", "input_beside_pane"} {
+		b.Run(kind, func(b *testing.B) {
+			m := autoLayoutFixture(kind, 0)
+			msg := paneWriteMsg{name: "chat", text: "incoming"}
+			for range m.height {
+				m.Update(msg)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				m.Update(msg)
+				m.View()
+			}
+		})
+	}
 }

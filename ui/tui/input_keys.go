@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -19,86 +18,93 @@ var inlinePickerLocalKeys = map[string]bool{
 	"enter": true,
 }
 
-// --- Entry points ---
-
-// handleKey routes key presses.
-//
-// Cancel resolves in every context; modal overlays capture other actions.
-// The UI handles editing and asks Session to submit or open the editor.
-// Callback bindings go to Session and Lua. Normal input protects text-bearing keys
-// while a draft is being typed. The draft editor owns ordinary editing mechanics.
-// Unbound scroll keys retain a Go fallback for degraded-core operation.
+// Cancel works in every mode. Modal overlays capture the remaining keys
+// before any draft actions or Lua bindings can run.
 func (i *inputField) handleKey(msg tea.KeyPressMsg) {
 	msg = normalizeNumpadText(msg)
-	action := i.inputAction(msg)
-	cancel := action == "input.cancel"
-	if i.mode == modeDraftEditor && !cancel {
-		i.discardPending = false
-	}
-	// Ctrl+C remains an overlay interrupt; the configured cancel action works
-	// in every context, including modal pickers and scrollback search.
-	if cancel || (i.isOverlay() && matchesKey(msg, 'c', tea.ModCtrl)) {
-		switch i.mode {
-		case modePickerModal, modePickerInline:
-			i.cancelPicker()
-		case modeSearch:
-			i.closeSearch(false)
-		case modeDraftEditor:
-			// Arm on the first cancel and confirm on the second so large drafts
-			// never disappear from one accidental keypress.
-			if !i.discardPending {
-				i.discardPending = true
-				return
-			}
-			i.historyRecall = false
-			i.reset()
-			i.reportDraftChange(draftTextChanged)
-		default:
-			oldText, oldCursor := i.value(), i.cursor()
-			i.historyRecall = false
-			i.reset()
-			i.reportInputUpdate(oldText, oldCursor)
-		}
+	// Opening command completion mid-word must not turn letters into hotkeys.
+	if i.mode == modePickerInline && i.pickerOptions.Prefix != "" && msg.Text != "" {
+		i.editInline(msg)
 		return
 	}
 
-	// Other input actions never act on a modal picker or search query.
-	if i.mode != modePickerModal && i.mode != modeSearch {
-		switch action {
-		case "input.newline":
-			// A newline is inserted like a pasted one: it opens the draft
-			// editor from the command line, and an inline picker closes only
-			// after Lua has seen the new draft.
-			i.pasteIntoDraft("\n")
-			return
-		case "input.submit":
-			i.submitInput()
-			return
-		case "input.open_editor":
-			i.closePickerIfOpen()
-			i.postInput(ui.OpenEditorMsg{Text: i.value()})
-			return
-		case "input.toggle_mode":
-			i.toggleSubmissionMode()
-			i.historyRecall = false
-			return
-		}
-		if i.applyEditAction(action) {
-			return
-		}
+	action := i.inputAction(msg)
+	if action == "input.cancel" || (i.isOverlay() && matchesKey(msg, 'c', tea.ModCtrl)) {
+		i.cancel()
+		return
+	}
+	switch i.mode {
+	case modePickerModal:
+		i.handleModalKey(msg)
+		return
+	case modeSearch:
+		i.handleSearchKey(msg)
+		return
+	case modeDraftEditor:
+		i.discardPending = false
 	}
 
+	if i.handleAction(action, msg) {
+		return
+	}
 	switch i.mode {
 	case modeDraftEditor:
 		i.handleDraftEditorKey(msg)
-	case modePickerModal:
-		i.handleModalKey(msg)
 	case modePickerInline:
 		i.handleInlineKey(msg)
-	case modeSearch:
-		i.handleSearchKey(msg)
 	default:
 		i.handleNormalKey(msg)
+	}
+}
+
+func (i *inputField) handleAction(action string, msg tea.KeyPressMsg) bool {
+	switch action {
+	case "input.command_picker":
+		if i.mode == modePickerInline {
+			i.editInline(msg)
+			return true
+		}
+		// Publish the slash before asking Lua for choices so later keys survive.
+		i.forwardToInput(msg)
+		i.dispatchBind("/")
+	case "input.newline":
+		i.pasteIntoDraft("\n")
+	case "input.submit":
+		i.submitInput()
+	case "input.open_editor":
+		i.closePickerIfOpen()
+		i.postInput(ui.OpenEditorMsg{Text: i.value()})
+	case "input.toggle_mode":
+		i.toggleSubmissionMode()
+		i.historyRecall = false
+	case "input.delete_word", "input.word_left", "input.word_right":
+		i.applyEditAction(action)
+	default:
+		return false
+	}
+	return true
+}
+
+func (i *inputField) cancel() {
+	switch i.mode {
+	case modePickerModal, modePickerInline:
+		i.cancelPicker()
+	case modeSearch:
+		i.closeSearch(false)
+	case modeDraftEditor:
+		// Require a second cancel before discarding a multiline draft.
+		if !i.discardPending {
+			i.discardPending = true
+			return
+		}
+		i.historyRecall = false
+		i.reset()
+		i.reportDraftChange(draftTextChanged)
+	default:
+		oldText, oldCursor := i.value(), i.cursor()
+		i.historyRecall = false
+		i.reset()
+		i.reportInputUpdate(oldText, oldCursor)
 	}
 }
 
@@ -111,34 +117,10 @@ func (i *inputField) handlePaste(text string) {
 		return
 	case modeSearch:
 		i.search.typeText(text)
-		i.previewSearch()
 		return
 	}
 	i.pasteIntoDraft(text)
 }
-
-// selectOlderSearch and selectNewerSearch are the semantic navigation seam
-// shared by keyboard and mouse input. Device handlers do not need to forge a
-// different device's event or re-enter the full key dispatcher.
-func (i *inputField) selectOlderSearch() bool {
-	if i.mode != modeSearch {
-		return false
-	}
-	i.search.selectOlder()
-	i.previewSearch()
-	return true
-}
-
-func (i *inputField) selectNewerSearch() bool {
-	if i.mode != modeSearch {
-		return false
-	}
-	i.search.selectNewer()
-	i.previewSearch()
-	return true
-}
-
-// --- Mode handlers ---
 
 func (i *inputField) handleDraftEditorKey(msg tea.KeyPressMsg) {
 	// The draft editor owns editing mechanics. Give NumLock-off keypad keys their
@@ -255,6 +237,10 @@ func (i *inputField) handleInlineKey(msg tea.KeyPressMsg) {
 		return
 	}
 
+	i.editInline(msg)
+}
+
+func (i *inputField) editInline(msg tea.KeyPressMsg) {
 	if i.forwardToInput(msg) {
 		i.syncInlineFilter()
 	}
@@ -268,22 +254,20 @@ func (i *inputField) handleSearchKey(msg tea.KeyPressMsg) {
 	}
 	switch {
 	case matchesKey(msg, tea.KeyUp, 0):
-		i.selectOlderSearch()
+		i.search.selectOlder()
 
 	case matchesKey(msg, tea.KeyDown, 0):
-		i.selectNewerSearch()
+		i.search.selectNewer()
 
 	case matchesEnterKey(msg, 0):
 		i.closeSearch(true)
 
 	case matchesKey(msg, tea.KeyBackspace, 0), matchesKey(msg, tea.KeyBackspace, tea.ModShift):
 		i.search.backspace()
-		i.previewSearch()
 
 	default:
 		if msg.Text != "" {
 			i.search.typeText(msg.Text)
-			i.previewSearch()
 		}
 	}
 }
@@ -335,13 +319,7 @@ func (i *inputField) inputAction(msg tea.KeyPressMsg) string {
 	return binding.Action
 }
 
-// applyEditAction runs a named editing action on the widget. These edits
-// stay in the UI instead of round-tripping through Lua, so a held key always
-// edits the text on screen.
-func (i *inputField) applyEditAction(action string) bool {
-	if action != "input.delete_word" && action != "input.word_left" && action != "input.word_right" {
-		return false
-	}
+func (i *inputField) applyEditAction(action string) {
 	wasInline := i.mode == modePickerInline
 	oldValue, oldCursor := i.value(), i.cursor()
 	i.selected = false
@@ -362,7 +340,6 @@ func (i *inputField) applyEditAction(action string) bool {
 			i.syncInlineFilter()
 		}
 	}
-	return true
 }
 
 // submitInput transfers the current submission and its following draft as one
@@ -426,7 +403,7 @@ func (i *inputField) pasteIntoDraft(text string) {
 // on to arguments.
 func (i *inputField) syncInlineFilter() {
 	val := i.value()
-	if val == "" || (i.pickerDismiss && strings.ContainsRune(val, ' ')) {
+	if !matchesPickerDraft(i.pickerOptions, val) {
 		i.cancelPicker()
 		return
 	}

@@ -26,11 +26,11 @@ const (
 // layoutPlan is the complete geometry for one frame. The same plan sizes the
 // output window for interaction and places every leaf for rendering.
 type layoutPlan struct {
-	leaves  []*resolvedNode
-	borders borderGrid
-	output  image.Rectangle
-	// Text changes only affect geometry for these panes or their auto ancestors.
-	autoPanes map[string]bool
+	leaves         []*resolvedNode
+	borders        borderGrid
+	output         image.Rectangle
+	terminalHeight int
+	measurements   []paneMeasurement
 }
 
 // resolvedNode is an active tree node. Leaves carry a widget and its geometry;
@@ -79,8 +79,9 @@ func (m *model) resolveLayout() layoutPlan {
 		return plan
 	}
 	assignSharedEdges(root, 0)
+	plan.terminalHeight = m.height
 	plan.borders = newBorderGrid(m.width, m.height)
-	m.placeNode(root, image.Rect(0, 0, m.width, m.height), axisVertical, 0, false, &plan)
+	plan.placeNode(root, image.Rect(0, 0, m.width, m.height), axisVertical, 0)
 	return plan
 }
 
@@ -160,93 +161,60 @@ func (m *model) resolveNode(node ui.LayoutNode, availableWidth int, parentAxis s
 	return resolved
 }
 
-func (m *model) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges, inAuto bool, plan *layoutPlan) {
-	inAuto = inAuto || node.node.Size.Kind == ui.LayoutSizeAuto
-	if node.widget != nil {
-		if inAuto && node.node.Type == ui.LayoutTypePane {
-			if plan.autoPanes == nil {
-				plan.autoPanes = make(map[string]bool)
-			}
-			plan.autoPanes[node.node.Name] = true
-		}
-		if rect.Empty() {
-			return
-		}
-		edges := node.edges
-		if node.widget == m.input {
-			// Constrained input may drop borders at the allocated size.
-			edges = m.input.outerBorders(rect.Dx(), rect.Dy())
-		}
-		node.edges = edges
-		node.outer, node.content = rect, insetBorders(rect, edges|shared)
-		if node.node.Type == ui.LayoutTypeSeparator && node.node.SeparatorChar == "" && parentAxis == axisVertical {
-			// Default separators in columns join the border grid; custom
-			// characters and separators in rows keep their widget content.
-			plan.borders.markHorizontal(rect.Min.Y, rect.Min.X, rect.Max.X)
-			node.content = image.Rectangle{}
-		}
-		m.markLeafBorders(&plan.borders, node)
-		if node.widget == m.output {
-			plan.output = node.content
-		}
-		plan.leaves = append(plan.leaves, node)
+func (plan *layoutPlan) placeNode(node *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges) {
+	if rect.Empty() {
 		return
 	}
-	if rect.Empty() {
-		for _, child := range node.children {
-			m.placeNode(child, image.Rectangle{}, nodeAxis(node.node), 0, inAuto, plan)
-		}
+	if node.widget != nil {
+		plan.placeLeaf(node, rect, parentAxis, shared)
 		return
 	}
 
 	axis := nodeAxis(node.node)
-	allocation := m.allocateChildren(node, axisExtent(rect, axis), axis, crossExtent(rect, axis))
-
-	position := rect.Min.X
-	if axis == axisVertical {
-		position = rect.Min.Y
-	}
+	extent := axisExtent(rect, axis)
+	allocation := plan.allocateChildren(node, extent, axis, crossExtent(rect, axis))
+	start, end, _ := axisEdges(axis)
+	offset := 0
 	for i, child := range node.children {
 		size := allocation.sizes[i]
-		childArea := childRect(rect, axis, position, size).Intersect(rect)
-		inherited := childSharedEdges(node, i, shared, allocation.boundaries)
-		if childArea.Min.X != rect.Min.X {
-			inherited &^= shared & borderLeft
+		area := childRect(rect, axis, offset, size).Intersect(rect)
+		edges := childSharedEdges(node, i, shared, allocation.boundaries)
+		// A child spans the cross axis but may stop short of a shared end.
+		if offset > 0 {
+			edges &^= shared & start
 		}
-		if childArea.Max.X != rect.Max.X {
-			inherited &^= shared & borderRight
+		if offset+size < extent {
+			edges &^= shared & end
 		}
-		if childArea.Min.Y != rect.Min.Y {
-			inherited &^= shared & borderTop
+		plan.placeNode(child, area, axis, edges)
+		offset += size
+
+		if i == len(allocation.boundaries) {
+			break
 		}
-		if childArea.Max.Y != rect.Max.Y {
-			inherited &^= shared & borderBottom
+		b := allocation.boundaries[i]
+		if node.node.Dividers && !allocation.constrained {
+			plan.borders.markDivider(rect, axis, offset, b.gap, child.edges)
 		}
-		m.placeNode(child, childArea, axis, inherited, inAuto, plan)
-		position += size
-		if i < len(node.children)-1 {
-			gap := allocation.boundaries[i].gap
-			// The tiny-terminal fallback drops gaps, and with them the cell a
-			// divider draws in, so dividers degrade away with their gap.
-			if node.node.Dividers && !allocation.constrained {
-				at := position + (gap-1)/2
-				if gap == 0 {
-					before, _ := seamBorders(node.children, i, axis)
-					at = position
-					if before {
-						at--
-					}
-				}
-				if axis == axisHorizontal {
-					plan.borders.markVertical(at, rect.Min.Y, rect.Max.Y)
-				} else {
-					plan.borders.markHorizontal(at, rect.Min.X, rect.Max.X)
-				}
-			}
-			position += gap
-			if allocation.boundaries[i].overlap {
-				position--
-			}
-		}
+		offset += b.space()
 	}
+}
+
+func (plan *layoutPlan) placeLeaf(leaf *resolvedNode, rect image.Rectangle, parentAxis splitAxis, shared borderEdges) {
+	if input, ok := leaf.widget.(*inputField); ok {
+		// Constrained input may drop borders at the allocated size.
+		leaf.edges = input.outerBorders(rect.Dx(), rect.Dy())
+	}
+	leaf.outer = rect
+	leaf.content = insetBorders(rect, leaf.edges|shared)
+	if leaf.node.Type == ui.LayoutTypeSeparator && leaf.node.SeparatorChar == "" && parentAxis == axisVertical {
+		// A default separator in a column joins the surrounding borders.
+		plan.borders.markHorizontal(rect.Min.Y, rect.Min.X, rect.Max.X)
+		leaf.content = image.Rectangle{}
+	}
+	plan.borders.markLeafBorders(leaf)
+	if leaf.node.Type == ui.LayoutTypePane && leaf.node.Name == ui.OutputPaneName {
+		plan.output = leaf.content
+	}
+	plan.leaves = append(plan.leaves, leaf)
 }
