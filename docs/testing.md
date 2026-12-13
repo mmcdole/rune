@@ -90,9 +90,10 @@ files. Split a mixed file along feature boundaries, not at an arbitrary
 line count. Keep a test's name aligned with what its assertions prove.
 
 In `ui/tui`, use `keys_test.go` for how terminal events become key names
-and `input_keys_test.go` for what those keys do in each mode. Draft and
-overlay transitions live in `input_test.go`, rendering and hints in
-`input_view_test.go`, and submission behavior in `input_submission_test.go`.
+and `input_keys_test.go` for what those keys do in each mode.
+Use `input_test.go` for draft and overlay state, including what stays
+selected after submission. Check `events_test.go` for what reaches Session
+and in what order. Rendering and hints live in `input_view_test.go`.
 
 JSON exists at exactly one layer: E2E scenarios, where the step vocabulary
 in `test/e2e/runner_test.go` describes multi-step user sessions across

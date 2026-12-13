@@ -401,6 +401,93 @@ func TestReboundHomeOverridesInputCursor(t *testing.T) {
 	}
 }
 
+// TestDraftEditorEnterSubmitsVerbatimExactAndClears verifies mode and content
+// cross the input boundary together; command separators and whitespace
+// are still untouched when ownership transfers to the session.
+func TestDraftEditorEnterSubmitsVerbatimExactAndClears(t *testing.T) {
+	h := newInputHarness()
+	draft := "  say one; say two  \n\t#2 north  \n\n/quit"
+	h.in.setText(draft, 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	want := input.Verbatim(draft)
+	if len(h.submitted) != 1 || h.submitted[0] != want {
+		t.Fatalf("submissions = %+v, want [%+v]", h.submitted, want)
+	}
+	if got := h.in.value(); got != "" {
+		t.Fatalf("accepted draft was not cleared: %q", got)
+	}
+	if h.in.mode == modeDraftEditor {
+		t.Fatal("accepted draft left draft editor active")
+	}
+	if changes := h.inputChanges(); len(changes) != 0 {
+		t.Fatalf("accepted submission emitted redundant input changes: %+v", changes)
+	}
+}
+
+func TestAltEnterDoesNotOverrideSubmissionMode(t *testing.T) {
+	h := newInputHarness()
+	h.in.handlePaste("first\nsecond")
+	h.in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
+	if len(h.submitted) != 0 || h.in.submissionMode != input.ModeVerbatim {
+		t.Fatal("Alt+Enter must not submit or change mode")
+	}
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim("first\nsecond") {
+		t.Fatalf("submit = %+v", h.submitted)
+	}
+}
+
+func TestEscapeConfirmationDoesNotConsumeSubmit(t *testing.T) {
+	h := newInputHarness()
+	h.in.handlePaste("first\nsecond")
+	h.in.handleKey(keyPress(tea.KeyEsc))
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim("first\nsecond") {
+		t.Fatalf("Enter after Escape = %+v", h.submitted)
+	}
+	if h.in.mode == modeDraftEditor || h.in.value() != "" {
+		t.Fatal("accepted submission retained draft editor")
+	}
+}
+
+func TestPasteToggleSubmitsCommandLines(t *testing.T) {
+	events := make(chan ui.UIEvent, 20)
+	m := newModel(events)
+	draft := "north\nlook\n/echo done"
+	m.input.handlePaste(draft)
+	m.input.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
+	m.input.handleKey(keyPress(tea.KeyEnter))
+	for len(events) > 0 {
+		if msg, ok := (<-events).(ui.InputSubmittedMsg); ok {
+			if msg.Submission != input.Command(draft) {
+				t.Fatalf("submission = %+v", msg.Submission)
+			}
+			return
+		}
+	}
+	t.Fatal("multiline command was not submitted")
+}
+
+// TestKeepOnSubmitSelectedFiresPrintableBind pins the key policy: a
+// fully selected line counts as empty, so printable hotkeys keep firing.
+func TestKeepOnSubmitSelectedFiresPrintableBind(t *testing.T) {
+	h := submitKept(t, "north")
+	h.in.keys["n"] = input.Binding{Enabled: true}
+
+	h.in.handleKey(textPress("n"))
+
+	binds := h.executeBinds()
+	if len(binds) != 1 || string(binds[0]) != "n" {
+		t.Fatalf("expected bind %q to fire over selection, got %v", "n", binds)
+	}
+	if got := h.in.value(); got != "north" {
+		t.Fatalf("bind dispatch must not touch the kept text, got %q", got)
+	}
+}
+
 func TestKeypadEnterSubmitsNormalAndDraftEditorInput(t *testing.T) {
 	tests := []struct {
 		name  string

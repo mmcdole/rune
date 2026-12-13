@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mmcdole/rune/input"
+	runetext "github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
 
@@ -109,6 +110,138 @@ func TestSessionCursorMovePreservesOnlyPendingText(t *testing.T) {
 			}
 		} else if len(events) != 0 {
 			t.Fatal("replayed a superseded cursor move")
+		}
+	}
+}
+
+func TestPasteMessageRoutesAtomicallyToDraftEditor(t *testing.T) {
+	events := make(chan ui.UIEvent, 4)
+	m := newModel(events)
+
+	next, _ := m.Update(tea.PasteMsg{Content: "say hello\nsay goodbye"})
+	m = next.(*model)
+
+	if m.input.mode != modeDraftEditor {
+		t.Fatalf("paste mode = %v, want draft editor", m.input.mode)
+	}
+	if got := m.input.value(); got != "say hello\nsay goodbye" {
+		t.Fatalf("pasted input = %q", got)
+	}
+	changed, ok := (<-events).(ui.InputChangedMsg)
+	if !ok || changed.Text != "say hello\nsay goodbye" {
+		t.Fatalf("paste event = %#v, want one atomic input change", changed)
+	}
+}
+
+func TestAcceptedSubmissionFollowsDraftChangeOnOneUIEventLane(t *testing.T) {
+	events := make(chan ui.UIEvent, 4)
+	m := newModel(events)
+
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "look"})
+	m = next.(*model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_ = next.(*model)
+
+	changed, ok := (<-events).(ui.InputChangedMsg)
+	if !ok || changed.Text != "look" {
+		t.Fatalf("first event = %#v, want draft change to look", changed)
+	}
+	submitted, ok := (<-events).(ui.InputSubmittedMsg)
+	if !ok || submitted.Submission != input.Command("look") {
+		t.Fatalf("second event = %#v, want command submission", submitted)
+	}
+	if submitted.NextDraft != "" {
+		t.Fatalf("next draft = %q, want empty", submitted.NextDraft)
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("accepted submission emitted redundant event %#v", event)
+	default:
+	}
+}
+
+func TestKeptSubmissionCarriesPostSubmitDraftInOneAcceptedEvent(t *testing.T) {
+	events := make(chan ui.UIEvent, 1)
+	m := newModel(events)
+
+	next, _ := m.Update(ui.Config{KeepInput: true})
+	m = next.(*model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "north"})
+	m = next.(*model)
+
+	// Drain the ordinary edit so the capacity-one queue can accept Enter.
+	if changed, ok := (<-events).(ui.InputChangedMsg); !ok || changed.Text != "north" {
+		t.Fatalf("draft event = %#v, want north", changed)
+	}
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(*model)
+
+	got, ok := (<-events).(ui.InputSubmittedMsg)
+	if !ok {
+		t.Fatalf("event = %T, want InputSubmittedMsg", got)
+	}
+	if got.Submission != input.Command("north") {
+		t.Fatalf("submission = %+v, want north command", got.Submission)
+	}
+	if got.NextDraft != "north" {
+		t.Fatalf("next draft = %q, want north", got.NextDraft)
+	}
+	if got := m.input.value(); got != "north" || !m.input.selected {
+		t.Fatalf("local input = %q selected=%v, want kept selection", got, m.input.selected)
+	}
+	if got := m.output.scrollback.len(); got != 0 {
+		t.Fatalf("warning rows = %d, want none", got)
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("kept submit emitted a second event %#v", event)
+	default:
+	}
+}
+
+func TestFullUIEventQueueRejectsSubmissionWithoutLosingDraft(t *testing.T) {
+	events := make(chan ui.UIEvent, 1)
+	m := newModel(events)
+
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyExtended, Text: "look"})
+	m = next.(*model)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(*model)
+
+	if got := m.input.value(); got != "look" {
+		t.Fatalf("rejected submission changed draft to %q", got)
+	}
+	if got := m.output.scrollback.len(); got != 1 {
+		t.Fatalf("warning rows = %d, want exactly one", got)
+	}
+	if warning := runetext.StripANSI(m.output.scrollback.at(0)); !strings.Contains(warning, "Input not sent - engine lagging") {
+		t.Fatalf("warning = %q", warning)
+	}
+	if _, ok := (<-events).(ui.InputChangedMsg); !ok {
+		t.Fatal("queue no longer contains the accepted draft change")
+	}
+}
+
+func TestActionsFollowPendingWindowState(t *testing.T) {
+	for _, action := range []ui.UIEvent{ui.ExecuteBindMsg("tab"), ui.OpenEditorMsg{}, ui.InputSubmittedMsg{}} {
+		events := make(chan ui.UIEvent, 2)
+		m := newModel(events)
+		m.renderInterval = defaultRenderInterval
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+		if len(events) != 2 {
+			t.Fatal("resize waited for render tick")
+		}
+		<-events
+		<-events
+		if !m.postInput(action) || len(events) != 2 {
+			t.Fatalf("expected both resize and %T", action)
+		}
+		first, second := <-events, <-events
+		if first != (ui.WindowSizeChangedMsg{Width: 100, Height: 24}) || second != action {
+			t.Fatalf("got %#v then %#v, want latest resize then %T", first, second, action)
 		}
 	}
 }
