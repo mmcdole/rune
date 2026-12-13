@@ -30,6 +30,7 @@ type ctlSendReply struct {
 }
 
 type ctlSendReq struct {
+	ctx   context.Context
 	req   ctl.SendRequest
 	reply chan ctlSendReply
 }
@@ -125,7 +126,7 @@ func (b ctlBackend) Status(ctx context.Context) (ctl.Status, error) {
 
 func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResponse, error) {
 	res, _, err := call(ctx, b, func(ch chan ctlSendReply) internalEvent {
-		return ctlSendReq{req: req, reply: ch}
+		return ctlSendReq{ctx: ctx, req: req, reply: ch}
 	})
 	if err != nil {
 		return ctl.SendResponse{}, err
@@ -183,6 +184,12 @@ func (s *Session) handleControlStatus(req ctlStatusReq) {
 }
 
 func (s *Session) handleControlSend(event ctlSendReq) {
+	// Cancellation applies to the queued request, never to individual lines.
+	if err := event.ctx.Err(); err != nil {
+		event.reply <- ctlSendReply{err: err}
+		return
+	}
+
 	req := event.req
 	var seq uint64
 	var err error

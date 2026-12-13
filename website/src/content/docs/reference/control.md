@@ -82,6 +82,10 @@ and unfinished text in one snapshot. Clients that previously waited for a
 - **`--raw`:** writes lines directly to the MUD socket, bypassing Lua aliases
   and input hooks. Fails if the session is disconnected.
 
+If Rune receives a cancellation while a send is queued, it skips the entire
+request. Once execution starts, canceling the caller only stops it waiting
+for a reply. An interrupted caller cannot tell whether the command ran.
+
 ### Piping and composition
 
 `send` prints the `seq` cursor captured right before command execution, and
