@@ -3,9 +3,8 @@ package tui
 import (
 	"strings"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/mmcdole/rune/text"
 )
 
 // tabStop is the classic terminal tab width.
@@ -190,39 +189,29 @@ func clipRow(s string, width int) string {
 	return ansi.Truncate(s, width, "")
 }
 
-// highlightRanges applies highlightRange to each of several sorted,
-// non-overlapping ranges, splicing rightmost-first so earlier column
-// offsets stay valid as the string grows.
-func highlightRanges(row string, ranges []colRange, render func(string) string) string {
-	for i := len(ranges) - 1; i >= 0; i-- {
-		row = highlightRange(row, ranges[i].start, ranges[i].end, render)
-	}
-	return row
-}
-
-// highlightRange re-styles the visible columns [startCol, endCol) of an
-// SGR-bearing row: the ambient style is reset before the highlighted
-// text and restored after it. render receives the stripped match text.
-//
-// ansi.Cut with a left edge > 0 re-emits the SGR sequences seen before
-// the cut point, so the suffix restores the row's ambient style without
-// a hand-rolled SGR state machine. (CutWc in the pinned x/ansi
-// truncates the right edge twice; stay on the grapheme-based Cut.)
-// Columns must be measured with ansi.StringWidth, the same method Cut
-// slices by, or wide runes misalign the splice.
-func highlightRange(row string, startCol, endCol int, render func(string) string) string {
-	width := ansi.StringWidth(row)
-	if startCol < 0 {
-		startCol = 0
-	}
-	if endCol > width {
-		endCol = width
-	}
-	if startCol >= endCol {
+// highlightRanges paints sorted column ranges on the original cells.
+// Render once so escape sequences from one match never feed into the next.
+func highlightRanges(row string, ranges []colRange, style uv.Style) string {
+	if len(ranges) == 0 {
 		return row
 	}
-	prefix := ansi.Cut(row, 0, startCol)
-	mid := text.StripANSI(ansi.Cut(row, startCol, endCol))
-	suffix := ansi.Cut(row, endCol, width)
-	return prefix + "\x1b[0m" + render(mid) + suffix
+	lines := uv.NewStyledString(row).Lines(ansi.GraphemeWidth)
+	if len(lines) != 1 {
+		return row
+	}
+	line := lines[0]
+	col := 0
+	for i := range line {
+		for len(ranges) > 0 && ranges[0].end <= col {
+			ranges = ranges[1:]
+		}
+		if len(ranges) == 0 {
+			break
+		}
+		if col >= ranges[0].start {
+			line[i].Style = style
+		}
+		col += line[i].Width
+	}
+	return line.Render()
 }

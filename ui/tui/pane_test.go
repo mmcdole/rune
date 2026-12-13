@@ -1400,3 +1400,21 @@ func newTestPane(width, height int, lines ...string) (*pane, *scrollback) {
 func viewRows(v *pane) []string {
 	return strings.Split(v.view(), "\n")
 }
+
+func TestDenseSearchHighlight(t *testing.T) {
+	for _, separator := range []string{"", " "} {
+		line := strings.Repeat("x"+separator, 12)
+		p := newPane("output", 1, defaultStyles())
+		p.setSize(80, 1)
+		p.write(line)
+		match, ok := matchBufferRow(p.scrollback, 0, substringMatcher("x"))
+		if !ok {
+			t.Fatal("no match")
+		}
+		p.setHighlight(match.seq, match.ranges)
+		got := p.view()
+		if ansi.Strip(got) != line || len(got) > len(line)+64*len(match.ranges) {
+			t.Errorf("highlighting %q produced %d bytes", line, len(got))
+		}
+	}
+}

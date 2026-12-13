@@ -456,7 +456,8 @@ func (p *pane) wrapped(i int) wrappedLine {
 }
 
 func (p *pane) highlightLine(line string) string {
-	return highlightRanges(line, p.highlight.ranges, func(s string) string { return p.styles.overlayMatch.Render(s) })
+	style := styledCell(p.styles.overlayMatch.Render("x")).Style
+	return highlightRanges(line, p.highlight.ranges, style)
 }
 
 func (p *pane) memoizeRows(seq uint64, count int) {

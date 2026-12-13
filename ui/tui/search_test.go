@@ -329,6 +329,14 @@ func TestScanOlderWideRuneColumns(t *testing.T) {
 	}
 }
 
+func TestMatchColumnsKeepsGraphemesIntact(t *testing.T) {
+	buf := newTestBuffer("1️⃣ 1")
+	m, ok := matchBufferRow(buf, 0, substringMatcher("1"))
+	if !ok || len(m.ranges) != 2 || m.ranges[0] != (colRange{0, 2}) || m.ranges[1] != (colRange{3, 4}) {
+		t.Fatalf("match columns = %v", m.ranges)
+	}
+}
+
 func TestScanOlderMultipleOccurrencesOneRow(t *testing.T) {
 	buf := newTestBuffer("The thief robbed another thief.")
 	matches, _ := scanOlder(buf, substringMatcher("thief"), buf.seq(0), searchPageSize)
