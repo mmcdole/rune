@@ -118,7 +118,7 @@ func (s *Session) Run(ctx context.Context) error {
 	loopDone := make(chan struct{})
 	var server *ctl.Server
 	if s.config.ControlName != "" {
-		backend := ctlBackend{s: s, ctx: s.ctx, loopDone: loopDone}
+		backend := ctlBackend{s: s, loopDone: loopDone}
 		var err error
 		server, err = ctl.Listen(s.config.StateDir, s.config.ControlName, backend)
 		if err != nil {

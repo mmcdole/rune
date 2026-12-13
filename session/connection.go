@@ -30,9 +30,7 @@ func (s *Session) connect(addr string) {
 	s.resetConnectionState()
 	s.net.BeginConnect(connectionID)
 	// The old socket is retired now, not when the dial resolves.
-	s.clientState.Connected = false
-	s.clientState.Address = ""
-	s.publishClientState()
+	s.publishConnection(false, "")
 	s.workers.Go(func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 		defer cancel()
@@ -51,16 +49,18 @@ func (s *Session) handleConnectFinished(event connectFinished) {
 		return
 	}
 	if event.err != nil {
-		s.clientState.Connected = false
-		s.clientState.Address = ""
-		s.publishClientState()
+		s.publishConnection(false, "")
 		s.engine.NotifyError(event.err.Error())
-	} else {
-		s.clientState.Connected = true
-		s.clientState.Address = event.address
-		s.publishClientState()
-		s.engine.NotifyConnected(event.address)
+		return
 	}
+	s.publishConnection(true, event.address)
+	s.engine.NotifyConnected(event.address)
+}
+
+func (s *Session) publishConnection(connected bool, address string) {
+	s.clientState.Connected = connected
+	s.clientState.Address = address
+	s.publishClientState()
 }
 
 func (s *Session) disconnect() {
@@ -81,9 +81,7 @@ func (s *Session) disconnect() {
 func (s *Session) finishDisconnect() {
 	s.connectionID++
 	s.resetConnectionState()
-	s.clientState.Connected = false
-	s.clientState.Address = ""
-	s.publishClientState()
+	s.publishConnection(false, "")
 	s.engine.NotifyDisconnected()
 }
 
