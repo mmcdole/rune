@@ -35,6 +35,9 @@ func TestStripANSI(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if got := AppendStrippedANSI([]byte("prefix:"), tc.in); string(got) != "prefix:"+tc.want {
+				t.Errorf("AppendStrippedANSI(%q) = %q", tc.in, got)
+			}
 			if got := StripANSI(tc.in); got != tc.want {
 				t.Errorf("StripANSI(%q) = %q, want %q", tc.in, got, tc.want)
 			}
