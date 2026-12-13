@@ -518,6 +518,33 @@ func TestSearchFreezesCorpusUntilReopen(t *testing.T) {
 	}
 }
 
+func TestSearchCloseReleasesPages(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted=%t", accepted), func(t *testing.T) {
+			s := newTestSearch()
+			for range 2 * searchPageSize {
+				s.output.scrollback.append("thief")
+			}
+			s.open("thief")
+			for range searchPageSize {
+				s.selectOlder()
+			}
+			if len(s.matches) <= searchPageSize {
+				t.Fatal("expected to load another page")
+			}
+
+			s.close(accepted)
+			s.applyPosition(false)
+			if s.matches != nil {
+				t.Fatalf("closed search retained %d matches", len(s.matches))
+			}
+			if s.query != "thief" || (s.output.highlight != nil) != accepted {
+				t.Fatal("closing search lost the query or left the wrong highlight")
+			}
+		})
+	}
+}
+
 func TestSearchReopenResumesCommittedSequence(t *testing.T) {
 	s := newTestSearch("thief 1", "quiet", "thief 2", "thief 3")
 	s.open("thief")

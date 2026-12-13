@@ -79,6 +79,8 @@ func (s *search) reopen(query string) {
 }
 
 func (s *search) close(accepted bool) {
+	// Reopening rescans from the saved focus. No result pages need to survive.
+	s.matches = nil
 	if !accepted {
 		s.view.restore = true
 		s.setFocus(s.view.priorFocus)
