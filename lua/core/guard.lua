@@ -100,7 +100,8 @@ local function emit_guard_event(event, info, fallback)
 end
 
 local function disable_runaway(label, data)
-    if data and data.enabled and not data.removed then
+    -- Timeout reports include one-shot callbacks removed from the registry.
+    if data and data.enabled then
         data.failures = (data.failures or 0) + 1
         data._handle:disable()
         local info = entry_info(label_text(label, data), data, "exceeded the script watchdog", "watchdog")

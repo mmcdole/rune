@@ -6,6 +6,10 @@ description: Every built-in /command.
 `/help` shows this list in the client, including any commands your scripts
 add. `/` on an empty line opens the fuzzy picker over the same registry.
 
+If the Lua input dispatcher is missing, `/reload` and `/quit` still work.
+Rune blocks other slash commands to keep them off the server. Use verbatim
+mode to send literal text such as a password starting with `/`.
+
 ## Connection
 
 | Command | Description |

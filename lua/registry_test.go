@@ -119,6 +119,20 @@ func TestRegistryOnceRemovesAfterFirstFire(t *testing.T) {
 	assertLua(t, engine, `assert(#rune.trigger.list() == 0, "once trigger should be removed")`)
 }
 
+func TestRegistryOnceTriggerCannotReenterItself(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		local calls = 0
+		rune.trigger.contains("gong", function()
+			calls = calls + 1
+			if calls == 1 then rune.hooks._call("output", rune.line.new("gong")) end
+		end, {once = true})
+		rune.hooks._call("output", rune.line.new("gong"))
+		assert(calls == 1, tostring(calls))
+	`)
+}
+
 func TestRegistryOnceAlias(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
@@ -138,6 +152,21 @@ func TestRegistryOnceAlias(t *testing.T) {
 	if len(sent) != 2 || sent[0] != "cast gate" || sent[1] != "gg" {
 		t.Fatalf("expected [cast gate, gg], got %v", sent)
 	}
+}
+
+func TestRegistryOnceAliasCannotReenterItself(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		local calls = 0
+		rune.alias.exact("look", function()
+			calls = calls + 1
+			if calls == 1 then rune.send("look") end
+		end, {once = true})
+		rune.send("look")
+		assert(calls == 1)
+	`)
+	assertCommands(t, host, []string{"look"})
 }
 
 func TestRegistryRemovalDuringDispatchIsHonored(t *testing.T) {
@@ -393,9 +422,7 @@ func TestRegistryCoreEntriesAreSealedAtBoot(t *testing.T) {
 	`)
 }
 
-// Regression: hooks.clear() removed the core trigger dispatcher, so every
-// trigger silently stopped. clear() now removes only user entries and
-// restores Rune's own.
+// Clearing user hooks restores core hooks, including trigger dispatch.
 func TestRegistryClearRestoresCoreDefaults(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
@@ -487,14 +514,7 @@ func TestRegistryUnknownOptionNotice(t *testing.T) {
 	}
 }
 
-// Single-identity rule (registry.lua): a registry entry with a natural key
-// (a bind's key, a bar's layout name, a command's name, an exact alias's
-// phrase) is registered under that key as its name, so the whole management
-// suite addresses it by the string the user typed. Anything that registers
-// under two identities is the bug these cover.
-
-// Registrations made without opts still answer to the management suite,
-// which is what the two-identity split used to prevent.
+// A registration's natural key doubles as its name for lookup and removal.
 func TestNaturalKeyIsTheName(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()

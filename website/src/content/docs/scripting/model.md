@@ -75,7 +75,7 @@ Three fields work everywhere:
 |---|---|---|---|
 | `group` | string | none | Group membership for batch enable/disable/remove. |
 | `priority` | number | 50 | Execution order where multiple items can match (regex aliases, triggers, hooks). Lower runs first. |
-| `once` | bool | false | Auto-remove after the first match (aliases, triggers). |
+| `once` | bool | false | Remove the alias or trigger before running its first action. |
 
 `name` sets the name where the registry does not set its own, as above.
 

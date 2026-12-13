@@ -370,22 +370,21 @@ func (e *Engine) quarantineRunaway() {
 	}
 }
 
-// pauseWatchdog runs fn with the watchdog deadline detached, then arms
-// a fresh full deadline for the remainder of the Lua entry. Use it for
-// host calls that legitimately block on the user (e.g. an external
-// $EDITOR): time spent there is not runaway script time, and without
-// this the expired deadline would kill the calling handler the moment
-// it resumed.
+// pauseWatchdog excludes time in the editor from the script's execution budget.
 func (e *Engine) pauseWatchdog(fn func()) error {
-	if !e.inLua {
+	if e.deadline.IsZero() {
 		fn()
 		return nil
+	}
+	remaining := time.Until(e.deadline)
+	if remaining <= 0 {
+		return context.DeadlineExceeded
 	}
 	if err := e.setDeadline(time.Time{}); err != nil {
 		return err
 	}
 	fn()
-	return e.armWatchdog()
+	return e.setDeadline(time.Now().Add(remaining))
 }
 
 // ---------------------------------------------------------------------------

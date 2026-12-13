@@ -109,35 +109,23 @@ end
 
 local function fire_timer(data)
     local handle = data._handle
-    -- Individual state AND group master switch
-    if not registry:active(data) then
-        -- The Go wake-up for a one-shot is spent: it can never
-        -- fire again, so remove the entry rather than leaving a
-        -- zombie in the registry that re-enabling cannot revive.
-        if not data.repeating then
-            handle:remove()
-        end
+    local active = registry:active(data)
+    -- A one-shot expires on delivery, even when disabled.
+    if not data.repeating then
+        handle:remove()
+    end
+    if not active then
         return
     end
 
-    local ctx = {
-        name = data.name,
-        group = data.group,
-        type = "timer",
-    }
-    function ctx:remove()
-        handle:remove()
-    end
-
     if type(data.action) == "function" then
+        local ctx = { name = data.name, group = data.group, type = "timer" }
+        function ctx:remove()
+            handle:remove()
+        end
         registry:call(data, ctx)
     elseif type(data.action) == "string" and data.action ~= "" then
         rune.send(data.action)
-    end
-
-    -- Auto-remove one-shot timers after firing
-    if not data.repeating then
-        handle:remove()
     end
 end
 

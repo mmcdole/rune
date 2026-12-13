@@ -111,7 +111,7 @@ Common `opts` fields accepted by every creation function:
 |---|---|---|---|
 | `group` | string | none | All: membership for batch operations |
 | `priority` | number | 50 | Regex aliases, triggers, hooks. Lower runs first |
-| `once` | bool | false | Aliases, triggers. Remove after first match |
+| `once` | bool | false | Aliases and triggers. Remove the entry before running its first action. |
 
 `name` sets the name where the registry does not set its own; see
 [Names](#names). Page-specific extras (e.g. trigger `gag`/`raw`) are

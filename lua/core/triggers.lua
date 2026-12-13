@@ -17,7 +17,7 @@
 --
 -- Options (beyond name, group):
 --   priority = 50        -- lower runs first
---   once     = true      -- remove after the first match (spans: first fire)
+--   once     = true      -- unregister before the first action (spans: on fire)
 --   gag      = true      -- hide the matching line (spans: every line)
 --   raw      = true      -- match the raw line, with ANSI codes
 --   on       = "output"  -- "output" (default) or "prompt"
@@ -230,28 +230,21 @@ end
 -- Run one trigger action with context prepared by its caller. Returns whether
 -- the line is gagged and the action's rewrite, if any.
 local function fire_trigger(data, matches, ctx)
-    local gagged = data.gag
-    local replacement = nil
-
-    if data.action then
-        if type(data.action) == "function" then
-            local ok, result = registry:call(data, matches, ctx)
-            if ok then
-                if result == false then
-                    gagged = true
-                elseif type(result) == "string" then
-                    replacement = result
-                end
-            end
-        elseif type(data.action) == "string" and data.action ~= "" then
-            rune.send(rune._substitute_captures(data.action, matches))
-        end
-    end
-
     if data.once then
         data._handle:remove()
     end
-    return gagged, replacement
+    local gagged = data.gag
+    if type(data.action) == "function" then
+        local _, result = registry:call(data, matches, ctx)
+        if result == false then
+            return true, nil
+        elseif type(result) == "string" then
+            return gagged, result
+        end
+    elseif type(data.action) == "string" and data.action ~= "" then
+        rune.send(rune._substitute_captures(data.action, matches))
+    end
+    return gagged, nil
 end
 
 -- Inactive spans are dropped on the next output line or flush rather than
