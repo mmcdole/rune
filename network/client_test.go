@@ -17,6 +17,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -589,6 +590,45 @@ func TestServerCloseClosesClientSocket(t *testing.T) {
 	}
 	if err := <-clientClosed; err != nil {
 		t.Fatalf("client socket still open after server close: %v", err)
+	}
+}
+
+func TestBlockedRemoteClose(t *testing.T) {
+	for _, action := range []string{"disconnect", "reconnect", "drain"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn, peer := net.Pipe()
+				cx := &connection{
+					conn:         conn,
+					raw:          conn,
+					connectionID: 1,
+					sendQueue:    make(chan []byte, 1),
+					done:         make(chan struct{}),
+				}
+				c := &TCPClient{current: cx, inboundChan: make(chan Inbound, 1)}
+				go c.readLoop(cx, "mud:4000")
+				go cx.writeLoop()
+				peer.Close()
+				// The connected event fills the queue, so EOF cannot be published.
+				synctest.Wait()
+				if err := c.SendLine(1, "look"); !errors.Is(err, ErrNotConnected) {
+					t.Fatalf("send after EOF: %v", err)
+				}
+
+				// synctest requires both workers to exit in every case.
+				switch action {
+				case "disconnect":
+					c.Disconnect()
+				case "reconnect":
+					c.BeginConnect(2)
+				case "drain":
+					<-c.Inbound()
+					if msg := <-c.Inbound(); msg.Kind != InboundDisconnect || msg.ConnectionID != 1 {
+						t.Fatalf("expected disconnect after queue drained, got %+v", msg)
+					}
+				}
+			})
+		})
 	}
 }
 

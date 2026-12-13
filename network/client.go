@@ -51,6 +51,7 @@ type connection struct {
 
 	// writeLoop is the sole socket writer; other goroutines enqueue here.
 	sendQueue chan []byte
+	closed    bool // protected by TCPClient.mu, rejects sends while reporting EOF
 
 	// Signal to stop internal goroutines
 	done      chan struct{}
@@ -259,14 +260,12 @@ func (c *TCPClient) enqueue(connectionID uint64, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cx := c.current
-	if cx == nil || cx.connectionID != connectionID {
+	if cx == nil || cx.connectionID != connectionID || cx.closed {
 		return ErrNotConnected
 	}
 	select {
 	case cx.sendQueue <- data:
 		return nil
-	case <-cx.done:
-		return ErrNotConnected
 	default:
 		return fmt.Errorf("send buffer full (network stalled?)")
 	}
@@ -298,21 +297,32 @@ func (c *TCPClient) readLoop(cx *connection, address string) {
 				continue
 			}
 
-			c.mu.Lock()
-			isCurrent := (c.current == cx)
-			if isCurrent {
-				c.current = nil
-			}
-			c.mu.Unlock()
-
-			cx.conn.Close()
-			if isCurrent {
-				c.publish(cx, Inbound{Kind: InboundDisconnect})
-				cx.shutdown()
-			}
+			c.remoteClose(cx)
 			return
 		}
 	}
+}
+
+// Keep the connection reachable so Disconnect or BeginConnect can cancel
+// the final notification if the inbound queue is full.
+func (c *TCPClient) remoteClose(cx *connection) {
+	c.mu.Lock()
+	if c.current != cx {
+		c.mu.Unlock()
+		return
+	}
+	cx.closed = true
+	c.mu.Unlock()
+
+	cx.conn.Close()
+	c.publish(cx, Inbound{Kind: InboundDisconnect})
+	cx.shutdown()
+
+	c.mu.Lock()
+	if c.current == cx {
+		c.current = nil
+	}
+	c.mu.Unlock()
 }
 
 // processIncoming publishes any Session-facing events from one parser call as
