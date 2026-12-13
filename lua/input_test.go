@@ -511,13 +511,16 @@ func TestMissingInputDispatcherUsesGoFallback(t *testing.T) {
 	dispatchTestCommand(engine, "/lua local_result = 0")
 	dispatchTestCommand(engine, "/load private.lua")
 	dispatchTestCommand(engine, "/unknown")
+	dispatchTestCommand(engine, "/")
+	dispatchTestCommand(engine, "/ look")
+	dispatchTestCommand(engine, "/\tlook")
 	assertLua(t, engine, "assert(local_result == 42)")
 	if err := engine.ExecuteInputLine(input.Line{Mode: input.ModeCommand, Text: "/lua secret"}, true); err != nil {
 		t.Fatal(err)
 	}
 	dispatchTestLine(engine, input.Line{Text: "/quit", Mode: input.ModeVerbatim})
 	dispatchTestCommand(engine, "/quit")
-	dispatchTestCommand(engine, "/reload")
+	dispatchTestCommand(engine, "/reload \t")
 
 	if got, want := host.DrainNetworkCalls(), []string{"north", "/quit"}; !slices.Equal(got, want) {
 		t.Fatalf("fallback sends = %q, want %q", got, want)
