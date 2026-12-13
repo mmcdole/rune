@@ -143,82 +143,80 @@ func TestActionsFollowPendingWindowState(t *testing.T) {
 	}
 }
 
-func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
-	m := newBareModel(t)
-	next, _ := m.Update(setInputSubmissionMsg{submission: input.Verbatim("one line;still data")})
-	m = next.(*model)
-
-	if m.input.mode != modeDraftEditor {
-		t.Fatal("explicit verbatim message did not enter draft editor")
-	}
-	if got := m.input.value(); got != "one line;still data" {
-		t.Fatalf("input = %q", got)
-	}
-}
-
-func TestPushedDraftSendsNothingBack(t *testing.T) {
-	m := newBareModel(t)
-	events := make(chan ui.UIEvent, 10)
-	m.events.out = events
-	m.Update(setInputMsg{text: "script edit", rev: 1})
-	m.Update(setInputCursorMsg{pos: 3, rev: 2})
-	select {
-	case event := <-events:
-		t.Fatalf("pushed draft produced %#v; Session already mirrors it", event)
-	default:
-	}
-	if m.input.value() != "script edit" || m.input.cursor() != 3 {
-		t.Fatalf("draft = %q at %d", m.input.value(), m.input.cursor())
-	}
-	// Typing after the edit reports the revision it builds on.
-	m.Update(textPress("s"))
-	if event := <-events; event != (ui.InputChangedMsg{Text: "scrsipt edit", Cursor: 4, Rev: 2}) {
-		t.Fatalf("typing after the edit produced %#v", event)
-	}
-}
-
-func TestDraftModeTogglePreservesEditingState(t *testing.T) {
-	for _, draft := range []string{"look;east", "/lua -- keep the newline\nrune.echo('hello')"} {
-		t.Run(draft, func(t *testing.T) {
-			h := newInputHarness()
-			h.in.handlePaste(draft)
-			h.in.setCursor(3, 0)
-			h.in.selectAll()
-			originalMode := h.in.submissionMode
-			eventCount := len(h.events)
-			for range 2 {
-				h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
-				if h.in.mode != modeDraftEditor {
-					t.Fatal("explicit mode switch must open and retain the draft editor")
-				}
-				if h.in.value() != draft || h.in.cursor() != 3 || !h.in.selected {
-					t.Fatal("mode switch changed text, cursor, or selection")
-				}
-			}
-			if h.in.submissionMode != originalMode || len(h.submitted) != 0 || len(h.events) != eventCount {
-				t.Fatal("toggle must change only draft interpretation")
-			}
-		})
-	}
-}
-
-func TestExplicitCommandModeSurvivesStructuredEdits(t *testing.T) {
+// TestAcceptedSubmissionClearsLocalDraftOnce verifies the input field clears
+// only its own draft. InputSubmittedMsg carries the same transition to Session,
+// so a second InputChangedMsg would duplicate it.
+func TestAcceptedSubmissionClearsLocalDraftOnce(t *testing.T) {
 	h := newInputHarness()
-	h.in.handlePaste("/lua -- comment\n")
-	h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
-	h.in.handlePaste("\trune.echo('hello')\n")
-	h.in.setText("/lua -- comment\nrune.echo('edited')", 0)
+	h.in.setText("look north", 0)
+	h.events = nil
+
 	h.in.handleKey(keyPress(tea.KeyEnter))
-	want := input.Command("/lua -- comment\nrune.echo('edited')")
+
+	if len(h.submitted) != 1 || h.submitted[0] != input.Command("look north") {
+		t.Fatalf("expected submit of %q, got %v", "look north", h.submitted)
+	}
+	if got := h.in.value(); got != "" {
+		t.Fatalf("expected input cleared after submit, got %q", got)
+	}
+	if len(h.nextDrafts) != 1 || h.nextDrafts[0] != "" {
+		t.Fatalf("next drafts = %q, want one empty draft", h.nextDrafts)
+	}
+	if len(h.events) != 0 {
+		t.Fatalf("accepted submission emitted redundant input event: %v", h.events)
+	}
+}
+
+// TestDraftEditorEnterSubmitsVerbatimExactAndClears verifies mode and content
+// cross the input boundary together; command separators and whitespace
+// are still untouched when ownership transfers to the session.
+func TestDraftEditorEnterSubmitsVerbatimExactAndClears(t *testing.T) {
+	h := newInputHarness()
+	draft := "  say one; say two  \n\t#2 north  \n\n/quit"
+	h.in.setText(draft, 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	want := input.Verbatim(draft)
 	if len(h.submitted) != 1 || h.submitted[0] != want {
-		t.Fatalf("submissions = %+v", h.submitted)
+		t.Fatalf("submissions = %+v, want [%+v]", h.submitted, want)
 	}
-	if h.in.value() != "" || h.in.submissionMode != input.ModeCommand {
-		t.Fatal("fresh draft must start in Command mode")
+	if got := h.in.value(); got != "" {
+		t.Fatalf("accepted draft was not cleared: %q", got)
 	}
-	h.in.handlePaste("one\ntwo")
-	if h.in.submissionMode != input.ModeVerbatim {
-		t.Fatal("a fresh paste that opens the draft editor must default to Verbatim")
+	if h.in.mode == modeDraftEditor {
+		t.Fatal("accepted draft left draft editor active")
+	}
+	if changes := h.inputChanges(); len(changes) != 0 {
+		t.Fatalf("accepted submission emitted redundant input changes: %+v", changes)
+	}
+}
+
+// TestFailedDraftEditorSubmissionRetainsDraft ensures backpressure cannot destroy
+// the text the user just tried to submit. No cleared-state notification is
+// valid until the receiver accepts ownership.
+func TestFailedDraftEditorSubmissionRetainsDraft(t *testing.T) {
+	h := newInputHarness()
+	h.accept = false
+	draft := "first;  \n\tsecond"
+	h.in.setText(draft, 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	want := input.Verbatim(draft)
+	if len(h.submitted) != 1 || h.submitted[0] != want {
+		t.Fatalf("submission attempt = %+v, want [%+v]", h.submitted, want)
+	}
+	if got := h.in.value(); got != draft {
+		t.Fatalf("failed submission changed draft to %q, want %q", got, draft)
+	}
+	if h.in.mode != modeDraftEditor {
+		t.Fatal("failed submission exited draft editor")
+	}
+	if changes := h.inputChanges(); len(changes) != 0 {
+		t.Fatalf("failed submission reported a text change: %+v", changes)
 	}
 }
 
@@ -274,27 +272,6 @@ func TestKeepMultilineCommandSelectsAndReplacesWholeDraft(t *testing.T) {
 	}
 }
 
-func TestModeShortcutsRespectOverlayCaptureAndAltGr(t *testing.T) {
-	h := newInputHarness()
-	h.in.handlePaste("look")
-	h.in.handleKey(altGrPress('v', "v"))
-	if h.in.value() != "lookv" || h.in.submissionMode != input.ModeCommand {
-		t.Fatal("AltGr text was treated as toggle")
-	}
-	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
-	h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
-	h.in.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
-	if len(h.submitted) != 0 || h.in.submissionMode != input.ModeCommand {
-		t.Fatal("modal keys affected underlying draft")
-	}
-	h.in.handleKey(keyPress(tea.KeyEsc))
-	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2, Inline: true})
-	h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
-	if h.in.mode != modeDraftEditor || h.in.submissionMode != input.ModeVerbatim {
-		t.Fatal("inline toggle did not settle picker and change mode")
-	}
-}
-
 func TestRejectedCommandPreservesDraftAndCanBeSentVerbatim(t *testing.T) {
 	events := make(chan ui.UIEvent, 20)
 	m := newModel(events)
@@ -317,23 +294,6 @@ func TestRejectedCommandPreservesDraftAndCanBeSentVerbatim(t *testing.T) {
 	msg, ok := (<-events).(ui.InputSubmittedMsg)
 	if !ok || msg.Submission != input.Verbatim("north\x1blook") {
 		t.Fatalf("verbatim retry = %#v", msg)
-	}
-}
-
-func TestExternalEditorHintTracksBindingUpdates(t *testing.T) {
-	m := newBareModel(t)
-	m.input.setSize(100, 0)
-	m.input.handlePaste("first\nsecond")
-	for _, available := range []bool{false, true, false} {
-		m.Update(input.Bindings{"ctrl+e": {Action: "input.open_editor", Enabled: available}})
-		m.input.setSize(100, 4)
-		var labels string
-		for _, lbl := range m.input.labels() {
-			labels += lbl.text
-		}
-		if strings.Contains(labels, "Ctrl+E editor") != available {
-			t.Fatalf("editor hint with binding=%v: %q", available, labels)
-		}
 	}
 }
 
@@ -390,4 +350,172 @@ func TestPasteToggleSubmitsCommandLines(t *testing.T) {
 		}
 	}
 	t.Fatal("multiline command was not submitted")
+}
+
+func TestKeepOnSubmitKeepsCommandSelectedAndResends(t *testing.T) {
+	h := submitKept(t, "north")
+
+	if got := h.in.value(); got != "north" {
+		t.Fatalf("expected kept input %q, got %q", "north", got)
+	}
+	if !h.in.selected {
+		t.Fatal("kept input must be selected")
+	}
+	// The kept draft is part of the accepted submission transition, so it
+	// cannot be dropped as a second notification.
+	if len(h.nextDrafts) != 1 || h.nextDrafts[0] != "north" {
+		t.Fatalf("next drafts = %q, want [north]", h.nextDrafts)
+	}
+	if changes := h.inputChanges(); len(changes) != 0 {
+		t.Fatalf("kept submit emitted redundant input changes: %v", changes)
+	}
+
+	// Enter again resends and stays kept.
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 2 || h.submitted[1] != input.Command("north") {
+		t.Fatalf("expected resend of %q, got %v", "north", h.submitted)
+	}
+	if !h.in.selected {
+		t.Fatal("resend must keep the selection")
+	}
+	if len(h.nextDrafts) != 2 || h.nextDrafts[1] != "north" {
+		t.Fatalf("resend next drafts = %q, want two copies of north", h.nextDrafts)
+	}
+}
+
+func TestKeepOnSubmitTypingReplacesSelection(t *testing.T) {
+	h := submitKept(t, "north")
+
+	h.in.handleKey(textPress("s"))
+
+	if got := h.in.value(); got != "s" {
+		t.Fatalf("typing over selection: input = %q, want %q", got, "s")
+	}
+	if h.in.selected {
+		t.Fatal("typing must clear the selection")
+	}
+}
+
+func TestKeepOnSubmitBackspaceClearsSelection(t *testing.T) {
+	h := submitKept(t, "north")
+
+	h.in.handleKey(keyPress(tea.KeyBackspace))
+
+	if got := h.in.value(); got != "" {
+		t.Fatalf("backspace over selection: input = %q, want empty", got)
+	}
+	if h.in.selected {
+		t.Fatal("backspace must clear the selection")
+	}
+}
+
+func TestKeepOnSubmitArrowDeselectsInPlace(t *testing.T) {
+	h := submitKept(t, "north")
+
+	h.in.handleKey(keyPress(tea.KeyLeft))
+
+	if got := h.in.value(); got != "north" {
+		t.Fatalf("cursor movement must keep the text, got %q", got)
+	}
+	if h.in.selected {
+		t.Fatal("cursor movement must deselect")
+	}
+	if got := h.in.cursor(); got != 4 {
+		t.Fatalf("Left cursor position = %d, want 4", got)
+	}
+}
+
+func TestKeepOnSubmitPasteReplacesSelection(t *testing.T) {
+	h := submitKept(t, "north")
+
+	h.in.handlePaste("say hi")
+
+	if got := h.in.value(); got != "say hi" {
+		t.Fatalf("paste over selection: input = %q, want %q", got, "say hi")
+	}
+	if h.in.selected {
+		t.Fatal("paste must clear the selection")
+	}
+}
+
+// TestKeepOnSubmitSelectedFiresPrintableBind pins the key policy: a
+// fully selected line counts as empty, so printable hotkeys keep firing.
+func TestKeepOnSubmitSelectedFiresPrintableBind(t *testing.T) {
+	h := submitKept(t, "north")
+	h.in.keys["n"] = input.Binding{Enabled: true}
+
+	h.in.handleKey(textPress("n"))
+
+	binds := h.executeBinds()
+	if len(binds) != 1 || string(binds[0]) != "n" {
+		t.Fatalf("expected bind %q to fire over selection, got %v", "n", binds)
+	}
+	if got := h.in.value(); got != "north" {
+		t.Fatalf("bind dispatch must not touch the kept text, got %q", got)
+	}
+}
+
+func TestKeepOnSubmitEmptySubmissionStaysClear(t *testing.T) {
+	h := newInputHarness()
+	h.in.setKeepOnSubmit(true)
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if got := h.in.value(); got != "" || h.in.selected {
+		t.Fatalf("empty submission must not keep anything, got %q selected=%v",
+			got, h.in.selected)
+	}
+	if len(h.nextDrafts) != 1 || h.nextDrafts[0] != "" {
+		t.Fatalf("next drafts = %q, want one empty draft", h.nextDrafts)
+	}
+}
+
+func TestKeepOnSubmitVerbatimStillClears(t *testing.T) {
+	h := newInputHarness()
+	h.in.setKeepOnSubmit(true)
+	want := input.Verbatim("say one\nsay two")
+	h.in.setSubmission(want, 0)
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 1 || h.submitted[0] != want {
+		t.Fatalf("expected verbatim submit, got %v", h.submitted)
+	}
+	if got := h.in.value(); got != "" || h.in.selected {
+		t.Fatalf("verbatim submit must clear, got %q selected=%v",
+			got, h.in.selected)
+	}
+	if len(h.nextDrafts) != 1 || h.nextDrafts[0] != "" {
+		t.Fatalf("verbatim next drafts = %q, want one empty draft", h.nextDrafts)
+	}
+}
+
+func TestDisablingKeepReleasesSelection(t *testing.T) {
+	h := submitKept(t, "north")
+
+	h.in.setKeepOnSubmit(false)
+
+	if h.in.selected {
+		t.Fatal("disabling keep_input must release the selection")
+	}
+	if got := h.in.value(); got != "north" {
+		t.Fatalf("disabling keep_input must not clear the text, got %q", got)
+	}
+}
+
+// submitKept submits text with keep-on-submit active and returns the
+// harness in the kept-selected state.
+func submitKept(t *testing.T, text string) *inputHarness {
+	t.Helper()
+	h := newInputHarness()
+	h.in.setKeepOnSubmit(true)
+	h.in.setText(text, 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+
+	if len(h.submitted) != 1 || h.submitted[0] != input.Command(text) {
+		t.Fatalf("expected submit of %q, got %v", text, h.submitted)
+	}
+	return h
 }

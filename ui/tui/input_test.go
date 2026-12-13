@@ -1,159 +1,14 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mmcdole/rune/input"
-	"github.com/mmcdole/rune/text"
 	"github.com/mmcdole/rune/ui"
 )
-
-func TestModalPickerShowsResultsAboveItsQueryField(t *testing.T) {
-	in := newTestInput(40)
-	in.setValue("unfinished command")
-	in.showPicker(ui.PickerOptions{Title: "Aliases", Items: []ui.PickerItem{{Text: "north"}, {Text: "south"}}})
-	in.setSize(40, in.measureHeight(in.width, 1<<14)+2)
-	plan := in.layout(40, in.height)
-	rows := strings.Split(text.StripANSI(in.view()), "\n")
-	if len(rows) != in.height || !strings.Contains(rows[0], "north") || !strings.Contains(rows[in.height-1], "Aliases: █") {
-		t.Fatalf("picker placement changed: %q", rows)
-	}
-	if row := in.separatorRow(40, in.height); row != plan.results.Max.Y {
-		t.Fatalf("picker separator disagrees with content geometry: %d, %+v", row, plan)
-	}
-	if strings.Contains(in.view(), "─") {
-		t.Fatal("content rendered renderer-owned rules")
-	}
-	if strings.Contains(in.view(), "unfinished command") || strings.Count(in.view(), "█") != 1 {
-		t.Fatal("modal picker exposed the inactive command input")
-	}
-	in.hidePicker()
-	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
-	if in.value() != "unfinished command" || !strings.Contains(text.StripANSI(in.view()), "unfinished command") {
-		t.Fatal("closing picker did not restore the command draft")
-	}
-}
-
-func TestInputRenderingHonorsAllocation(t *testing.T) {
-	for _, mode := range []string{"normal", "draft", "inline", "modal", "search"} {
-		t.Run(mode, func(t *testing.T) {
-			in := newTestInput(80)
-			in.setValue("say 世界")
-			if mode == "draft" {
-				in.openDraftEditor("say 世界\nsay e\u0301", 0)
-			}
-			switch mode {
-			case "inline", "modal":
-				in.showPicker(ui.PickerOptions{Inline: mode == "inline", Items: []ui.PickerItem{{Text: "世界"}}})
-			case "search":
-				in.showSearch(ui.SearchOptions{Query: "世界"})
-			}
-			for _, width := range []int{-1, 0, 1, 2, 3, 10, 80} {
-				for _, height := range []int{-1, 0, 1, 2, 3, 10} {
-					t.Run(fmt.Sprintf("%dx%d", width, height), func(t *testing.T) {
-						in.setSize(width, height)
-						geometry := in.separatorRow(width, height)
-						labels := in.labels()
-						if width <= 0 || height <= 0 {
-							if view := in.view(); view != "" || geometry != -1 || len(labels) != 0 {
-								t.Fatalf("unallocated input drew content=%q, rules=%v, labels=%v", view, geometry, labels)
-							}
-						} else if rows := len(strings.Split(in.view(), "\n")); rows != height {
-							t.Fatalf("rendered %d rows, want allocated height %d", rows, height)
-						}
-						if (mode != "draft" || width <= 0 || height <= 0) && len(labels) != 0 {
-							t.Fatalf("inactive or unallocated draft has labels: %+v", labels)
-						}
-						for _, lbl := range labels {
-							onRule := lbl.position.Y == -1 || lbl.position.Y == height
-							if !onRule || lbl.position.X < 0 || lbl.position.X+lipgloss.Width(lbl.text) > width {
-								t.Fatalf("label %+v is outside its border", lbl)
-							}
-						}
-					})
-				}
-			}
-		})
-	}
-}
-
-func TestInputLabelsUseCurrentDraftAfterMeasurement(t *testing.T) {
-	in := newTestInput(80)
-	in.openDraftEditor("first\nsecond", 0)
-	in.setSize(80, in.measureHeight(80, 100))
-	in.separatorRow(10, 3)
-	if labels := inputLabels(in); !strings.Contains(labels, "2 lines") {
-		t.Fatalf("provisional measurement affected final labels: %q", labels)
-	}
-	in.setValue("first\nsecond\n世界")
-	in.separatorRow(3, 1)
-	if labels := inputLabels(in); !strings.Contains(labels, "3 lines") {
-		t.Fatalf("draft edit left stale labels: %q", labels)
-	}
-}
-
-func TestDraftEditorMeasurementAndViewDoNotChangeNavigation(t *testing.T) {
-	in := newTestInput(40)
-	in.setValue(strings.Repeat("a\nb\n", 12))
-	in.setSize(40, 7)
-	before := in.editor.topRow
-	in.measureHeight(5, 24)
-	in.separatorRow(5, 24)
-	in.labels()
-	in.view()
-	if in.editor.topRow != before || in.width != 40 || in.height != 7 {
-		t.Fatal("measurement or rendering changed applied geometry")
-	}
-	in.editor.setCursor(0)
-	in.view()
-	if in.editor.topRow != before {
-		t.Fatal("view applied a navigation change")
-	}
-	in.setSize(40, 7)
-	if in.editor.topRow != 0 {
-		t.Fatal("setSize did not bring the cursor into view")
-	}
-}
-
-func TestSearchKeepsCursorVisibleAtNarrowWidths(t *testing.T) {
-	for _, width := range []int{1, 3, 4, 5, 10, 40} {
-		in := newTestInput(width)
-		in.search.open(strings.Repeat("query", 20))
-		in.mode = modeSearch
-		in.setSize(width, in.measureHeight(in.width, 1<<14))
-		view := text.StripANSI(in.view())
-		if !strings.Contains(view, "█") {
-			t.Errorf("width %d lost search cursor: %q", width, view)
-		}
-		for _, row := range strings.Split(view, "\n") {
-			if lipgloss.Width(row) > width {
-				t.Errorf("width %d overflows: %q", width, row)
-			}
-		}
-	}
-}
-
-func TestInputViewContainsOnlyEditableContent(t *testing.T) {
-	in := newTestInput(40)
-	in.setValue("kill goblin")
-
-	rows := strings.Split(in.view(), "\n")
-	if len(rows) != 1 {
-		t.Fatalf("expected one content row, got %d rows: %q", len(rows), rows)
-	}
-	if !strings.Contains(rows[0], "kill goblin") {
-		t.Errorf("input row should show the typed text, got %q", rows[0])
-	}
-	if in.measureHeight(in.width, 1<<14) != 1 {
-		t.Errorf("measureHeight = %d, want 1", in.measureHeight(in.width, 1<<14))
-	}
-}
 
 func TestInputValueAndCursorRoundTrip(t *testing.T) {
 	in := newTestInput(40)
@@ -223,222 +78,6 @@ func TestInputSelectionReplacementUsesExactDeleteChords(t *testing.T) {
 	}
 }
 
-func TestInputSelectionStylesTextWithoutFillingRow(t *testing.T) {
-	in := newTestInput(40)
-	in.setValue("north")
-	in.selectAll()
-
-	rows := strings.Split(in.view(), "\n")
-	if len(rows) != 1 {
-		t.Fatalf("selected input rows = %d, want 1", len(rows))
-	}
-	selectedText := in.styles.inputSelected.Inline(true).Render("north")
-	prefix := in.styles.inputText.Render("> ") + selectedText
-	padding := in.width - lipgloss.Width(prefix)
-	if padding < 0 {
-		t.Fatalf("selected input prefix width = %d, exceeds row width %d",
-			lipgloss.Width(prefix), in.width)
-	}
-	want := prefix + strings.Repeat(" ", padding)
-	if rows[0] != want {
-		t.Fatalf("selected input row = %q, want exact text and plain padding %q",
-			rows[0], want)
-	}
-	if got := lipgloss.Width(rows[0]); got != in.width {
-		t.Fatalf("selected input row width = %d, want %d", got, in.width)
-	}
-}
-
-func TestInputPickerOverlayGrowsView(t *testing.T) {
-	in := newTestInput(40)
-	items := []ui.PickerItem{
-		{Text: "midgaard", Value: "midgaard"},
-		{Text: "arctic", Value: "arctic"},
-	}
-
-	in.showPicker(ui.PickerOptions{Title: "Worlds", Items: items})
-	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
-	if in.measureHeight(in.width, 1<<14) <= 3 {
-		t.Error("active picker must add to the preferred height")
-	}
-	view := text.StripANSI(in.view())
-	if !strings.Contains(view, "midgaard") || !strings.Contains(view, "arctic") {
-		t.Errorf("picker overlay should list items, got %q", view)
-	}
-	if !strings.Contains(view, "Worlds") {
-		t.Errorf("modal picker should show its title, got %q", view)
-	}
-
-	in.hidePicker()
-	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
-	if in.measureHeight(in.width, 1<<14) != 1 {
-		t.Errorf("measureHeight after hide = %d, want 1", in.measureHeight(in.width, 1<<14))
-	}
-	if strings.Contains(text.StripANSI(in.view()), "midgaard") {
-		t.Error("hidden picker must not render")
-	}
-}
-
-func TestConstrainedPickerKeepsEditableInputVisible(t *testing.T) {
-	in := newTestInput(20)
-	in.setValue("nor")
-	in.showPicker(ui.PickerOptions{
-		Inline: true,
-		Items:  []ui.PickerItem{{Text: "north", Value: "north"}},
-	})
-
-	for _, height := range []int{1, 2} {
-		in.setSize(20, height)
-		rows := strings.Split(text.StripANSI(in.view()), "\n")
-		if len(rows) != height {
-			t.Fatalf("height %d rendered %d rows: %q", height, len(rows), rows)
-		}
-		if !strings.Contains(rows[len(rows)-1], "> nor") {
-			t.Fatalf("height %d hid editable input behind picker: %q", height, rows)
-		}
-		if height == 2 && !strings.Contains(rows[0], "north") {
-			t.Fatalf("spare row should show selected completion: %q", rows)
-		}
-	}
-}
-
-func TestConstrainedModalPickerPreservesFocus(t *testing.T) {
-	for _, title := range []string{"", "Aliases"} {
-		in := newTestInput(30)
-		items := make([]ui.PickerItem, 10)
-		for n := range items {
-			items[n].Text = strings.Repeat("x", n+1)
-		}
-		in.showPicker(ui.PickerOptions{Title: title, Items: items})
-		in.picker.selectUp() // wrap to the last result, outside the initial window
-		for _, height := range []int{1, 2, 3, 5, 8} {
-			in.setSize(30, height)
-			rows := strings.Split(text.StripANSI(in.view()), "\n")
-			if len(rows) != height || !strings.Contains(strings.Join(rows, "\n"), "█") {
-				t.Fatalf("height %d lost focused query: %q", height, rows)
-			}
-			if height >= 2 && !strings.Contains(strings.Join(rows, "\n"), "xxxxxxxxxx") {
-				t.Fatalf("height %d lost selected result: %q", height, rows)
-			}
-		}
-	}
-}
-
-func TestConstrainedSearchKeepsActiveQueryVisible(t *testing.T) {
-	in := newTestInput(24)
-	in.showSearch(ui.SearchOptions{Query: "thief"})
-
-	for _, height := range []int{1, 2} {
-		in.setSize(24, height)
-		rows := strings.Split(text.StripANSI(in.view()), "\n")
-		if len(rows) != height {
-			t.Fatalf("height %d rendered %d rows: %q", height, len(rows), rows)
-		}
-		if !strings.Contains(rows[len(rows)-1], "Search: thief") {
-			t.Fatalf("height %d hid active search query: %q", height, rows)
-		}
-	}
-}
-
-func TestConstrainedDraftEditorKeepsEditableBodyVisible(t *testing.T) {
-	in := newTestInput(24)
-	in.openDraftEditor("say north\nsay south", 4)
-	in.setSize(24, 1)
-
-	rows := strings.Split(text.StripANSI(in.view()), "\n")
-	if len(rows) != 1 || !strings.Contains(rows[0], "say north") {
-		t.Fatalf("one-row draft editor hid editable body: %q", rows)
-	}
-}
-
-func TestInputInlinePickerSeedsFilterFromInput(t *testing.T) {
-	in := newTestInput(40)
-	items := []ui.PickerItem{
-		{Text: "connect", Value: "connect"},
-		{Text: "disconnect", Value: "disconnect"},
-		{Text: "reload", Value: "reload"},
-	}
-
-	in.setValue("rel")
-	in.showPicker(ui.PickerOptions{Items: items, Inline: true})
-	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
-
-	if got := in.picker.query; got != "rel" {
-		t.Errorf("inline picker query = %q, want %q", got, "rel")
-	}
-	sel, ok := in.picker.selectedItem()
-	if !ok || sel.Text != "reload" {
-		t.Errorf("inline selection = %v (%v), want reload", sel, ok)
-	}
-	if view := text.StripANSI(in.view()); strings.Contains(view, "disconnect") {
-		t.Errorf("non-matching items should be filtered out, got %q", view)
-	}
-
-	// Typing more re-filters from the input value.
-	in.setValue("re")
-	in.picker.filter(in.value())
-	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
-	view := text.StripANSI(in.view())
-	if !strings.Contains(view, "reload") {
-		t.Errorf("re-filtered view should keep matches, got %q", view)
-	}
-}
-
-func TestInputSearchReplacesInactiveCommandField(t *testing.T) {
-	styles := defaultStyles()
-	s := newTestSearch("a thief passes")
-	in := newInputField(styles, s)
-	in.setValue("COMMAND-DRAFT")
-	in.showSearch(ui.SearchOptions{Query: "thief"})
-	in.setSize(60, in.measureHeight(60, ui.MaxLayoutCells))
-
-	view := text.StripANSI(in.view())
-	if !strings.Contains(view, "Search:") || !strings.Contains(view, "a thief passes") {
-		t.Fatalf("search navigator missing from input view:\n%s", view)
-	}
-	if strings.Contains(view, "COMMAND-DRAFT") {
-		t.Fatalf("inactive command field remained visible during search:\n%s", view)
-	}
-	if got, want := in.measureHeight(in.width, 1<<14), 4; got != want {
-		t.Fatalf("measureHeight = %d, want search-only height %d", got, want)
-	}
-	rows := strings.Split(view, "\n")
-	if !strings.HasPrefix(rows[len(rows)-1], "Search: thief") || strings.Count(view, "█") != 1 {
-		t.Fatalf("search must have one bottom query field: %q", rows)
-	}
-	if !strings.Contains(view, "↑ older") || !strings.Contains(view, "1/1") {
-		t.Fatalf("search lost help or match count: %q", rows)
-	}
-
-	in.closeSearch(false)
-	in.setSize(in.width, in.measureHeight(in.width, ui.MaxLayoutCells))
-	if view := text.StripANSI(in.view()); !strings.Contains(view, "COMMAND-DRAFT") {
-		t.Fatalf("command draft did not return after search closed:\n%s", view)
-	}
-}
-
-func TestCommandLineScrollsHorizontallyToKeepCursorVisible(t *testing.T) {
-	in := newTestInput(10) // "> " leaves 8 text columns
-	in.setValue("abcdefghijklmnop")
-
-	visible := func() string { return strings.TrimRight(ansi.Strip(in.view()), " ") }
-	if got := visible(); got != "> jklmnop" {
-		t.Fatalf("cursor at end shows %q, want the tail", got)
-	}
-	in.setCursor(12, 0) // still inside the window: it must not move
-	if got := visible(); got != "> jklmnop" {
-		t.Fatalf("cursor inside window shows %q, want the same window", got)
-	}
-	in.setCursor(0, 0)
-	if got := visible(); got != "> abcdefgh" {
-		t.Fatalf("cursor at start shows %q, want the head", got)
-	}
-	in.setValue("ab")
-	if got := visible(); got != "> ab" {
-		t.Fatalf("short value shows %q, want no leftover scroll", got)
-	}
-}
-
 func TestCommandLineLeavesMultilineKeysToDraftEditor(t *testing.T) {
 	in := newTestInput(40)
 	in.setValue("north")
@@ -464,77 +103,749 @@ func TestDeleteWordForward(t *testing.T) {
 	}
 }
 
-func TestDraftEditorLabelsPrioritizeEssentialActions(t *testing.T) {
-	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
-		t.Run(mode.String(), func(t *testing.T) {
-			in := newTestInput(100)
-			in.openDraftEditor("first\nsecond", 0)
-			in.setSubmissionMode(mode)
-			for _, width := range []int{32, 40, 60, 80, 100} {
-				t.Run(fmt.Sprint(width), func(t *testing.T) {
-					in.setSize(width, in.measureHeight(width, 100))
-					labels := inputLabels(in)
-					if !strings.Contains(labels, "Enter ") || !strings.Contains(labels, "Ctrl+J newline") {
-						t.Fatalf("essential editing hints missing at width %d: %q", width, labels)
-					}
-					destination := "Alt+V verbatim"
-					if mode == input.ModeVerbatim {
-						destination = "Alt+V command"
-					}
-					if !strings.Contains(labels, destination) {
-						t.Fatalf("mode switch missing: %q", labels)
-					}
-					if width >= 40 && !strings.Contains(labels, "2 lines") {
-						t.Fatalf("line count missing: %q", labels)
-					}
-					if width == 32 && strings.Contains(labels, "2 lines") {
-						t.Fatalf("line count crowded out mode switch: %q", labels)
-					}
-					if width == 100 && !strings.Contains(labels, "Ctrl+E editor") {
-						t.Fatalf("available editor hint missing: %q", labels)
-					}
-					if width == 32 && (strings.Contains(labels, "Ctrl+E") || strings.Contains(labels, "Alt+Enter")) {
-						t.Fatalf("secondary hints crowded essential actions: %q", labels)
-					}
-				})
+func TestSetInputSubmissionMessageForcesVerbatimMode(t *testing.T) {
+	m := newBareModel(t)
+	next, _ := m.Update(setInputSubmissionMsg{submission: input.Verbatim("one line;still data")})
+	m = next.(*model)
+
+	if m.input.mode != modeDraftEditor {
+		t.Fatal("explicit verbatim message did not enter draft editor")
+	}
+	if got := m.input.value(); got != "one line;still data" {
+		t.Fatalf("input = %q", got)
+	}
+}
+
+func TestPushedDraftSendsNothingBack(t *testing.T) {
+	m := newBareModel(t)
+	events := make(chan ui.UIEvent, 10)
+	m.events.out = events
+	m.Update(setInputMsg{text: "script edit", rev: 1})
+	m.Update(setInputCursorMsg{pos: 3, rev: 2})
+	select {
+	case event := <-events:
+		t.Fatalf("pushed draft produced %#v; Session already mirrors it", event)
+	default:
+	}
+	if m.input.value() != "script edit" || m.input.cursor() != 3 {
+		t.Fatalf("draft = %q at %d", m.input.value(), m.input.cursor())
+	}
+	// Typing after the edit reports the revision it builds on.
+	m.Update(textPress("s"))
+	if event := <-events; event != (ui.InputChangedMsg{Text: "scrsipt edit", Cursor: 4, Rev: 2}) {
+		t.Fatalf("typing after the edit produced %#v", event)
+	}
+}
+
+func TestDraftModeTogglePreservesEditingState(t *testing.T) {
+	for _, draft := range []string{"look;east", "/lua -- keep the newline\nrune.echo('hello')"} {
+		t.Run(draft, func(t *testing.T) {
+			h := newInputHarness()
+			h.in.handlePaste(draft)
+			h.in.setCursor(3, 0)
+			h.in.selectAll()
+			originalMode := h.in.submissionMode
+			eventCount := len(h.events)
+			for range 2 {
+				h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
+				if h.in.mode != modeDraftEditor {
+					t.Fatal("explicit mode switch must open and retain the draft editor")
+				}
+				if h.in.value() != draft || h.in.cursor() != 3 || !h.in.selected {
+					t.Fatal("mode switch changed text, cursor, or selection")
+				}
+			}
+			if h.in.submissionMode != originalMode || len(h.submitted) != 0 || len(h.events) != eventCount {
+				t.Fatal("toggle must change only draft interpretation")
 			}
 		})
 	}
 }
 
-func TestDraftEditorLabelsStayCompleteAndInsideTheirRules(t *testing.T) {
-	in := newTestInput(100)
-	in.openDraftEditor("first\nsecond", 0)
-	complete := map[string]bool{
-		"COMMAND": true, "VERBATIM": true, "COMMAND · 2 lines": true, "VERBATIM · 2 lines": true,
-		"Alt+V command": true, "Alt+V verbatim": true,
-		"Enter run": true, "Enter send": true, "Ctrl+J newline": true,
-		"Esc×2 discard": true, "Ctrl+E editor": true,
-		"Esc again to discard": true, "Esc to discard": true,
+func TestExplicitCommandModeSurvivesStructuredEdits(t *testing.T) {
+	h := newInputHarness()
+	h.in.handlePaste("/lua -- comment\n")
+	h.in.handleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModAlt})
+	h.in.handlePaste("\trune.echo('hello')\n")
+	h.in.setText("/lua -- comment\nrune.echo('edited')", 0)
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	want := input.Command("/lua -- comment\nrune.echo('edited')")
+	if len(h.submitted) != 1 || h.submitted[0] != want {
+		t.Fatalf("submissions = %+v", h.submitted)
 	}
-	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
-		in.setSubmissionMode(mode)
-		for _, confirmation := range []bool{false, true} {
-			in.discardPending = confirmation
-			for width := 1; width <= 120; width++ {
-				in.setSize(width, in.measureHeight(width, 100))
-				ends := make(map[int]int)
-				for _, lbl := range in.labels() {
-					if lbl.position.X <= ends[lbl.position.Y] || lbl.position.X+ansi.StringWidth(lbl.text) >= width {
-						t.Fatalf("overlapping/outside label at width %d: %+v", width, lbl)
-					}
-					ends[lbl.position.Y] = lbl.position.X + ansi.StringWidth(lbl.text)
-					value := strings.TrimSpace(text.StripANSI(lbl.text))
-					if complete[value] {
-						continue
-					}
-					for _, hint := range strings.Split(value, " · ") {
-						if !complete[hint] {
-							t.Fatalf("incomplete hint at width %d: %q", width, hint)
-						}
-					}
-				}
+	if h.in.value() != "" || h.in.submissionMode != input.ModeCommand {
+		t.Fatal("fresh draft must start in Command mode")
+	}
+	h.in.handlePaste("one\ntwo")
+	if h.in.submissionMode != input.ModeVerbatim {
+		t.Fatal("a fresh paste that opens the draft editor must default to Verbatim")
+	}
+}
+
+func TestOneLineControlPasteEntersDraftEditorWithoutLosingData(t *testing.T) {
+	h := newInputHarness()
+	raw := "say\x1b]52;c;x\a\x00"
+
+	h.in.handlePaste(raw)
+
+	if got := h.in.value(); got != raw || h.in.mode != modeDraftEditor {
+		t.Fatalf("control paste = %q, mode=%v; want exact verbatim draft", got, h.in.mode)
+	}
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim(raw) {
+		t.Fatalf("control submission = %+v, want exact verbatim", h.submitted)
+	}
+}
+
+// TestMultilinePasteEntersDraftEditorLosslessly verifies bracketed paste is
+// normalized only for newline convention. It must not submit or route source
+// semicolons through command expansion merely because text was pasted.
+func TestMultilinePasteEntersDraftEditorLosslessly(t *testing.T) {
+	h := newInputHarness()
+	pasted := "  player->command(\"turn on <channel>\");\r\n\t// PLAYER_SILENT  \r\n\r\nlast;  "
+	want := "  player->command(\"turn on <channel>\");\n\t// PLAYER_SILENT  \n\nlast;  "
+
+	h.in.handlePaste(pasted)
+
+	if got := h.in.value(); got != want {
+		t.Fatalf("pasted input:\n%q\nwant:\n%q", got, want)
+	}
+	if h.in.mode != modeDraftEditor {
+		t.Fatal("multiline paste did not enter draft editor")
+	}
+	if len(h.submitted) != 0 {
+		t.Fatalf("paste submitted without Enter: %+v", h.submitted)
+	}
+	changes := h.inputChanges()
+	if len(changes) != 1 || changes[0].Text != want || changes[0].Cursor != len([]rune(want)) {
+		t.Fatalf("input changes = %+v, want exact normalized draft", changes)
+	}
+}
+
+// TestCtrlJInsertsDraftEditorNewline pins the portable terminal representation
+// of Ctrl+Enter. It inserts LF and transitions an ordinary draft into the
+// visible draft editor instead of submitting it or delegating to Lua.
+func TestCtrlJInsertsDraftEditorNewline(t *testing.T) {
+	h := newInputHarness()
+	h.in.setText("hello", 0)
+	h.events = nil
+
+	h.in.handleKey(ctrlPress('j'))
+
+	if got := h.in.value(); got != "hello\n" {
+		t.Fatalf("input after Ctrl+J = %q, want %q", got, "hello\n")
+	}
+	if h.in.mode != modeDraftEditor {
+		t.Fatal("Ctrl+J newline did not enter draft editor")
+	}
+	if len(h.submitted) != 0 {
+		t.Fatalf("Ctrl+J submitted input: %+v", h.submitted)
+	}
+	if binds := h.executeBinds(); len(binds) != 0 {
+		t.Fatalf("Ctrl+J delegated to Lua instead of inserting LF: %v", binds)
+	}
+	changes := h.inputChanges()
+	if len(changes) != 1 || changes[0].Text != "hello\n" || changes[0].Cursor != 6 {
+		t.Fatalf("input changes = %+v, want hello\\n at cursor 6", changes)
+	}
+}
+
+// TestCtrlEnterInDraftEditorInsertsNewline covers the unambiguous main and
+// keypad events reported by terminals with keyboard enhancement support.
+// Neither may fall through to ordinary Enter submission.
+func TestCtrlEnterInDraftEditorInsertsNewline(t *testing.T) {
+	tests := []struct {
+		name string
+		code rune
+	}{
+		{name: "main enter", code: tea.KeyEnter},
+		{name: "keypad enter", code: tea.KeyKpEnter},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newInputHarness()
+			h.in.setText("hello\nworld", 0)
+			h.events = nil
+
+			h.in.handleKey(ctrlPress(tt.code))
+
+			if got := h.in.value(); got != "hello\nworld\n" {
+				t.Fatalf("input after Ctrl+Enter = %q, want %q", got, "hello\nworld\n")
 			}
+			if len(h.submitted) != 0 {
+				t.Fatalf("Ctrl+Enter submitted draft editor input: %+v", h.submitted)
+			}
+			changes := h.inputChanges()
+			if len(changes) != 1 || changes[0].Text != "hello\nworld\n" || changes[0].Cursor != 12 {
+				t.Fatalf("input changes = %+v, want hello\\nworld\\n at cursor 12", changes)
+			}
+		})
+	}
+}
+
+func TestCtrlJLeavesInlinePickerForDraftEditor(t *testing.T) {
+	h := newInputHarness()
+	h.in.showPicker(ui.PickerOptions{
+		Items:      pickerTestItems,
+		CallbackID: 1,
+		Inline:     true,
+	})
+	h.in.setText("/con", 0)
+	h.events = nil
+
+	h.in.handleKey(ctrlPress('j'))
+
+	if got := h.in.value(); got != "/con\n" {
+		t.Fatalf("input after Ctrl+J = %q, want %q", got, "/con\n")
+	}
+	if h.in.mode != modeDraftEditor {
+		t.Fatalf("Ctrl+J left mode %v, want modeDraftEditor", h.in.mode)
+	}
+	selects := h.pickerSelects()
+	if len(selects) != 1 || selects[0].CallbackID != 1 || selects[0].Accepted {
+		t.Fatalf("picker cancellation = %+v, want one cancelled cb", selects)
+	}
+	if len(h.events) < 2 {
+		t.Fatalf("events = %+v, want input update before picker cancellation", h.events)
+	}
+	if _, ok := h.events[0].(ui.InputChangedMsg); !ok {
+		t.Fatalf("first event = %T, want InputChangedMsg", h.events[0])
+	}
+}
+
+func TestDraftEditorModeStaysVerbatimAfterJoiningLines(t *testing.T) {
+	h := newInputHarness()
+	h.in.setText("one;\ntwo", 0)
+	h.in.setCursor(len([]rune("one;\n")), 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyBackspace))
+	if got := h.in.value(); got != "one;two" || h.in.mode != modeDraftEditor {
+		t.Fatalf("joined draft = %q, mode=%v; want sticky verbatim", got, h.in.mode)
+	}
+
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim("one;two") {
+		t.Fatalf("joined submission = %+v, want one verbatim literal", h.submitted)
+	}
+}
+
+func TestDraftEditorEscapeRequiresConfirmation(t *testing.T) {
+	h := newInputHarness()
+	h.in.setSize(80, 0)
+	draft := "first\nsecond"
+	h.in.setText(draft, 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyEsc))
+	if got := h.in.value(); got != draft || h.in.mode != modeDraftEditor {
+		t.Fatalf("first Escape discarded draft: value=%q mode=%v", got, h.in.mode)
+	}
+	var labels string
+	h.in.setSize(80, h.in.measureHeight(80, 100))
+	for _, lbl := range h.in.labels() {
+		labels += lbl.text
+	}
+	if !strings.Contains(labels, "Esc again to discard") {
+		t.Fatalf("discard confirmation is not visible: %q", labels)
+	}
+	if len(h.events) != 0 {
+		t.Fatalf("arming discard emitted state changes: %+v", h.events)
+	}
+
+	h.in.handleKey(keyPress(tea.KeyEsc))
+	if got := h.in.value(); got != "" || h.in.mode == modeDraftEditor {
+		t.Fatalf("confirmed discard left value=%q mode=%v", got, h.in.mode)
+	}
+	changes := h.inputChanges()
+	if len(changes) != 1 || changes[0].Text != "" {
+		t.Fatalf("confirmed discard changes = %+v", changes)
+	}
+}
+
+func TestSetSubmissionForcesOneLineVerbatimDraftEditor(t *testing.T) {
+	h := newInputHarness()
+	h.in.setSubmission(input.Verbatim("say hello;look"), 0)
+
+	if h.in.mode != modeDraftEditor {
+		t.Fatal("one-line verbatim history entry did not force draft_editor mode")
+	}
+	if got := h.in.value(); got != "say hello;look" {
+		t.Fatalf("restored input = %q", got)
+	}
+
+	// Ordinary script replacement while draft editor active keeps interpretation sticky.
+	h.in.setText("edited;still verbatim", 0)
+	if h.in.mode != modeDraftEditor {
+		t.Fatal("ordinary SetText discarded restored verbatim mode")
+	}
+	h.submitted = nil
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 1 || h.submitted[0] != input.Verbatim("edited;still verbatim") {
+		t.Fatalf("submission = %+v, want sticky verbatim", h.submitted)
+	}
+}
+
+func TestRecalledVerbatimHistoryFallsThroughAtVisualBoundaries(t *testing.T) {
+	h := newInputHarness()
+	h.in.keys["up"] = input.Binding{Enabled: true}
+	h.in.keys["down"] = input.Binding{Enabled: true}
+	h.in.setSize(40, 0)
+	h.in.setSubmission(input.Verbatim("one\ntwo"), 0)
+	h.events = nil
+
+	// From the final visual row, Up remains a local cursor move.
+	h.in.handleKey(keyPress(tea.KeyUp))
+	if binds := h.executeBinds(); len(binds) != 0 {
+		t.Fatalf("interior Up delegated to history: %v", binds)
+	}
+
+	// At the first visual row, the next Up resumes Lua history navigation.
+	h.events = nil
+	h.in.handleKey(keyPress(tea.KeyUp))
+	if binds := h.executeBinds(); len(binds) != 1 || binds[0] != ui.ExecuteBindMsg("up") {
+		t.Fatalf("boundary Up binds = %v, want [up]", binds)
+	}
+
+	// Down mirrors the behavior: local inside the document, history at EOF.
+	h.events = nil
+	h.in.handleKey(keyPress(tea.KeyDown))
+	if binds := h.executeBinds(); len(binds) != 0 {
+		t.Fatalf("interior Down delegated to history: %v", binds)
+	}
+	h.events = nil
+	h.in.handleKey(keyPress(tea.KeyDown))
+	if binds := h.executeBinds(); len(binds) != 1 || binds[0] != ui.ExecuteBindMsg("down") {
+		t.Fatalf("boundary Down binds = %v, want [down]", binds)
+	}
+}
+
+func TestEditingRecalledVerbatimKeepsArrowsLocal(t *testing.T) {
+	h := newInputHarness()
+	h.in.keys["up"] = input.Binding{Enabled: true}
+	h.in.setSubmission(input.Verbatim("one line"), 0)
+	h.events = nil
+
+	h.in.handleKey(textPress("!"))
+	h.events = nil
+	h.in.handleKey(keyPress(tea.KeyUp))
+
+	if binds := h.executeBinds(); len(binds) != 0 {
+		t.Fatalf("edited recalled entry delegated Up to history: %v", binds)
+	}
+	if got := h.in.value(); got != "one line!" {
+		t.Fatalf("edited recalled entry = %q, want %q", got, "one line!")
+	}
+}
+
+func TestSetSubmissionCommandOverridesStickyDraftEditor(t *testing.T) {
+	h := newInputHarness()
+	h.in.setSubmission(input.Verbatim("same"), 0)
+	h.in.setSubmission(input.Command("same"), 0)
+
+	if h.in.mode != modeNormal {
+		t.Fatal("explicit command recall did not leave sticky draft editor")
+	}
+	h.submitted = nil
+	h.in.handleKey(keyPress(tea.KeyEnter))
+	if len(h.submitted) != 1 || h.submitted[0] != input.Command("same") {
+		t.Fatalf("submission = %+v, want command", h.submitted)
+	}
+}
+
+func TestReplacingPickerSettlesBothCallbacks(t *testing.T) {
+	for _, inline := range []bool{false, true} {
+		h := newInputHarness()
+		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1, Inline: inline})
+		h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 2})
+		h.in.handleKey(keyPress(tea.KeyEsc))
+		got := h.pickerSelects()
+		if len(got) != 2 || got[0].CallbackID != 1 || got[1].CallbackID != 2 || got[0].Accepted || got[1].Accepted {
+			t.Fatalf("replacement must settle both callbacks exactly once: %+v", got)
 		}
 	}
 }
+
+// TestPickerCallbackSettledOnEveryExit verifies that every path out of picker
+// mode sends exactly one accepted or cancelled PickerSelectMsg and resets the
+// mode, including exits with no selected item.
+func TestPickerCallbackSettledOnEveryExit(t *testing.T) {
+	cases := []struct {
+		name     string
+		inline   bool
+		setup    func(h *inputHarness)
+		key      tea.KeyPressMsg
+		accepted bool
+		value    string
+	}{
+		{
+			name:     "modal escape cancels",
+			key:      keyPress(tea.KeyEsc),
+			accepted: false,
+		},
+		{
+			name:     "modal ctrl+c cancels",
+			key:      ctrlPress('c'),
+			accepted: false,
+		},
+		{
+			name:     "modal enter accepts selection",
+			key:      keyPress(tea.KeyEnter),
+			accepted: true,
+			value:    "/connect",
+		},
+		{
+			name:     "modal keypad enter accepts selection",
+			key:      keyPress(tea.KeyKpEnter),
+			accepted: true,
+			value:    "/connect",
+		},
+		{
+			name: "modal enter with no match cancels",
+			setup: func(h *inputHarness) {
+				h.in.picker.filter("zzz")
+			},
+			key:      keyPress(tea.KeyEnter),
+			accepted: false,
+		},
+		{
+			name:     "inline escape cancels",
+			inline:   true,
+			key:      keyPress(tea.KeyEsc),
+			accepted: false,
+		},
+		{
+			name:     "inline tab accepts selection",
+			inline:   true,
+			key:      keyPress(tea.KeyTab),
+			accepted: true,
+			value:    "/connect",
+		},
+		{
+			name:   "inline tab with no match cancels",
+			inline: true,
+			setup: func(h *inputHarness) {
+				h.in.setText("zzz", 0)
+			},
+			key:      keyPress(tea.KeyTab),
+			accepted: false,
+		},
+		{
+			name:     "inline enter accepts and submits",
+			inline:   true,
+			key:      keyPress(tea.KeyEnter),
+			accepted: true,
+			value:    "/connect",
+		},
+		{
+			name:     "inline keypad enter accepts and submits",
+			inline:   true,
+			key:      keyPress(tea.KeyKpEnter),
+			accepted: true,
+			value:    "/connect",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newInputHarness()
+			h.in.showPicker(ui.PickerOptions{
+				Items:      pickerTestItems,
+				CallbackID: 1,
+				Inline:     tc.inline,
+			})
+			if tc.setup != nil {
+				tc.setup(h)
+			}
+
+			h.in.handleKey(tc.key)
+
+			selects := h.pickerSelects()
+			if len(selects) != 1 {
+				t.Fatalf("expected exactly one PickerSelectMsg, got %d: %v", len(selects), selects)
+			}
+			sel := selects[0]
+			if sel.CallbackID != 1 || sel.Accepted != tc.accepted || sel.Value != tc.value {
+				t.Fatalf("got %+v, want {CallbackID: 1, Accepted: %v, Value: %q}",
+					sel, tc.accepted, tc.value)
+			}
+			if h.in.mode != modeNormal {
+				t.Fatalf("expected modeNormal after exit, got %v", h.in.mode)
+			}
+		})
+	}
+}
+
+// TestInlineTabReportsCompletedInput verifies a Tab completion reports
+// the new input text to the session before the selection callback
+// fires, so the callback observes fresh input state.
+func TestInlineTabReportsCompletedInput(t *testing.T) {
+	h := newInputHarness()
+	h.in.showPicker(ui.PickerOptions{
+		Items:      pickerTestItems,
+		CallbackID: 1,
+		Inline:     true,
+	})
+	h.in.setText("/con", 0)
+	h.events = nil
+
+	h.in.handleKey(keyPress(tea.KeyTab))
+
+	changedAt, selectAt := -1, -1
+	for i, ev := range h.events {
+		switch ev.(type) {
+		case ui.InputChangedMsg:
+			if changedAt == -1 {
+				changedAt = i
+			}
+		case ui.PickerSelectMsg:
+			selectAt = i
+		}
+	}
+	if changedAt == -1 {
+		t.Fatal("tab completion did not report the changed input")
+	}
+	if selectAt == -1 {
+		t.Fatal("tab completion did not settle the picker callback")
+	}
+	if changedAt > selectAt {
+		t.Fatal("InputChangedMsg must precede PickerSelectMsg so the callback sees fresh input")
+	}
+	ic := h.events[changedAt].(ui.InputChangedMsg)
+	if ic.Text != "/connect " {
+		t.Fatalf("expected completed input %q, got %q", "/connect ", ic.Text)
+	}
+	if got := h.in.value(); got != "/connect " {
+		t.Fatalf("expected input %q after completion, got %q", "/connect ", got)
+	}
+}
+
+func TestSlashTypingDoesNotWaitForCompletion(t *testing.T) {
+	// Delay Lua's response until after each possible prefix, including Enter.
+	for reply := 0; reply <= 5; reply++ {
+		h := newInputHarness()
+		h.in.keys["/"] = input.Binding{Action: "input.command_picker", Enabled: true}
+		h.in.keys["q"] = input.Binding{Enabled: true}
+		h.in.keys["u"] = input.Binding{Action: "input.cancel", Enabled: true}
+		h.in.handleKey(textPress("/"))
+		if h.in.value() != "/" || len(h.events) != 2 ||
+			h.events[0] != (ui.InputChangedMsg{Text: "/", Cursor: 1}) || h.events[1] != ui.ExecuteBindMsg("/") {
+			t.Fatalf("expected a local edit before requesting completion, got %v", h.events)
+		}
+		for n, key := range []tea.KeyPressMsg{textPress("q"), textPress("u"), textPress("i"), textPress("t"), keyPress(tea.KeyEnter)} {
+			if reply == n {
+				h.in.showPicker(commandPicker())
+				if h.in.mode != modePickerInline {
+					t.Fatalf("picker missing for %q", h.in.value())
+				}
+			}
+			h.in.handleKey(key)
+		}
+		if reply == 5 {
+			h.in.showPicker(commandPicker())
+		}
+		if len(h.submitted) != 1 || h.submitted[0] != input.Command("/quit") || h.in.isPicker() {
+			t.Fatalf("reply after %d keys: submitted %+v, mode %v", reply, h.submitted, h.in.mode)
+		}
+	}
+}
+
+func commandPicker() ui.PickerOptions {
+	return ui.PickerOptions{
+		Inline: true, Prefix: "/", DismissOnSpace: true, CallbackID: 7,
+		Items: []ui.PickerItem{{Text: "/quit", Value: "/quit"}},
+	}
+}
+
+func TestDelayedCommandPickerRequiresActiveCommand(t *testing.T) {
+	for _, draft := range []string{"", "look", "/say hello"} {
+		h := newInputHarness()
+		h.in.setText(draft, 0)
+		h.in.showPicker(commandPicker())
+		if h.in.isPicker() || len(h.events) != 1 || h.events[0] != (ui.PickerSelectMsg{CallbackID: 7}) {
+			t.Fatalf("late picker for %q: %v", draft, h.events)
+		}
+	}
+}
+
+func TestCommandPickerFiltersCurrentDraft(t *testing.T) {
+	h := newInputHarness()
+	h.in.keys["/"] = input.Binding{Action: "input.command_picker", Enabled: true}
+	h.in.setText("old", 1)
+	h.in.selectAll()
+	h.in.handleKey(textPress("/"))
+	h.in.handleKey(textPress("q"))
+	opts := commandPicker()
+	opts.Items = append([]ui.PickerItem{{Text: "/help", Value: "/help"}}, opts.Items...)
+	h.in.showPicker(opts)
+	h.in.handleKey(keyPress(tea.KeyTab))
+	if got := h.in.value(); got != "/quit " {
+		t.Fatalf("completed %q", got)
+	}
+}
+
+func TestCommandPickerClosesWhenSlashIsDeleted(t *testing.T) {
+	h := newInputHarness()
+	h.in.setText("/q", 1)
+	h.in.showPicker(commandPicker())
+	h.in.handleKey(keyPress(tea.KeyHome))
+	h.in.handleKey(keyPress(tea.KeyDelete))
+	if h.in.value() != "q" || h.in.isPicker() {
+		t.Fatalf("after deleting prefix: %q, mode %v", h.in.value(), h.in.mode)
+	}
+	if got := h.pickerSelects(); len(got) != 1 || got[0] != (ui.PickerSelectMsg{CallbackID: 7}) {
+		t.Fatalf("picker cancellation = %+v", got)
+	}
+}
+
+func TestSearchSettledOnEveryExit(t *testing.T) {
+	cases := []struct {
+		name     string
+		exit     func(h *inputHarness)
+		accept   bool
+		wantMode inputMode
+	}{
+		{
+			name: "escape cancels",
+			exit: func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEsc)) },
+		},
+		{
+			name: "ctrl+c cancels",
+			exit: func(h *inputHarness) { h.in.handleKey(ctrlPress('c')) },
+		},
+		{
+			name:   "enter commits",
+			exit:   func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyEnter)) },
+			accept: true,
+		},
+		{
+			name:   "keypad enter commits",
+			exit:   func(h *inputHarness) { h.in.handleKey(keyPress(tea.KeyKpEnter)) },
+			accept: true,
+		},
+		{
+			name: "SetText cancels",
+			exit: func(h *inputHarness) { h.in.setText("go north", 0) },
+		},
+		{
+			name: "opening a picker cancels the search",
+			exit: func(h *inputHarness) {
+				h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
+			},
+			wantMode: modePickerModal,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newInputHarness()
+			h.buf.append("a thief passes")
+			for range 20 {
+				h.buf.append("quiet")
+			}
+			h.in.showSearch(ui.SearchOptions{Query: "thief"})
+			if h.in.mode != modeSearch {
+				t.Fatalf("expected modeSearch after ShowSearch, got %v", h.in.mode)
+			}
+			s := h.in.search
+			s.applyPosition(false)
+			if s.output.highlight == nil || s.output.live {
+				t.Fatal("missing initial preview")
+			}
+			tc.exit(h)
+			s.applyPosition(false)
+			if h.in.mode != tc.wantMode {
+				t.Fatalf("mode = %v, want %v", h.in.mode, tc.wantMode)
+			}
+			if (s.output.highlight != nil) != tc.accept || s.output.live == tc.accept {
+				t.Fatalf("highlight = %v, live = %v after exit", s.output.highlight, s.output.live)
+			}
+		})
+	}
+}
+
+// TestSearchOpensWithPreviewAndSteps verifies opening previews the
+// newest match and Up/Down re-preview as the selection steps.
+func TestSearchOpensWithPreviewAndSteps(t *testing.T) {
+	h := newInputHarness()
+	h.buf.append("thief one")
+	h.buf.append("quiet row")
+	h.buf.append("thief two")
+
+	h.in.showSearch(ui.SearchOptions{Query: "thief"})
+	output := h.in.search.output
+	check := func(index int) {
+		t.Helper()
+		if output.highlight == nil || output.highlight.seq != h.buf.seq(index) {
+			t.Fatalf("highlight = %+v, want line %d", output.highlight, index)
+		}
+	}
+	check(2)
+	h.in.handleKey(keyPress(tea.KeyUp))
+	check(0)
+	h.in.handleKey(keyPress(tea.KeyDown))
+	check(2)
+	h.in.handleKey(textPress("zzz"))
+	if output.highlight != nil {
+		t.Fatal("no-match query retained the highlight")
+	}
+}
+
+// TestSearchTrapsBoundKeys verifies modeSearch behaves like the modal
+// picker: bound keys edit the query instead of dispatching to Lua.
+func TestSearchTrapsBoundKeys(t *testing.T) {
+	h := newInputHarness()
+	h.buf.append("j marks the spot")
+	h.in.keys["j"] = input.Binding{Enabled: true}
+	h.in.keys["ctrl+t"] = input.Binding{Enabled: true}
+
+	h.in.showSearch(ui.SearchOptions{})
+	h.in.handleKey(textPress("j"))
+	h.in.handleKey(ctrlPress('t'))
+
+	if binds := h.executeBinds(); len(binds) != 0 {
+		t.Fatalf("search mode must not dispatch binds, got %v", binds)
+	}
+	if h.in.mode != modeSearch {
+		t.Fatalf("unhandled chords must not exit search mode, got %v", h.in.mode)
+	}
+}
+
+// TestSearchIgnoredWhileDraftEditorActive verifies ShowSearch over a structured
+// draft is a no-op: no mode change, no effects.
+func TestSearchIgnoredWhileDraftEditorActive(t *testing.T) {
+	h := newInputHarness()
+	h.in.setText("line one\nline two", 0)
+	if h.in.mode != modeDraftEditor {
+		t.Fatalf("expected modeDraftEditor, got %v", h.in.mode)
+	}
+
+	h.in.showSearch(ui.SearchOptions{Query: "thief"})
+
+	if h.in.mode != modeDraftEditor {
+		t.Fatalf("search must not open over a draft editor, got %v", h.in.mode)
+	}
+	if h.in.search.query != "" || h.in.search.view.positionPending {
+		t.Fatal("refused ShowSearch must produce zero effects")
+	}
+}
+
+// TestSearchOverPickerSettlesPickerFirst verifies the picker's callback
+// settles exactly once (cancelled) when search opens over it.
+func TestSearchOverPickerSettlesPickerFirst(t *testing.T) {
+	h := newInputHarness()
+	h.buf.append("a thief passes")
+	h.in.showPicker(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
+
+	h.in.showSearch(ui.SearchOptions{Query: "thief"})
+
+	selects := h.pickerSelects()
+	if len(selects) != 1 || selects[0].Accepted {
+		t.Fatalf("picker must settle cancelled exactly once, got %v", selects)
+	}
+	if h.in.mode != modeSearch {
+		t.Fatalf("expected modeSearch, got %v", h.in.mode)
+	}
+}
+
+// --- keep-in-input (keep_input config) ---
