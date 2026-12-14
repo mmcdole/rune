@@ -35,6 +35,7 @@ var (
 	ErrSocketInUse    = errors.New("control socket is already in use")
 	ErrUnsupported    = errors.New("control socket is only supported on Unix systems")
 	ErrSessionClosed  = errors.New("session closed")
+	ErrSlowConsumer   = errors.New("output stream fell behind and missed entries")
 )
 
 // Status is returned by GET /status.

@@ -59,7 +59,8 @@ func (c *Client) Output(ctx context.Context, q OutputQuery) ([]Entry, error) {
 
 // Follow streams buffered and live entries via GET /output?follow=1, invoking
 // onEntry for each decoded NDJSON line until the server closes the stream,
-// ctx is cancelled, or onEntry returns a non-nil error.
+// ctx is cancelled, or onEntry returns a non-nil error. It returns
+// ErrSlowConsumer if the server dropped entries for this subscriber.
 func (c *Client) Follow(ctx context.Context, q OutputQuery, onEntry func(Entry) error) error {
 	if c.unsupported {
 		return ErrUnsupported
@@ -81,10 +82,11 @@ func (c *Client) Follow(ctx context.Context, q OutputQuery, onEntry func(Entry) 
 	dec := json.NewDecoder(resp.Body)
 	for {
 		var entry Entry
-		if err := dec.Decode(&entry); err != nil {
-			if err == io.EOF {
-				return nil
-			}
+		err := dec.Decode(&entry)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -94,6 +96,10 @@ func (c *Client) Follow(ctx context.Context, q OutputQuery, onEntry func(Entry) 
 			return err
 		}
 	}
+	if resp.Trailer.Get(outputErrorTrailer) == kindOverflow {
+		return ErrSlowConsumer
+	}
+	return nil
 }
 
 func (c *Client) doJSON(ctx context.Context, method, rawURL string, body, dst any) error {
