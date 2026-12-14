@@ -74,7 +74,7 @@ func (s *Session) send(data string) error {
 		return err
 	}
 	if state := s.activeBatch; state != nil && state.connectionID == s.connectionID {
-		state.partialFinishPending = true
+		state.finishAfterSend = true
 	} else {
 		s.finishPartialLine()
 	}

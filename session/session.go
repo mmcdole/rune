@@ -66,7 +66,7 @@ type Session struct {
 	protocol     *network.Protocol
 	partialLine  partialLineBuffer
 	prompt       promptOverlay
-	activeBatch  *eventBatchState // lets reentrant sends wait for the final prompt rewrite
+	activeBatch  *inboundBatch // lets reentrant sends wait for the final prompt rewrite
 
 	draft   draftState
 	history []input.Submission
