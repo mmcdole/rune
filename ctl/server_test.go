@@ -394,6 +394,65 @@ func TestServerOutputSinceZeroReturnsAllBuffered(t *testing.T) {
 	}
 }
 
+func TestFollowLargeEntry(t *testing.T) {
+	backend := newFakeBackend("large", false)
+	line := strings.Repeat("x", 600*1024)
+	want := backend.appendLine(line, line)
+	backend.buf.CloseAll() // Replay the backlog, then end the stream.
+
+	srv, err := Listen(shortStateDir(t), "large", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	var got []Entry
+	err = NewClient(srv.path).Follow(t.Context(), OutputQuery{}, func(e Entry) error {
+		got = append(got, e)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Fatal("follow did not preserve the large entry")
+	}
+}
+
+type burstBackend struct{ *fakeBackend }
+
+func (b burstBackend) Follow(ctx context.Context, q OutputQuery) ([]Entry, <-chan Entry, func(), error) {
+	backlog, stream, unsub, err := b.fakeBackend.Follow(ctx, q)
+	// Fill the live queue before the HTTP handler can drain it.
+	b.appendLine("queued", "queued")
+	b.appendLine("missed", "missed")
+	return backlog, stream, unsub, err
+}
+
+func TestFollowReportsSlowReaderAfterQueuedEntries(t *testing.T) {
+	backend := burstBackend{newFakeBackend("burst", false)}
+	backend.buf.setSubscriberBufferSize(1)
+	backend.appendLine("backlog", "backlog")
+
+	srv, err := Listen(shortStateDir(t), "burst", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	var got []Entry
+	err = NewClient(srv.path).Follow(t.Context(), OutputQuery{}, func(e Entry) error {
+		got = append(got, e)
+		return nil
+	})
+	wantSeqs(t, "follow", got, []uint64{1, 2})
+	if !errors.Is(err, ErrSlowConsumer) {
+		t.Fatalf("follow error = %v, want ErrSlowConsumer", err)
+	}
+}
+
 func TestServerReadOnlyRejectsSend(t *testing.T) {
 	stateDir := shortStateDir(t)
 	backend := newFakeBackend("ro", true)

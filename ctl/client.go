@@ -1,7 +1,6 @@
 package ctl
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,13 +12,8 @@ import (
 	"strings"
 )
 
-const (
-	// controlBaseURL is a synthetic host used for HTTP requests sent over a
-	// Unix domain socket transport.
-	controlBaseURL = "http://rune"
-
-	maxStreamLineBytes = 1 << 20 // 1 MiB per NDJSON entry
-)
+// controlBaseURL is the synthetic host for HTTP over a Unix socket.
+const controlBaseURL = "http://rune"
 
 // Client calls a running Rune instance's control socket.
 type Client struct {
@@ -65,7 +59,8 @@ func (c *Client) Output(ctx context.Context, q OutputQuery) ([]Entry, error) {
 
 // Follow streams buffered and live entries via GET /output?follow=1, invoking
 // onEntry for each decoded NDJSON line until the server closes the stream,
-// ctx is cancelled, or onEntry returns a non-nil error.
+// ctx is cancelled, or onEntry returns a non-nil error. It returns
+// ErrSlowConsumer if the server dropped entries for this subscriber.
 func (c *Client) Follow(ctx context.Context, q OutputQuery, onEntry func(Entry) error) error {
 	if c.unsupported {
 		return ErrUnsupported
@@ -84,26 +79,25 @@ func (c *Client) Follow(ctx context.Context, q OutputQuery, onEntry func(Entry) 
 		return decodeAPIError(resp)
 	}
 
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxStreamLineBytes)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
+	dec := json.NewDecoder(resp.Body)
+	for {
 		var entry Entry
-		if err := json.Unmarshal(line, &entry); err != nil {
+		err := dec.Decode(&entry)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return fmt.Errorf("decode output entry: %w", err)
 		}
 		if err := onEntry(entry); err != nil {
 			return err
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+	if resp.Trailer.Get(outputErrorTrailer) == kindOverflow {
+		return ErrSlowConsumer
 	}
 	return nil
 }

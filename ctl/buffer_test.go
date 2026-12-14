@@ -91,13 +91,13 @@ func TestOutputBufferSubscribeFanOutAndSlowEviction(t *testing.T) {
 		t.Fatalf("subscriberCount after slow eviction = %d, want 1", buf.subscriberCount())
 	}
 
-	// slowCh received the first 2 buffered entries and was then closed.
-	var slowGot []uint64
-	for e := range slowCh {
-		slowGot = append(slowGot, e.Seq)
+	// A slow reader gets its queued rows, then an overflow notice.
+	wantSeqs(t, "slow", []Entry{<-slowCh, <-slowCh}, []uint64{2, 3})
+	if e := <-slowCh; e.Kind != kindOverflow {
+		t.Fatalf("expected overflow notice, got %+v", e)
 	}
-	if len(slowGot) != 2 || slowGot[0] != 2 || slowGot[1] != 3 {
-		t.Fatalf("slowCh drained seqs = %v, want [2 3]", slowGot)
+	if _, ok := <-slowCh; ok {
+		t.Fatal("slow subscription remained open")
 	}
 
 	// Unsubscribing an already-evicted ID is a safe no-op.

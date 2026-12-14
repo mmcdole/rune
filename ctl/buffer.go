@@ -2,6 +2,9 @@ package ctl
 
 import "time"
 
+// kindOverflow ends a slow subscription. It never enters transcript history.
+const kindOverflow = "overflow"
+
 // OutputBuffer is a bounded in-memory ring buffer of session output entries
 // with monotonic sequence numbers and non-blocking subscriber fan-out.
 //
@@ -104,12 +107,13 @@ func (b *OutputBuffer) CommitPartial(ts time.Time) {
 
 func (b *OutputBuffer) publish(entry Entry) {
 	for id, ch := range b.subs {
-		select {
-		case ch <- entry:
-		default:
-			close(ch)
-			delete(b.subs, id)
+		// Only the event loop sends. Reserve the last slot for the overflow notice.
+		if len(ch) == cap(ch)-1 {
+			ch <- Entry{Kind: kindOverflow}
+			b.Unsubscribe(id)
+			continue
 		}
+		ch <- entry
 	}
 }
 
@@ -155,9 +159,10 @@ func (b *OutputBuffer) history(q OutputQuery) []Entry {
 
 // Subscribe atomically snapshots matching backlog entries and registers a live
 // subscriber channel for subsequent transcript rows and partial updates.
+// A full queue ends the stream with an overflow notice after the queued rows.
 func (b *OutputBuffer) Subscribe(q OutputQuery) ([]Entry, uint64, <-chan Entry) {
 	backlog := b.Query(q)
-	ch := make(chan Entry, b.subBufSize)
+	ch := make(chan Entry, b.subBufSize+1)
 	if b.closed {
 		close(ch)
 		return backlog, 0, ch
