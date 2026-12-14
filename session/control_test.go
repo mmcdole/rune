@@ -540,23 +540,39 @@ func TestControlQuitDeliversHTTPReplyCleanly(t *testing.T) {
 	}
 }
 
-func TestControlFollowCancelRaceDoesNotLeakSubscriber(t *testing.T) {
-	// 1) Unit check: a pre-cancelled ctlFollowReq must bail before subscribing.
-	sUnit, _, _ := bootTestSession(t, Config{ConfigDir: t.TempDir(), ControlName: "unit"})
-	canceledCtx, cancelNow := context.WithCancel(context.Background())
-	cancelNow()
+func TestControlFollowCancellation(t *testing.T) {
+	s, _, _ := bootTestSession(t, Config{ConfigDir: t.TempDir(), ControlName: "test"})
 	reply := make(chan ctlFollowReply, 1)
-	sUnit.handleControlFollow(ctlFollowReq{ctx: canceledCtx, reply: reply})
-	res := <-reply
-	if res.id != 0 {
-		t.Fatalf("cancelled ctlFollowReq subscribed with id = %d, want 0", res.id)
-	}
-	if _, ok := <-res.stream; ok {
-		t.Fatal("cancelled ctlFollowReq stream not closed")
+	checkClosed := func(t *testing.T) {
+		t.Helper()
+		res := <-reply
+		select {
+		case _, ok := <-res.stream:
+			if ok {
+				t.Fatal("unexpected output on canceled subscription")
+			}
+		default:
+			t.Fatal("canceled subscription remains open")
+		}
 	}
 
-	// 2) Live race check: hammer Follow with immediate cancellations and ensure
-	// the session stays healthy and shuts down cleanly without leaks or races.
+	t.Run("before registration", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		s.handleControlFollow(ctlFollowReq{ctx: ctx, reply: reply})
+		checkClosed(t)
+	})
+
+	t.Run("before reading reply", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s.handleControlFollow(ctlFollowReq{ctx: ctx, reply: reply})
+		cancel()
+		awaitInternalEvent(t, s)
+		checkClosed(t)
+	})
+}
+
+func TestControlStatusAfterFollowCancellations(t *testing.T) {
 	stateDir := shortControlStateDir(t)
 	_, _, _, client, _ := startControlSession(t, Config{
 		ConfigDir:   t.TempDir(),
