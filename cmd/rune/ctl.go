@@ -29,11 +29,7 @@ func (e usageError) Unwrap() error { return e.err }
 
 func runCtl(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ignoreSIGPIPE()
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-
-	return runCtlContext(ctx, args, stdin, stdout, stderr)
+	return runCtlContext(context.Background(), args, stdin, stdout, stderr)
 }
 
 func runCtlContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -340,6 +336,10 @@ func runCtlTail(ctx context.Context, sessionName, stateDir string, args []string
 		return nil
 	}
 
+	// Only follow mode treats an interrupt as a clean end of the stream.
+	// Other commands need the default signal behavior while blocked on I/O.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	err = client.Follow(ctx, q, writeEntry)
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return nil
