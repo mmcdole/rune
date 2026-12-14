@@ -43,13 +43,9 @@ local lines, prompts, gmcp_count, bar_passes = 0, 0, 0, 0
 local by_key = {}
 local cache = setmetatable({}, { __mode = "k" })
 
--- Parallel nesting stack avoids allocating a frame table per callback.
+-- Reuse one frame per nesting level.
+local stack = {}
 local depth = 0
-local stack_child = {}
-local stack_child_calls = {}
-local stack_incl = {}
-local stack_bucket = {}
-local stack_gen = {}
 
 local CAL_BATCHES = 20
 local CAL_CALLS = 50
@@ -64,22 +60,20 @@ local function clear_counters()
     cache = setmetatable({}, { __mode = "k" })
 end
 
--- Watchdog aborts unwind past timed_guarded_call; reset the nesting stack and
--- active recursion counts so subsequent calls stay consistent.
-rune._on_watchdog_reset(function()
-    for i = 1, depth do
-        local b = stack_bucket[i]
-        if b then
-            b.active_depth = 0
+-- A caught error can skip nested returns. Release every skipped frame too.
+local function unwind(to)
+    while depth > to do
+        local frame = stack[depth]
+        local bucket = frame.bucket
+        if bucket and bucket.active_depth > 0 then
+            bucket.active_depth = bucket.active_depth - 1
         end
-        stack_child[i] = nil
-        stack_child_calls[i] = nil
-        stack_incl[i] = nil
-        stack_bucket[i] = nil
-        stack_gen[i] = nil
+        frame.bucket = nil
+        depth = depth - 1
     end
-    depth = 0
-end)
+end
+
+rune._on_watchdog_reset(function() unwind(0) end)
 
 local function fn_location(fn, fallback)
     local getinfo = debug and debug.getinfo
@@ -195,14 +189,19 @@ end
 local function timed_guarded_call(label, data, fn, ...)
     local my_gen = gen
     local b = bucket_for(label, data, fn)
-    b.active_depth = b.active_depth + 1
     local d = depth + 1
+    local frame = stack[d]
+    if not frame then
+        frame = {}
+        stack[d] = frame
+    end
+    frame.bucket = b
+    frame.gen = my_gen
+    frame.child_time = 0
+    frame.child_calls = 0
+    frame.inclusive = 0
     depth = d
-    stack_bucket[d] = b
-    stack_child[d] = 0
-    stack_child_calls[d] = 0
-    stack_incl[d] = 0
-    stack_gen[d] = my_gen
+    b.active_depth = b.active_depth + 1
     local t0 = clock()
 
     local ok, result = orig_guarded_call(label, data, fn, ...)
@@ -211,38 +210,14 @@ local function timed_guarded_call(label, data, fn, ...)
     if dt < 0 then
         dt = 0
     end
-    if depth > d then
-        for i = d + 1, depth do
-            local leaked = stack_bucket[i]
-            if leaked and leaked.active_depth > 0 then
-                leaked.active_depth = leaked.active_depth - 1
-            end
-            stack_child[i] = nil
-            stack_child_calls[i] = nil
-            stack_incl[i] = nil
-            stack_bucket[i] = nil
-            stack_gen[i] = nil
-        end
-    end
-    local child = stack_child[d] or 0
-    local child_calls = stack_child_calls[d] or 0
-    local child_incl = stack_incl[d] or 0
-    stack_child[d] = nil
-    stack_child_calls[d] = nil
-    stack_incl[d] = nil
-    stack_bucket[d] = nil
-    stack_gen[d] = nil
-    depth = d - 1
-    if b.active_depth > 0 then
-        b.active_depth = b.active_depth - 1
-    end
+    unwind(d - 1)
 
     if running and my_gen == gen then
-        local self_dt = dt - child - child_calls * overhead
+        local self_dt = dt - frame.child_time - frame.child_calls * overhead
         if self_dt < 0 then
             self_dt = 0
         end
-        local incl_dt = self_dt + child_incl
+        local incl_dt = self_dt + frame.inclusive
         b.calls = b.calls + 1
         b.self_time = b.self_time + self_dt
         if b.active_depth == 0 then
@@ -251,10 +226,11 @@ local function timed_guarded_call(label, data, fn, ...)
         if self_dt > b.max_time then
             b.max_time = self_dt
         end
-        if d > 1 and stack_gen[d - 1] == my_gen then
-            stack_child[d - 1] = stack_child[d - 1] + dt
-            stack_child_calls[d - 1] = stack_child_calls[d - 1] + 1
-            stack_incl[d - 1] = stack_incl[d - 1] + incl_dt
+        local parent = stack[d - 1]
+        if parent and parent.gen == my_gen then
+            parent.child_time = parent.child_time + dt
+            parent.child_calls = parent.child_calls + 1
+            parent.inclusive = parent.inclusive + incl_dt
         end
     end
 
