@@ -38,7 +38,7 @@ func TestHTTPRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	awaitInternalEvent(t, s)
+	awaitSessionEvent(t, s)
 
 	assertSessionLua(t, s.engine, `
 		local status, body, err = rune.session.get("status"), rune.session.get("body"), rune.session.get("err")
@@ -75,7 +75,7 @@ func TestHTTPWithoutCallbackSkipsDelivery(t *testing.T) {
 		t.Fatal("POST did not reach the server")
 	}
 	select {
-	case event := <-s.internalEvents:
+	case event := <-s.sessionEvents:
 		t.Fatalf("unexpected completion without a callback: %T", event)
 	default:
 	}
@@ -93,7 +93,7 @@ func TestHTTPRequestFailureReachesCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	awaitInternalEvent(t, s)
+	awaitSessionEvent(t, s)
 
 	assertSessionLua(t, s.engine, `
 		local err = rune.session.get("err")
@@ -119,7 +119,7 @@ func TestHTTPStatusCodesAreNotErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	awaitInternalEvent(t, s)
+	awaitSessionEvent(t, s)
 
 	assertSessionLua(t, s.engine, `
 		local status, err = rune.session.get("status"), rune.session.get("err")
@@ -158,14 +158,14 @@ func TestHTTPResultFromBeforeReloadCannotClaimNewCallback(t *testing.T) {
 
 	// Callback ids never repeat across /reload, so the old VM's late result
 	// matches nothing in the new VM.
-	awaitInternalEvent(t, s)
+	awaitSessionEvent(t, s)
 	assertSessionLua(t, s.engine, `
 		local result = rune.session.get("http_result")
 		assert(result == nil, "result from before reload invoked the new callback: " .. tostring(result))
 	`)
 
 	close(release)
-	awaitInternalEvent(t, s)
+	awaitSessionEvent(t, s)
 	assertSessionLua(t, s.engine, `
 		local result = rune.session.get("http_result")
 		assert(result == "new response", "current HTTP result = " .. tostring(result))

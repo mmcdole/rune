@@ -14,15 +14,14 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-// Control socket internal events. HTTP handler goroutines post these typed
-// requests onto Session.internalEvents and await the buffered reply channel so
-// all Session and Lua state reads/mutations stay serialized on the event loop.
+// Control socket handlers queue requests on the session loop and wait
+// for a buffered reply. Only the loop accesses session and Lua state.
 
 type ctlStatusReq struct {
 	reply chan ctl.Status
 }
 
-func (ctlStatusReq) isInternalEvent() {}
+func (ctlStatusReq) sessionEvent() {}
 
 type ctlSendReply struct {
 	resp ctl.SendResponse
@@ -34,14 +33,14 @@ type ctlSendReq struct {
 	reply chan ctlSendReply
 }
 
-func (ctlSendReq) isInternalEvent() {}
+func (ctlSendReq) sessionEvent() {}
 
 type ctlOutputReq struct {
 	query ctl.OutputQuery
 	reply chan []ctl.Entry
 }
 
-func (ctlOutputReq) isInternalEvent() {}
+func (ctlOutputReq) sessionEvent() {}
 
 type ctlFollowReply struct {
 	backlog []ctl.Entry
@@ -55,13 +54,13 @@ type ctlFollowReq struct {
 	reply chan ctlFollowReply
 }
 
-func (ctlFollowReq) isInternalEvent() {}
+func (ctlFollowReq) sessionEvent() {}
 
 type ctlUnsubscribe struct {
 	id uint64
 }
 
-func (ctlUnsubscribe) isInternalEvent() {}
+func (ctlUnsubscribe) sessionEvent() {}
 
 func (s *Session) openControlSocket() error {
 	if s.config.ControlName == "" {
@@ -82,7 +81,7 @@ var _ ctl.Backend = ctlBackend{}
 
 // Once queued, wait for loopDone so /quit can cancel the session and still
 // return its buffered reply before the loop exits.
-func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) internalEvent) (T, chan T, error) {
+func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) sessionEvent) (T, chan T, error) {
 	var zero T
 	if b.s.ctx.Err() != nil {
 		return zero, nil, ctl.ErrSessionClosed
@@ -92,7 +91,7 @@ func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) interna
 	}
 	reply := make(chan T, 1)
 	select {
-	case b.s.internalEvents <- makeReq(reply):
+	case b.s.sessionEvents <- makeReq(reply):
 	case <-b.s.ctx.Done():
 		return zero, nil, ctl.ErrSessionClosed
 	case <-b.s.loopDone:
@@ -117,14 +116,14 @@ func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) interna
 }
 
 func (b ctlBackend) Status(ctx context.Context) (ctl.Status, error) {
-	st, _, err := call(ctx, b, func(ch chan ctl.Status) internalEvent {
+	st, _, err := call(ctx, b, func(ch chan ctl.Status) sessionEvent {
 		return ctlStatusReq{reply: ch}
 	})
 	return st, err
 }
 
 func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResponse, error) {
-	res, _, err := call(ctx, b, func(ch chan ctlSendReply) internalEvent {
+	res, _, err := call(ctx, b, func(ch chan ctlSendReply) sessionEvent {
 		return ctlSendReq{req: req, reply: ch}
 	})
 	if err != nil {
@@ -134,14 +133,14 @@ func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResp
 }
 
 func (b ctlBackend) Output(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, error) {
-	entries, _, err := call(ctx, b, func(ch chan []ctl.Entry) internalEvent {
+	entries, _, err := call(ctx, b, func(ch chan []ctl.Entry) sessionEvent {
 		return ctlOutputReq{query: q, reply: ch}
 	})
 	return entries, err
 }
 
 func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, <-chan ctl.Entry, func(), error) {
-	res, reply, err := call(ctx, b, func(ch chan ctlFollowReply) internalEvent {
+	res, reply, err := call(ctx, b, func(ch chan ctlFollowReply) sessionEvent {
 		return ctlFollowReq{ctx: ctx, query: q, reply: ch}
 	})
 	if err != nil {
@@ -152,7 +151,7 @@ func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry,
 				select {
 				case late := <-reply:
 					if late.id != 0 {
-						b.s.postInternalEvent(ctlUnsubscribe{id: late.id})
+						b.s.postSessionEvent(ctlUnsubscribe{id: late.id})
 					}
 				case <-b.s.ctx.Done():
 				}
@@ -162,7 +161,7 @@ func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry,
 	}
 	unsub := sync.OnceFunc(func() {
 		if res.id != 0 {
-			b.s.postInternalEvent(ctlUnsubscribe{id: res.id})
+			b.s.postSessionEvent(ctlUnsubscribe{id: res.id})
 		}
 	})
 	return res.backlog, res.stream, unsub, nil
