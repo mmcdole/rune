@@ -540,23 +540,39 @@ func TestControlQuitDeliversHTTPReplyCleanly(t *testing.T) {
 	}
 }
 
-func TestControlFollowCancelRaceDoesNotLeakSubscriber(t *testing.T) {
-	// 1) Unit check: a pre-cancelled ctlFollowReq must bail before subscribing.
-	sUnit, _, _ := bootTestSession(t, Config{ConfigDir: t.TempDir(), ControlName: "unit"})
-	canceledCtx, cancelNow := context.WithCancel(context.Background())
-	cancelNow()
+func TestControlFollowCancellation(t *testing.T) {
+	s, _, _ := bootTestSession(t, Config{ConfigDir: t.TempDir(), ControlName: "test"})
 	reply := make(chan ctlFollowReply, 1)
-	sUnit.handleControlFollow(ctlFollowReq{ctx: canceledCtx, reply: reply})
-	res := <-reply
-	if res.id != 0 {
-		t.Fatalf("cancelled ctlFollowReq subscribed with id = %d, want 0", res.id)
-	}
-	if _, ok := <-res.stream; ok {
-		t.Fatal("cancelled ctlFollowReq stream not closed")
+	checkClosed := func(t *testing.T) {
+		t.Helper()
+		res := <-reply
+		select {
+		case _, ok := <-res.stream:
+			if ok {
+				t.Fatal("unexpected output on canceled subscription")
+			}
+		default:
+			t.Fatal("canceled subscription remains open")
+		}
 	}
 
-	// 2) Live race check: hammer Follow with immediate cancellations and ensure
-	// the session stays healthy and shuts down cleanly without leaks or races.
+	t.Run("before registration", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		s.handleControlFollow(ctlFollowReq{ctx: ctx, reply: reply})
+		checkClosed(t)
+	})
+
+	t.Run("before reading reply", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s.handleControlFollow(ctlFollowReq{ctx: ctx, reply: reply})
+		cancel()
+		awaitSessionEvent(t, s)
+		checkClosed(t)
+	})
+}
+
+func TestControlStatusAfterFollowCancellations(t *testing.T) {
 	stateDir := shortControlStateDir(t)
 	_, _, _, client, _ := startControlSession(t, Config{
 		ConfigDir:   t.TempDir(),
@@ -627,6 +643,57 @@ func TestControlDuplicateLiveNameFailsBeforeUI(t *testing.T) {
 	}
 }
 
+func TestControlSendCanceledWhileQueued(t *testing.T) {
+	s, net, display := newTestSession(t)
+	net.connected = true
+	s.publishConnection(true, "mud.example:4000")
+	backend := ctlBackend{s}
+	for _, raw := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := backend.Send(ctx, ctl.SendRequest{Lines: []string{"north"}, Raw: raw})
+			done <- err
+		}()
+
+		event := <-s.sessionEvents
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("raw=%v: send returned %v", raw, err)
+		}
+		s.handleSessionEvent(event)
+		if sent := net.drainSent(); len(sent) != 0 {
+			t.Fatalf("raw=%v: canceled command sent %q", raw, sent)
+		}
+		if contains(display.drainPrinted(), "north") {
+			t.Fatalf("raw=%v: canceled command was echoed", raw)
+		}
+	}
+}
+
+func TestControlSendCancellationDuringExecutionKeepsRemainingLines(t *testing.T) {
+	s, net, display := newTestSession(t)
+	net.connected = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	display.openEditorFn = func(string) (string, bool) {
+		cancel()
+		return "", false
+	}
+	reply := make(chan ctlSendReply, 1)
+	s.handleControlSend(ctlSendReq{
+		ctx:   ctx,
+		req:   ctl.SendRequest{Lines: []string{`/lua rune.input.open_editor("")`, "look"}},
+		reply: reply,
+	})
+	if err := (<-reply).err; err != nil {
+		t.Fatal(err)
+	}
+	if sent := net.drainSent(); ctx.Err() == nil || len(sent) != 1 || sent[0] != "look" {
+		t.Fatalf("cancellation during execution: ctx=%v, sent=%q", ctx.Err(), sent)
+	}
+}
+
 func TestControlBatchSkipsConsumedLinesAndStopsAfterDispatchFailure(t *testing.T) {
 	s, net, uiMock := newTestSession(t)
 	net.connected = true
@@ -641,7 +708,11 @@ func TestControlBatchSkipsConsumedLinesAndStopsAfterDispatchFailure(t *testing.T
 		end
 	`)
 	reply := make(chan ctlSendReply, 1)
-	s.handleControlSend(ctlSendReq{req: ctl.SendRequest{Lines: []string{"skip", "first", "later"}}, reply: reply})
+	s.handleControlSend(ctlSendReq{
+		ctx:   t.Context(),
+		req:   ctl.SendRequest{Lines: []string{"skip", "first", "later"}},
+		reply: reply,
+	})
 	if err := (<-reply).err; err == nil || !strings.Contains(err.Error(), "input line 2") {
 		t.Fatalf("expected failure on line 2, got %v", err)
 	}

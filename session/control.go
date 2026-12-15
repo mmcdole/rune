@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/mmcdole/rune/ctl"
@@ -29,6 +28,7 @@ type ctlSendReply struct {
 }
 
 type ctlSendReq struct {
+	ctx   context.Context
 	req   ctl.SendRequest
 	reply chan ctlSendReply
 }
@@ -44,7 +44,6 @@ func (ctlOutputReq) sessionEvent() {}
 
 type ctlFollowReply struct {
 	backlog []ctl.Entry
-	id      uint64
 	stream  <-chan ctl.Entry
 }
 
@@ -81,50 +80,49 @@ var _ ctl.Backend = ctlBackend{}
 
 // Once queued, wait for loopDone so /quit can cancel the session and still
 // return its buffered reply before the loop exits.
-func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) sessionEvent) (T, chan T, error) {
+func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) sessionEvent) (T, error) {
 	var zero T
 	if b.s.ctx.Err() != nil {
-		return zero, nil, ctl.ErrSessionClosed
+		return zero, ctl.ErrSessionClosed
 	}
 	if ctx.Err() != nil {
-		return zero, nil, ctx.Err()
+		return zero, ctx.Err()
 	}
 	reply := make(chan T, 1)
 	select {
 	case b.s.sessionEvents <- makeReq(reply):
 	case <-b.s.ctx.Done():
-		return zero, nil, ctl.ErrSessionClosed
+		return zero, ctl.ErrSessionClosed
 	case <-b.s.loopDone:
-		return zero, nil, ctl.ErrSessionClosed
+		return zero, ctl.ErrSessionClosed
 	case <-ctx.Done():
-		return zero, nil, ctx.Err()
+		return zero, ctx.Err()
 	}
 
 	select {
 	case res := <-reply:
-		return res, reply, nil
+		return res, nil
 	case <-b.s.loopDone:
 		select {
 		case res := <-reply:
-			return res, reply, nil
+			return res, nil
 		default:
-			return zero, reply, ctl.ErrSessionClosed
+			return zero, ctl.ErrSessionClosed
 		}
 	case <-ctx.Done():
-		return zero, reply, ctx.Err()
+		return zero, ctx.Err()
 	}
 }
 
 func (b ctlBackend) Status(ctx context.Context) (ctl.Status, error) {
-	st, _, err := call(ctx, b, func(ch chan ctl.Status) sessionEvent {
+	return call(ctx, b, func(ch chan ctl.Status) sessionEvent {
 		return ctlStatusReq{reply: ch}
 	})
-	return st, err
 }
 
 func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResponse, error) {
-	res, _, err := call(ctx, b, func(ch chan ctlSendReply) sessionEvent {
-		return ctlSendReq{req: req, reply: ch}
+	res, err := call(ctx, b, func(ch chan ctlSendReply) sessionEvent {
+		return ctlSendReq{ctx: ctx, req: req, reply: ch}
 	})
 	if err != nil {
 		return ctl.SendResponse{}, err
@@ -133,38 +131,21 @@ func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResp
 }
 
 func (b ctlBackend) Output(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, error) {
-	entries, _, err := call(ctx, b, func(ch chan []ctl.Entry) sessionEvent {
+	return call(ctx, b, func(ch chan []ctl.Entry) sessionEvent {
 		return ctlOutputReq{query: q, reply: ch}
 	})
-	return entries, err
 }
 
 func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, <-chan ctl.Entry, func(), error) {
-	res, reply, err := call(ctx, b, func(ch chan ctlFollowReply) sessionEvent {
+	ctx, unsubscribe := context.WithCancel(ctx)
+	res, err := call(ctx, b, func(ch chan ctlFollowReply) sessionEvent {
 		return ctlFollowReq{ctx: ctx, query: q, reply: ch}
 	})
 	if err != nil {
-		if reply != nil {
-			// If the request was already enqueued and subscribed just as ctx
-			// cancelled, drain its reply and unsubscribe so no subscriber leaks.
-			go func() {
-				select {
-				case late := <-reply:
-					if late.id != 0 {
-						b.s.postSessionEvent(ctlUnsubscribe{id: late.id})
-					}
-				case <-b.s.ctx.Done():
-				}
-			}()
-		}
+		unsubscribe()
 		return nil, nil, nil, err
 	}
-	unsub := sync.OnceFunc(func() {
-		if res.id != 0 {
-			b.s.postSessionEvent(ctlUnsubscribe{id: res.id})
-		}
-	})
-	return res.backlog, res.stream, unsub, nil
+	return res.backlog, res.stream, unsubscribe, nil
 }
 
 // Session event-loop handlers for control socket requests.
@@ -182,6 +163,12 @@ func (s *Session) handleControlStatus(req ctlStatusReq) {
 }
 
 func (s *Session) handleControlSend(event ctlSendReq) {
+	// Cancellation applies to the queued request, never to individual lines.
+	if err := event.ctx.Err(); err != nil {
+		event.reply <- ctlSendReply{err: err}
+		return
+	}
+
 	req := event.req
 	var seq uint64
 	var err error
@@ -272,7 +259,11 @@ func (s *Session) handleControlFollow(req ctlFollowReq) {
 		return
 	}
 	backlog, id, ch := s.ctlBuf.Subscribe(req.query)
-	req.reply <- ctlFollowReply{backlog: backlog, id: id, stream: ch}
+	// Tie cleanup to the request even if the caller never receives the reply.
+	context.AfterFunc(req.ctx, func() {
+		s.postSessionEvent(ctlUnsubscribe{id: id})
+	})
+	req.reply <- ctlFollowReply{backlog: backlog, stream: ch}
 }
 
 func (s *Session) handleControlUnsubscribe(ev ctlUnsubscribe) {
