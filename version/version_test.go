@@ -1,6 +1,32 @@
 package version
 
-import "testing"
+import (
+	"runtime/debug"
+	"testing"
+)
+
+func TestResolveNumber(t *testing.T) {
+	module := func(v string) *debug.BuildInfo {
+		return &debug.BuildInfo{Main: debug.Module{Version: v}}
+	}
+	for _, tc := range []struct {
+		stamp string
+		info  *debug.BuildInfo
+		want  string
+	}{
+		{"custom", module("v0.15.0"), "custom"},
+		{"", module("v0.15.0"), "0.15.0"},
+		{"", module("v0.15.0-beta.1"), "0.15.0-beta.1"},
+		{"", module("v0.15.1-0.20261214000000-abcdef123456"), "0.15.1-0.20261214000000-abcdef123456"},
+		{"", module("(devel)"), "dev"},
+		{"", module(""), "dev"},
+		{"", nil, "dev"},
+	} {
+		if got := resolveNumber(tc.stamp, tc.info); got != tc.want {
+			t.Errorf("resolveNumber(%q, %v) = %q, want %q", tc.stamp, tc.info, got, tc.want)
+		}
+	}
+}
 
 func TestParseStable(t *testing.T) {
 	valid := []struct {
@@ -24,7 +50,8 @@ func TestParseStable(t *testing.T) {
 	invalid := []string{
 		"",
 		"v",
-		"0.1.0-dev",
+		"dev",
+		"0.15.1-0.20261214000000-abcdef123456",
 		"v0.15.0-beta.1",
 		"0.15.0+meta",
 		"0.14",
