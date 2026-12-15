@@ -39,7 +39,7 @@ type Config struct {
 }
 
 // Session owns the client and Lua VM. After startup only the event loop
-// mutates their state. Workers post results back as typed internal events.
+// mutates their state. Workers post typed results back to the loop.
 type Session struct {
 	config Config
 	net    Network
@@ -48,12 +48,12 @@ type Session struct {
 	timer  *timer.Service
 
 	// Run owns the lifetime of the event loop and all I/O workers.
-	ctx            context.Context
-	cancel         context.CancelFunc
-	loopDone       chan struct{}
-	workers        sync.WaitGroup
-	internalEvents chan internalEvent
-	timerEvents    chan timer.Event
+	ctx           context.Context
+	cancel        context.CancelFunc
+	loopDone      chan struct{}
+	workers       sync.WaitGroup
+	sessionEvents chan sessionEvent
+	timerEvents   chan timer.Event
 
 	// Lua and presentation
 	started       bool // the first successful script load completed startup
@@ -66,7 +66,7 @@ type Session struct {
 	protocol     *network.Protocol
 	partialLine  partialLineBuffer
 	prompt       promptOverlay
-	activeBatch  *eventBatchState // lets reentrant sends wait for the final prompt rewrite
+	activeBatch  *inboundBatch // lets reentrant sends wait for the final prompt rewrite
 
 	draft   draftState
 	history []input.Submission
@@ -88,17 +88,17 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 
 	timerEvents := make(chan timer.Event, 256)
 	s := &Session{
-		config:         cfg,
-		net:            net,
-		ui:             display,
-		timer:          timer.NewService(timerEvents),
-		timerEvents:    timerEvents,
-		internalEvents: make(chan internalEvent, 256),
-		loopDone:       make(chan struct{}),
-		protocol:       network.NewProtocol(0, 0),
-		prompt:         newPromptOverlay(display),
-		log:            storage.NewLog(cfg.StateDir),
-		profiles:       storage.NewProfiles(cfg.StateDir),
+		config:        cfg,
+		net:           net,
+		ui:            display,
+		timer:         timer.NewService(timerEvents),
+		timerEvents:   timerEvents,
+		sessionEvents: make(chan sessionEvent, 256),
+		loopDone:      make(chan struct{}),
+		protocol:      network.NewProtocol(0, 0),
+		prompt:        newPromptOverlay(display),
+		log:           storage.NewLog(cfg.StateDir),
+		profiles:      storage.NewProfiles(cfg.StateDir),
 	}
 	if cfg.ControlName != "" {
 		s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
@@ -166,10 +166,9 @@ func (s *Session) shutdown() {
 	s.ui.Quit()
 }
 
-// processEvents serializes all calls into Lua. Prefer queued UI events so
-// server floods cannot hold up typing. Other sources have no relative order.
+// processEvents serializes all calls into Lua. Each channel preserves enqueue order.
 func (s *Session) processEvents() {
-	events, inbound := s.ui.Events(), s.net.Inbound()
+	uiEvents, networkEvents := s.ui.Events(), s.net.Inbound()
 	barTicker := time.NewTicker(250 * time.Millisecond)
 	defer barTicker.Stop()
 	for s.ctx.Err() == nil {
@@ -178,8 +177,10 @@ func (s *Session) processEvents() {
 			return // Reload scripts can call rune.quit.
 		}
 
+		// Give queued UI events priority so server floods don't delay typing.
+		// Otherwise, wait for any source, including new UI events.
 		select {
-		case event := <-events:
+		case event := <-uiEvents:
 			s.handleUIEvent(event)
 			continue
 		default:
@@ -188,14 +189,14 @@ func (s *Session) processEvents() {
 		select {
 		case <-s.ctx.Done():
 			return
-		case event := <-events:
+		case event := <-uiEvents:
 			s.handleUIEvent(event)
-		case msg := <-inbound:
-			s.handleInbound(msg)
-		case event := <-s.internalEvents:
-			s.handleInternalEvent(event)
+		case event := <-networkEvents:
+			s.handleNetworkEvent(event)
+		case event := <-s.sessionEvents:
+			s.handleSessionEvent(event)
 		case event := <-s.timerEvents:
-			s.handleTimer(event)
+			s.handleTimerEvent(event)
 		case <-barTicker.C:
 			s.handleBarTick()
 		}
@@ -237,12 +238,13 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 	}
 }
 
-// internalEvent carries data, never code, from workers and control requests.
-type internalEvent interface {
-	isInternalEvent()
+// sessionEvent carries a worker result or a control request. Both share
+// one queue so the loop handles them in the order they were enqueued.
+type sessionEvent interface {
+	sessionEvent()
 }
 
-func (s *Session) handleInternalEvent(event internalEvent) {
+func (s *Session) handleSessionEvent(event sessionEvent) {
 	defer s.flushPresentation()
 	switch event := event.(type) {
 	case connectFailed:
@@ -264,7 +266,7 @@ func (s *Session) handleInternalEvent(event internalEvent) {
 	}
 }
 
-func (s *Session) handleTimer(evt timer.Event) {
+func (s *Session) handleTimerEvent(evt timer.Event) {
 	defer s.flushPresentation()
 	s.engine.OnTimer(evt.ID)
 }
@@ -277,14 +279,14 @@ func (s *Session) handleBarTick() {
 
 // Reject late results even when the queue has space. Cancellation also
 // releases workers already blocked on a full queue.
-func (s *Session) postInternalEvent(event internalEvent) bool {
+func (s *Session) postSessionEvent(event sessionEvent) bool {
 	if s.ctx.Err() != nil {
 		return false
 	}
 	select {
 	case <-s.ctx.Done():
 		return false
-	case s.internalEvents <- event:
+	case s.sessionEvents <- event:
 		return true
 	}
 }

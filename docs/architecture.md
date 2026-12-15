@@ -94,10 +94,10 @@ any source or cancellation. Each channel preserves FIFO order.
 | Lane | Carries | Handler |
 |---|---|---|
 | `ui.Events()` | One ordered stream of `ui.UIEvent`: draft changes, `InputSubmittedMsg`, binds, picker results, and view state | `handleUIEvent` |
-| `net.Inbound()` | Connection established, data batches and remote disconnect, in order for each connection ID | `handleInbound` |
-| `timerEvents` | Due Lua timers | `handleTimer` |
+| `net.Inbound()` | Connection established, data batches and remote disconnect, in order for each connection ID | `handleNetworkEvent` |
+| `timerEvents` | Due Lua timers | `handleTimerEvent` |
 | `barTicker` | 250ms bar update tick (local to `processEvents`) | `handleBarTick` |
-| `internalEvents` | Typed results of Session-owned background work (`connectFailed`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleInternalEvent` |
+| `sessionEvents` | Typed results of Session-owned background work (`connectFailed`, `httpFinished`) and opt-in IPC control requests (`ctlStatusReq`, `ctlSendReq`, `ctlOutputReq`, `ctlFollowReq`, `ctlUnsubscribe`) | `handleSessionEvent` |
 
 [input.go](../session/input.go) reconciles UI edits with Lua changes, runs
 submitted lines, and records command history.
@@ -306,7 +306,7 @@ Rune implements a bespoke Telnet parser (`network/telnet.go`) ported from
   reading any bytes, so Lua sees the connected state and runs the `connected`
   hook before the first greeting or prompt. Each batch carries the transport's
   TLS status for identity negotiation. Failed dials have no reader and report
-  their error through `internalEvents`.
+  their error through `sessionEvents`.
 - **Protocol:** Session creates one `network.Protocol` per connection and is
   the only goroutine that calls it. It owns application-visible Telnet state
   such as local echo, GMCP, identity negotiation, and NAWS. Its `Process`
@@ -451,7 +451,7 @@ The `rune.state` table in Lua serves as an observable state store. Go pushes upd
 ### 5.3 Typed Message Passing
 
 Work entering Session is data, not a callback into hidden code. The UI publishes
-`UIEvent` values and Session-owned workers publish `internalEvent` completion
+`UIEvent` values and Session-owned workers publish `sessionEvent` completion
 values. The Session loop interprets both and serializes every application-state
 or Lua mutation. Dial and HTTP work share the Session's Run context, so stopping
 the Session also stops producers waiting to publish a result. Engine assigns

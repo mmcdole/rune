@@ -8,16 +8,15 @@ import (
 	"github.com/mmcdole/rune/text"
 )
 
-// eventBatchState holds the decisions scoped to one network.EventBatch.
-type eventBatchState struct {
-	connectionID                  uint64
-	serverDataSincePromptBoundary bool // a batch ending with it observes the partial line
-	partialFinishPending          bool // an accepted send finishes the partial line at batch end
+type inboundBatch struct {
+	connectionID       uint64
+	checkPartialPrompt bool
+	finishAfterSend    bool
 }
 
-// handleInbound rejects stale network work and routes the current connection's
+// handleNetworkEvent rejects stale network work and routes the current connection's
 // messages.
-func (s *Session) handleInbound(inbound network.Inbound) {
+func (s *Session) handleNetworkEvent(inbound network.Inbound) {
 	defer s.flushPresentation()
 	if inbound.ConnectionID != s.connectionID {
 		return
@@ -36,53 +35,45 @@ func (s *Session) handleInbound(inbound network.Inbound) {
 	}
 }
 
-// handleEventBatch synchronously applies one event batch, including any Lua
-// callbacks caused by its Protocol effects.
+// A script can send while the batch is still producing its prompt.
+// Let the prompt hook rewrite it before the send commits it to scrollback.
 func (s *Session) handleEventBatch(connectionID uint64, batch network.EventBatch) {
-	state := &eventBatchState{connectionID: connectionID}
+	state := &inboundBatch{connectionID: connectionID}
 	s.activeBatch = state
 	defer s.endEventBatch(state)
 
-	applyEffect := func(effect network.Effect) bool {
+	complete := s.protocol.Process(batch, func(effect network.Effect) bool {
 		s.applyProtocolEffect(state, effect)
-		return s.connectionID == state.connectionID
-	}
-	processedAll := s.protocol.Process(batch, applyEffect)
-	if !processedAll || !state.serverDataSincePromptBoundary {
+		return s.connectionID == connectionID
+	})
+	if !complete || !state.checkPartialPrompt {
 		return
 	}
-
 	if partial := s.partialLine.peek(); partial != "" {
 		s.handlePromptObservation(partial, false)
 	}
 }
 
-// endEventBatch closes the scope visible to re-entrant Send calls and
-// performs an accepted send's deferred partial-line finish on the same
-// connection.
-func (s *Session) endEventBatch(state *eventBatchState) {
+func (s *Session) endEventBatch(state *inboundBatch) {
 	if s.activeBatch == state {
 		s.activeBatch = nil
 	}
-	if s.connectionID == state.connectionID && state.partialFinishPending {
+	if s.connectionID == state.connectionID && state.finishAfterSend {
 		s.finishPartialLine()
 	}
 }
 
-// applyProtocolEffect performs one synchronous consequence of a Telnet event.
-// The Process callback decides separately whether the connection is still
-// current and the batch may continue.
-func (s *Session) applyProtocolEffect(state *eventBatchState, effect network.Effect) {
+func (s *Session) applyProtocolEffect(state *inboundBatch, effect network.Effect) {
 	switch effect.Kind {
 	case network.EffectSendFrame:
 		if err := s.net.SendFrame(state.connectionID, effect.Data); err != nil {
 			s.disconnect()
 		}
 	case network.EffectServerData:
-		state.serverDataSincePromptBoundary = true
+		state.checkPartialPrompt = true
 		s.handleServerData(effect.Data, state.connectionID)
 	case network.EffectPromptBoundary:
-		state.serverDataSincePromptBoundary = false
+		state.checkPartialPrompt = false
 		s.handlePromptBoundary()
 	case network.EffectGMCPEnabled:
 		s.engine.NotifyGMCPEnabled()

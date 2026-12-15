@@ -112,7 +112,13 @@ rune ctl -s prod tail --since 0
 
 The socket serves three HTTP/1.1 endpoints over the Unix domain socket. Output
 is kept in a 5,000-entry in-memory ring buffer with monotonic `seq` numbers;
-slow `follow=1` readers are disconnected rather than stalling the session.
+slow `follow=1` readers are disconnected so the session can keep running.
+
+If a reader falls behind, Rune finishes sending its queued entries and sets
+the HTTP trailer `Rune-Output-Error: overflow`. The JSON stream contains only
+output entries. `rune ctl tail -f` reports the gap on stderr and exits with
+status 1. Resume with `--since` and the last transcript sequence number you
+received to recover any missed entries still in the buffer.
 
 ### `GET /status`
 

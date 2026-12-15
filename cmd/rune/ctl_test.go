@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -191,6 +193,43 @@ func TestCtlListAndStatus(t *testing.T) {
 	}
 	if st.Name != "prod" || !st.TLS {
 		t.Errorf("status json = %+v", st)
+	}
+}
+
+func TestCtlSendInterruptWhileReadingStdin(t *testing.T) {
+	if os.Getenv("RUNE_TEST_CTL_STDIN") == "1" {
+		stdin := io.TeeReader(os.Stdin, os.Stdout)
+		os.Exit(runCtl([]string{"-s", "prod", "send", "-"}, stdin, io.Discard, os.Stderr))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCtlSendInterruptWhileReadingStdin$")
+	cmd.Env = append(os.Environ(), "RUNE_TEST_CTL_STDIN=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the child to read a line and leave stdin open.
+	if _, err := io.WriteString(stdin, "look\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(stdout, make([]byte, len("look\n"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
+		t.Fatalf("expected SIGINT before EOF, got %v", err)
 	}
 }
 

@@ -73,7 +73,7 @@ func TestConnectionEndCommitsVisiblePartialLine(t *testing.T) {
 		end  func(s *Session)
 	}{
 		{"server close", func(s *Session) {
-			s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
+			s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
 		}},
 		{"disconnect", func(s *Session) { s.disconnect() }},
 		{"reconnect", func(s *Session) { s.connect("next.example:4000") }},
@@ -104,7 +104,7 @@ func TestSpanReconnectSupersedesConnectionReset(t *testing.T) {
 		{"connect", func(s *Session) { s.connect("outer.example:4000") }},
 		{"disconnect", (*Session).disconnect},
 		{"remote close", func(s *Session) {
-			s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
+			s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: s.connectionID})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,8 +183,8 @@ func TestOnlyCurrentDialReportsFailure(t *testing.T) {
 	s.connect("first://mud")
 	s.workers.Wait()
 	s.connect("second://mud")
-	awaitInternalEvent(t, s)
-	awaitInternalEvent(t, s)
+	awaitSessionEvent(t, s)
+	awaitSessionEvent(t, s)
 
 	output := joinedPrinted(display)
 	if strings.Contains(output, `unknown scheme "first"`) || !strings.Contains(output, `unknown scheme "second"`) {
@@ -201,7 +201,7 @@ func TestStaleConnectCompletionCannotReplaceCurrentConnection(t *testing.T) {
 	s.clientState.Connected = true
 	s.clientState.Address = "current.example:4000"
 
-	s.handleInbound(network.Inbound{
+	s.handleNetworkEvent(network.Inbound{
 		Kind:         network.InboundConnected,
 		ConnectionID: 1,
 		Address:      "stale.example:4000",

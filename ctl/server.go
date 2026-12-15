@@ -16,6 +16,9 @@ import (
 
 const maxSendBodyBytes = 1 << 20 // 1 MiB
 
+// The response is already streaming when a subscriber falls behind.
+const outputErrorTrailer = "Rune-Output-Error"
+
 // Backend handles control socket operations against a Session (or a test double).
 type Backend interface {
 	Status(ctx context.Context) (Status, error)
@@ -205,6 +208,7 @@ func (h *handler) handleOutput(w http.ResponseWriter, r *http.Request) {
 		defer unsub()
 	}
 
+	w.Header().Set("Trailer", outputErrorTrailer)
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
@@ -230,6 +234,10 @@ func (h *handler) handleOutput(w http.ResponseWriter, r *http.Request) {
 			return
 		case entry, ok := <-stream:
 			if !ok {
+				return
+			}
+			if entry.Kind == kindOverflow {
+				w.Header().Set(outputErrorTrailer, kindOverflow)
 				return
 			}
 			if err := enc.Encode(entry); err != nil {

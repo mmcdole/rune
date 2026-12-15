@@ -567,7 +567,7 @@ func TestControlFollowCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		s.handleControlFollow(ctlFollowReq{ctx: ctx, reply: reply})
 		cancel()
-		awaitInternalEvent(t, s)
+		awaitSessionEvent(t, s)
 		checkClosed(t)
 	})
 }
@@ -656,12 +656,12 @@ func TestControlSendCanceledWhileQueued(t *testing.T) {
 			done <- err
 		}()
 
-		event := <-s.internalEvents
+		event := <-s.sessionEvents
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatalf("raw=%v: send returned %v", raw, err)
 		}
-		s.handleInternalEvent(event)
+		s.handleSessionEvent(event)
 		if sent := net.drainSent(); len(sent) != 0 {
 			t.Fatalf("raw=%v: canceled command sent %q", raw, sent)
 		}

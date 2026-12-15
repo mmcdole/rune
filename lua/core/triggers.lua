@@ -346,13 +346,15 @@ local function advance_span(data, matches, line, raw_line, clean_line)
     return data.gag
 end
 
--- Positions in `pass` to visit at or after `from`, ascending: every match,
--- plus (on output passes) every open span, which also collects the lines
--- that do not match it. Returns the positions and a map from position to captures.
-local function visits(pass, from, positions, captures, include_spans)
-    local order, matches_at = {}, {}
-    for i, pos in ipairs(positions or NONE) do
-        order[i] = pos
+-- Open spans collect non-matching lines too. Merge them into matcher order.
+local function match_from(pass, from, clean, raw, include_spans)
+    local order, captures = pass.matcher:match(clean, raw, from)
+    if not order and (not include_spans or not next(open)) then
+        return NONE, NONE
+    end
+    order = order or {}
+    local matches_at = {}
+    for i, pos in ipairs(order) do
         matches_at[pos] = captures[i]
     end
     if include_spans then
@@ -388,14 +390,9 @@ local function process(on, line, confirmed)
     end
     local raw_line = line:raw()
     local clean_line = line:clean()
-    local positions, captures = pass.matcher:match(clean_line, raw_line, 1)
-    if not positions and (not is_output or next(open) == nil) then
-        return nil
-    end
-
+    local order, matches_at = match_from(pass, 1, clean_line, raw_line, is_output)
     local rewritten
     local gagged = false
-    local order, matches_at = visits(pass, 1, positions, captures, is_output)
     local k = 1
     while k <= #order do
         local pos = order[k]
@@ -403,32 +400,26 @@ local function process(on, line, confirmed)
         local data = pass.triggers[pos]
         if registry:active(data) then
             local matches = matches_at[pos]
-            local replacement
+            local hide, replacement
             if is_output and (open[data] or (matches and data.span)) then
-                if advance_span(data, matches, line, raw_line, clean_line) then
-                    gagged = true
-                end
+                hide = advance_span(data, matches, line, raw_line, clean_line)
             elseif matches then
                 local ctx = trigger_context(data, matches, line)
                 ctx.confirmed = confirmed
-                local action_gagged
-                action_gagged, replacement = fire_trigger(data, matches, ctx)
-                if action_gagged then
-                    gagged = true
-                end
-                if replacement ~= nil then
-                    rewritten = replacement
-                    line = rune.line.new(replacement)
-                    raw_line = replacement
-                    clean_line = line:clean()
-                end
+                hide, replacement = fire_trigger(data, matches, ctx)
+            end
+            gagged = gagged or hide
+            if replacement ~= nil then
+                rewritten = replacement
+                line = rune.line.new(replacement)
+                raw_line = replacement
+                clean_line = line:clean()
             end
             if replacement ~= nil or pass.synced ~= changes then
                 -- Later triggers see rewrites and enables/disables from
                 -- earlier actions, so the rest of the pass is matched again.
                 sync(pass)
-                local next_pos, next_caps = pass.matcher:match(clean_line, raw_line, pos + 1)
-                order, matches_at = visits(pass, pos + 1, next_pos, next_caps, is_output)
+                order, matches_at = match_from(pass, pos + 1, clean_line, raw_line, is_output)
                 k = 1
             end
         end
