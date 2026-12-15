@@ -166,8 +166,7 @@ func (s *Session) shutdown() {
 	s.ui.Quit()
 }
 
-// processEvents serializes all calls into Lua. Prefer queued UI events so
-// server floods cannot hold up typing. Other sources have no relative order.
+// processEvents serializes all calls into Lua. Each channel preserves enqueue order.
 func (s *Session) processEvents() {
 	uiEvents, networkEvents := s.ui.Events(), s.net.Inbound()
 	barTicker := time.NewTicker(250 * time.Millisecond)
@@ -178,6 +177,8 @@ func (s *Session) processEvents() {
 			return // Reload scripts can call rune.quit.
 		}
 
+		// Give queued UI events priority so server floods don't delay typing.
+		// Otherwise, wait for any source, including new UI events.
 		select {
 		case event := <-uiEvents:
 			s.handleUIEvent(event)
@@ -240,7 +241,7 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 // sessionEvent carries a worker result or a control request. Both share
 // one queue so the loop handles them in the order they were enqueued.
 type sessionEvent interface {
-	isSessionEvent()
+	sessionEvent()
 }
 
 func (s *Session) handleSessionEvent(event sessionEvent) {

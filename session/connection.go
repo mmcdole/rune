@@ -12,7 +12,7 @@ type connectFailed struct {
 	err          error
 }
 
-func (connectFailed) isSessionEvent() {}
+func (connectFailed) sessionEvent() {}
 
 // connect starts a dial without blocking the Session loop.
 func (s *Session) connect(addr string) {

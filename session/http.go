@@ -25,7 +25,7 @@ type httpFinished struct {
 	errorText  string
 }
 
-func (httpFinished) isSessionEvent() {}
+func (httpFinished) sessionEvent() {}
 
 // httpRequest runs req in a worker. Only requests with a callback post a
 // result for Session to deliver to Lua under the watchdog.

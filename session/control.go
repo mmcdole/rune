@@ -21,7 +21,7 @@ type ctlStatusReq struct {
 	reply chan ctl.Status
 }
 
-func (ctlStatusReq) isSessionEvent() {}
+func (ctlStatusReq) sessionEvent() {}
 
 type ctlSendReply struct {
 	resp ctl.SendResponse
@@ -33,14 +33,14 @@ type ctlSendReq struct {
 	reply chan ctlSendReply
 }
 
-func (ctlSendReq) isSessionEvent() {}
+func (ctlSendReq) sessionEvent() {}
 
 type ctlOutputReq struct {
 	query ctl.OutputQuery
 	reply chan []ctl.Entry
 }
 
-func (ctlOutputReq) isSessionEvent() {}
+func (ctlOutputReq) sessionEvent() {}
 
 type ctlFollowReply struct {
 	backlog []ctl.Entry
@@ -54,13 +54,13 @@ type ctlFollowReq struct {
 	reply chan ctlFollowReply
 }
 
-func (ctlFollowReq) isSessionEvent() {}
+func (ctlFollowReq) sessionEvent() {}
 
 type ctlUnsubscribe struct {
 	id uint64
 }
 
-func (ctlUnsubscribe) isSessionEvent() {}
+func (ctlUnsubscribe) sessionEvent() {}
 
 func (s *Session) openControlSocket() error {
 	if s.config.ControlName == "" {
