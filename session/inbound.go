@@ -14,9 +14,9 @@ type inboundBatch struct {
 	finishAfterSend    bool
 }
 
-// handleInbound rejects stale network work and routes the current connection's
+// handleNetworkEvent rejects stale network work and routes the current connection's
 // messages.
-func (s *Session) handleInbound(inbound network.Inbound) {
+func (s *Session) handleNetworkEvent(inbound network.Inbound) {
 	defer s.flushPresentation()
 	if inbound.ConnectionID != s.connectionID {
 		return

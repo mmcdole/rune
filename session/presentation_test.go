@@ -285,7 +285,7 @@ func TestTimerCallbacksFlushPresentationOnce(t *testing.T) {
 
 	select {
 	case evt := <-s.timerEvents:
-		s.handleTimer(evt)
+		s.handleTimerEvent(evt)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timer did not fire")
 	}

@@ -158,7 +158,7 @@ func TestStaleInboundBatchCannotChangeCurrentConnection(t *testing.T) {
 	uiMock.drainPrompts()
 
 	staleBatch := network.NewParser().Receive(append([]byte("old"), bIAC, bGA))
-	s.handleInbound(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: staleBatch})
+	s.handleNetworkEvent(network.Inbound{Kind: network.InboundBatch, ConnectionID: oldConnection, Batch: staleBatch})
 	if got := s.partialLine.peek(); got != "new Username:" {
 		t.Fatalf("stale facts changed partial line to %q", got)
 	}
@@ -174,7 +174,7 @@ func TestRequiredProtocolReplyFailureDisconnectsAndStopsBatch(t *testing.T) {
 	// The mock is deliberately not connected, so queuing the required reply
 	// fails before the later server-data effect can run.
 	wire := append([]byte{bIAC, bWILL, optEcho}, []byte("must not print\r\n")...)
-	s.handleInbound(network.Inbound{
+	s.handleNetworkEvent(network.Inbound{
 		Kind:         network.InboundBatch,
 		ConnectionID: connectionID,
 		Batch:        network.NewParser().Receive(wire),
@@ -329,8 +329,8 @@ func TestInboundDisconnectUpdatesStateAndRunsHook(t *testing.T) {
 	connectionID := s.connectionID
 	net.connected = false // The transport has already retired the connection.
 
-	s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: connectionID})
-	s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: connectionID})
+	s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: connectionID})
+	s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: connectionID})
 
 	if s.clientState.Connected || s.clientState.Address != "" || s.connectionID == connectionID {
 		t.Errorf("connection state not cleared: id=%d state=%+v", s.connectionID, s.clientState)
@@ -360,10 +360,10 @@ func TestInboundDisconnectHookCanReconnectAndIgnoresStaleClosure(t *testing.T) {
 		end)
 	`)
 	oldID := s.connectionID
-	s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: oldID})
+	s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: oldID})
 	awaitInbound(t, s)
 	newID := s.connectionID
-	s.handleInbound(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: oldID})
+	s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: oldID})
 	if s.connectionID != newID || !s.clientState.Connected || s.clientState.Address != "next.example:4000" {
 		t.Fatalf("stale closure changed reconnected state: id=%d state=%+v", s.connectionID, s.clientState)
 	}

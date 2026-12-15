@@ -69,25 +69,25 @@ func TestPostAfterSessionEndsIsRejectedEvenWithQueueSpace(t *testing.T) {
 	s, _, _ := newTestSession(t)
 	s.cancel()
 
-	if s.postInternalEvent(httpFinished{}) {
+	if s.postSessionEvent(httpFinished{}) {
 		t.Fatal("posted an event on a cancelled context")
 	}
-	if len(s.internalEvents) != 0 {
-		t.Fatalf("cancelled post enqueued %d events", len(s.internalEvents))
+	if len(s.sessionEvents) != 0 {
+		t.Fatalf("cancelled post enqueued %d events", len(s.sessionEvents))
 	}
 }
 
-func TestInternalEventProducerStopsWhenSessionEnds(t *testing.T) {
+func TestSessionEventProducerStopsWhenSessionEnds(t *testing.T) {
 	s, _, _ := newTestSession(t)
-	for len(s.internalEvents) < cap(s.internalEvents) {
-		s.internalEvents <- httpFinished{}
+	for len(s.sessionEvents) < cap(s.sessionEvents) {
+		s.sessionEvents <- httpFinished{}
 	}
 
 	posted := make(chan bool, 1)
 	started := make(chan struct{})
 	go func() {
 		close(started)
-		posted <- s.postInternalEvent(httpFinished{})
+		posted <- s.postSessionEvent(httpFinished{})
 	}()
 	<-started
 

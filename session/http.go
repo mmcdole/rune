@@ -25,7 +25,7 @@ type httpFinished struct {
 	errorText  string
 }
 
-func (httpFinished) isInternalEvent() {}
+func (httpFinished) isSessionEvent() {}
 
 // httpRequest runs req in a worker. Only requests with a callback post a
 // result for Session to deliver to Lua under the watchdog.
@@ -41,7 +41,7 @@ func (s *Session) httpRequest(req lua.HTTPRequest) {
 		if err != nil {
 			errMsg = err.Error()
 		}
-		s.postInternalEvent(httpFinished{
+		s.postSessionEvent(httpFinished{
 			callbackID: req.CallbackID,
 			response:   resp,
 			errorText:  errMsg,

@@ -12,7 +12,7 @@ type connectFailed struct {
 	err          error
 }
 
-func (connectFailed) isInternalEvent() {}
+func (connectFailed) isSessionEvent() {}
 
 // connect starts a dial without blocking the Session loop.
 func (s *Session) connect(addr string) {
@@ -35,7 +35,7 @@ func (s *Session) connect(addr string) {
 		defer cancel()
 
 		if err := s.net.Connect(ctx, addr, connectionID); err != nil {
-			s.postInternalEvent(connectFailed{connectionID: connectionID, err: err})
+			s.postSessionEvent(connectFailed{connectionID: connectionID, err: err})
 		}
 	})
 }

@@ -380,7 +380,7 @@ func userInput(s *Session, text string) {
 
 func serverWire(s *Session, wire []byte) {
 	batch := s.net.(*mockNetwork).parser.Receive(wire)
-	s.handleInbound(network.Inbound{
+	s.handleNetworkEvent(network.Inbound{
 		Kind:         network.InboundBatch,
 		ConnectionID: s.connectionID,
 		Batch:        batch,
@@ -438,7 +438,7 @@ func awaitInbound(t *testing.T, s *Session) network.InboundKind {
 	t.Helper()
 	select {
 	case msg := <-s.net.Inbound():
-		s.handleInbound(msg)
+		s.handleNetworkEvent(msg)
 		return msg.Kind
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for network event")
@@ -446,14 +446,14 @@ func awaitInbound(t *testing.T, s *Session) network.InboundKind {
 	}
 }
 
-// awaitInternalEvent handles one asynchronous result exactly as the Session
+// awaitSessionEvent handles one asynchronous result exactly as the Session
 // event loop would.
-func awaitInternalEvent(t *testing.T, s *Session) {
+func awaitSessionEvent(t *testing.T, s *Session) {
 	t.Helper()
 	select {
-	case event := <-s.internalEvents:
-		s.handleInternalEvent(event)
+	case event := <-s.sessionEvents:
+		s.handleSessionEvent(event)
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for internal event")
+		t.Fatal("timed out waiting for session event")
 	}
 }
