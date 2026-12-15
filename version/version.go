@@ -5,16 +5,31 @@ package version
 
 import (
 	"fmt"
+	"runtime/debug"
 	"strconv"
 	"strings"
 )
 
 const Name = "Rune"
 
-// Number is stamped by goreleaser at release time
-// (-X github.com/mmcdole/rune/version.Number={{.Version}}).
-// The in-repo default marks untagged builds.
-var Number = "0.1.0-dev"
+// Number is set by the linker for release and Makefile builds.
+// Plain go install builds get their version from the main module.
+var Number string
+
+func init() {
+	info, _ := debug.ReadBuildInfo()
+	Number = resolveNumber(Number, info)
+}
+
+func resolveNumber(stamp string, info *debug.BuildInfo) string {
+	if stamp != "" {
+		return stamp
+	}
+	if info == nil || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return "dev"
+	}
+	return strings.TrimPrefix(info.Main.Version, "v")
+}
 
 // Semver is a parsed stable release version (MAJOR.MINOR.PATCH).
 type Semver struct {
@@ -41,7 +56,7 @@ func (v Semver) NewerThan(other Semver) bool {
 
 // ParseStable parses a strict stable release version (optional leading "v"
 // followed by three non-negative decimal integers, with no prerelease or build
-// suffix). Development builds ("0.1.0-dev") and prereleases ("0.15.0-beta.1")
+// suffix). Development builds ("dev") and prereleases ("0.15.0-beta.1")
 // return ok = false.
 func ParseStable(s string) (Semver, bool) {
 	s = strings.TrimPrefix(s, "v")
