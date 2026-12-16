@@ -229,11 +229,15 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 		},
 		{
 			name: "tail is bounded",
-			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", ScrollTail: MaxLayoutCells + 1}},
-			want: "scroll_tail must be between",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", ScrollTail: ScrollTail{Size: Cells(MaxLayoutCells + 1)}}},
+			want: "scroll_tail: layout size must be between",
+		}, {
+			name: "tail cannot share fractional space",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", ScrollTail: ScrollTail{Size: Fraction(1)}}},
+			want: "size must be a row count or percentage",
 		}, {
 			name: "tail requires a pane",
-			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, ScrollTail: 2}},
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, ScrollTail: ScrollTail{Size: Cells(2)}}},
 			want: "scroll_tail is only valid on panes",
 		}, {
 			name: "pane rejects separator field",

@@ -123,26 +123,71 @@ along with the pane name. `scroll_down` past the end or `scroll_to_bottom`
 returns the pane to live tailing. Panes scroll by wrapped rows, so a scroll can
 stop inside a long line.
 
-### Keep live output visible while scrolling
+## Split scrolling
 
-Set `scroll_tail` on a pane in your layout to keep the newest rows below a
-divider while you read history. Splitting is off by default on every pane.
-For example, these two leaves enable it only on the main output.
+Keep an eye on combat or incoming tells while you read earlier output. When
+you scroll back, the upper rows stay on the text you're reading. The rows
+below the `● LIVE` divider follow new output.
 
-```lua
-{ type = "pane", name = "output", border = "none", scroll_tail = 5 },
-{ type = "pane", name = "chat", size = 8 },
+```text
+You enter the Hall of Ancients.
+A silver key lies here.
+── ● LIVE ─────────────────────
+A goblin attacks you!
+HP: 340/400  MP: 120/150>
 ```
 
-The five live rows include the prompt when present. PageUp and PageDown move
-through the history above the divider. New lines still count toward the
-scroll indicator even when visible below it. Scroll back to live or press
-Ctrl+End on output to remove the divider.
+Split scrolling is off by default. If you already have a layout, add
+`scroll_tail` to the pane you want to split. **Each call to `rune.ui.layout`
+replaces the complete layout.** If a chat or sidebar script sets up the
+screen, edit its `output` pane there.
 
-The pane needs room for five history rows, one divider and the requested
-live rows. With this setting, the pane uses ordinary scrolling whenever
-it has fewer than 11 content rows. Omit `scroll_tail` or set it to zero to
-disable the split.
+If you use the default layout, put this in `init.lua` and run `/reload`.
+
+```lua
+rune.ui.layout({
+    type = "column",
+    children = {
+        {
+            type = "pane",
+            name = "output",
+            border = "none",
+            scroll_tail = { size = "25%", min_size = 5, max_size = 12 },
+        },
+        { type = "input" },
+        { type = "bar", name = "status" },
+    },
+})
+```
+
+Once you have more output than fits on screen, press PageUp. PageUp and
+PageDown move through history one page at a time, normally keeping one row
+in view. The wheel scrolls history over either part of the pane when
+[mouse capture](/interface/input/#scrolling-and-the-mouse) is enabled.
+The new-line counter still includes lines visible below the divider.
+Scroll back to live or press Ctrl+End on output to close the split.
+
+### Choosing a tail size
+
+| Pane setting | Behavior |
+| --- | --- |
+| `scroll_tail = 8` | Prefer eight live rows. Shrink down to one if needed. |
+| `scroll_tail = "25%"` | Use a quarter of the pane's content height. |
+| `scroll_tail = { size = 8, min_size = 3 }` | Prefer eight rows and hide the split if fewer than three fit. |
+| `scroll_tail = { size = 8, min_size = 8 }` | Show exactly eight live rows or use ordinary scrolling. |
+| `scroll_tail = 0` | Disable the split. Omitting the field has the same effect. |
+
+Use a percentage with bounds when opening chat or search changes the space
+available for output. In the example above, 32 content rows give you eight
+live rows. With 16 rows the minimum raises the tail to five. With 60 rows
+the maximum caps it at twelve. If resizing brings the row you were
+reading back to the live boundary, the pane resumes live scrolling.
+
+Rune keeps five rows for history and one for the divider. If the minimum
+tail cannot fit alongside them, the pane uses ordinary scrolling. The
+example therefore needs at least 11 content rows. The prompt takes one
+live row when present, so choose a minimum of two or more to keep some
+output visible above it.
 
 ## The mirror pattern
 

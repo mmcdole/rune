@@ -23,7 +23,7 @@ type pane struct {
 	anchorSeq     uint64 // line holding the bottom visible row while scrolled
 	anchorCol     int    // column where that row starts within its line
 	height        int
-	scrollTail    int // requested live rows from the layout
+	scrollTail    ui.ScrollTail
 	historyHeight int // available rows when scrolled, after sizing
 	width         int
 	newLines      int
@@ -403,14 +403,28 @@ func (p *pane) restoreScroll(pos scrollPos) {
 	}
 }
 
+// scrollTailRows resolves the preference inside the assigned pane. If
+// the minimum cannot fit alongside history, use ordinary scrolling.
+func scrollTailRows(tail ui.ScrollTail, height int) int {
+	const minHistory, divider = 5, 1
+	available := height - minHistory - divider
+	minimum := max(1, tail.MinSize)
+	if tail.Size.Kind == ui.LayoutSizeDefault || available < minimum {
+		return 0
+	}
+	rows := tail.Size.Value
+	if tail.Size.Kind == ui.LayoutSizePercent {
+		rows = roundedPercent(height, rows)
+	}
+	return min(available, clampTrack(rows, axisTrack{min: minimum, max: tail.MaxSize}))
+}
+
 // resize keeps the same text at the bottom of a scrolled window: the
 // anchor names a line and column, which survive rewrapping.
 func (p *pane) resize(width, height int) {
-	// Keep at least five history rows above the one-row divider.
-	const minHistory = 5
 	history := height
-	if p.scrollTail > 0 && height >= minHistory+1+p.scrollTail {
-		history -= 1 + p.scrollTail
+	if rows := scrollTailRows(p.scrollTail, height); rows > 0 {
+		history -= 1 + rows
 	}
 	if width != p.width || height != p.height || history != p.historyHeight {
 		p.historyHeight = history

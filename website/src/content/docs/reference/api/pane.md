@@ -89,6 +89,10 @@ rune.pane.scroll_up("chat", 5)
 
 When supplied, `lines` must be a positive integer.
 
+For [split scrolling](/interface/panes/#split-scrolling), set `scroll_tail`
+on the pane in your layout. The same scroll functions move the history
+above the live rows.
+
 While scrolled, new writes still enter the buffer. The pane remains anchored
 on the history being read. With the default title its header shows
 `name · scroll +N`; a custom `title` replaces that suffix too. Calling
