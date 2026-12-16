@@ -162,7 +162,7 @@ var layoutAllowedFields = map[string]map[string]bool{
 	ui.LayoutTypeColumn: layoutContainerFields,
 	ui.LayoutTypePane: {
 		"type": true, "size": true, "min_size": true, "max_size": true,
-		"name": true, "title": true, "border": true, "align": true, "hidden": true,
+		"name": true, "title": true, "border": true, "align": true, "scroll_tail": true, "hidden": true,
 	},
 	ui.LayoutTypeBar: {
 		"type": true, "size": true, "min_size": true, "max_size": true,
@@ -271,6 +271,8 @@ func (p *layoutNodeParser) parseTable(
 					node.Border = ui.PaneBorder(border)
 				}
 			}
+		case "scroll_tail":
+			node.ScrollTail, fieldErr = parseScrollTail(v, fieldPath)
 		case "align":
 			var align string
 			if align, fieldErr = parseStringField(v, fieldPath); fieldErr == nil {
@@ -368,6 +370,48 @@ func parseBoolField(value script.Value, path string) (bool, error) {
 		return false, fmt.Errorf("%s must be a boolean, got %s", path, value.Kind())
 	}
 	return value.Bool(), nil
+}
+
+// parseScrollTail accepts a size shorthand or a bounded size table.
+// Only a bare zero disables the split.
+func parseScrollTail(value script.Value, path string) (ui.ScrollTail, error) {
+	var tail ui.ScrollTail
+	if value.Kind() == script.KindNumber && value.Num() == 0 {
+		return tail, nil
+	}
+	var err error
+	if value.Kind() != script.KindTable {
+		tail.Size, err = parseTailSize(value, path)
+		return tail, err
+	}
+	value.Table().Each(func(k, v script.Value) bool {
+		if k.Kind() != script.KindString {
+			err = fmt.Errorf("%s field names must be strings, got %s", path, k.Kind())
+			return false
+		}
+		switch field := k.Str(); field {
+		case "size":
+			tail.Size, err = parseTailSize(v, path+".size")
+		case "min_size":
+			tail.MinSize, err = parseIntegerValue(v, path+".min_size", 1, ui.MaxLayoutCells)
+		case "max_size":
+			tail.MaxSize, err = parseIntegerValue(v, path+".max_size", 1, ui.MaxLayoutCells)
+		default:
+			err = fmt.Errorf("%s has unknown field %q", path, field)
+		}
+		return err == nil
+	})
+	if err == nil && tail.Size.Kind == ui.LayoutSizeDefault {
+		err = fmt.Errorf("%s.size is required", path)
+	}
+	return tail, err
+}
+
+func parseTailSize(value script.Value, path string) (ui.LayoutSize, error) {
+	if value.Kind() != script.KindNumber && (value.Kind() != script.KindString || !strings.HasSuffix(value.Str(), "%")) {
+		return ui.LayoutSize{}, fmt.Errorf("%s must be a row count or percentage", path)
+	}
+	return parseNodeSize(value, path)
 }
 
 func parseNodeSize(value script.Value, path string) (ui.LayoutSize, error) {

@@ -31,6 +31,7 @@ type MockHost struct {
 	DisconnectCalls int
 	ReloadCalls     int
 	PaneCalls       []struct{ Op, Name, Data string }
+	ScrollCalls     []ui.PaneScrollOp
 	PickerCalls     []ui.PickerOptions
 	SearchCalls     []ui.SearchOptions
 	ClipboardCalls  []string
@@ -177,7 +178,11 @@ func (m *MockHost) PaneClear(name string) {
 	m.PaneCalls = append(m.PaneCalls, struct{ Op, Name, Data string }{"clear", name, ""})
 }
 
-func (m *MockHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {}
+func (m *MockHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ScrollCalls = append(m.ScrollCalls, op)
+}
 
 func (m *MockHost) OnBindsChange() {
 	m.mu.Lock()
