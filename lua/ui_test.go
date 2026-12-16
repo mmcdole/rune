@@ -2,10 +2,12 @@ package lua
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mmcdole/rune/text"
+	"github.com/mmcdole/rune/ui"
 )
 
 // Pane visibility is placement state on the active layout tree: show, hide,
@@ -137,6 +139,19 @@ func TestPaneAPIRejectsMissingAndNonStringNames(t *testing.T) {
 	}
 	if len(host.PaneCalls) != 0 {
 		t.Fatalf("invalid names reached host: %v", host.PaneCalls)
+	}
+}
+
+func TestPageBindingsDelegateDistanceToPane(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		assert(rune.binds._dispatch("pgup"))
+		assert(rune.binds._dispatch("pgdown"))
+		rune.pane.scroll_up("output", 20)
+	`)
+	if !slices.Equal(host.ScrollCalls, []ui.PaneScrollOp{ui.PanePageUp, ui.PanePageDown, ui.PaneScrollUp}) {
+		t.Fatalf("scroll operations = %v", host.ScrollCalls)
 	}
 }
 

@@ -115,7 +115,8 @@ in the status bar, with `Shift+Tab` going backward.
 
 ## Scrolling and the mouse
 
-`PageUp`/`PageDown` scroll the output viewport; `Ctrl+Home`/`Ctrl+End` jump to
+`PageUp`/`PageDown` move by the height of the output history window
+minus one row, with a minimum step of one row. `Ctrl+Home`/`Ctrl+End` jump to
 the top and bottom (`Home`/`End` stay on the input line; rebind them if you
 prefer they scroll). While you're off the bottom, the status bar shows
 `SCROLL (n new)` with the number of lines received while scrolled. It returns

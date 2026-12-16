@@ -311,6 +311,10 @@ func (m *model) scrollPane(p *pane, op ui.PaneScrollOp, lines int) {
 		m.clearCommittedSearchFocus()
 	}
 	switch op {
+	case ui.PanePageUp:
+		p.pageUp()
+	case ui.PanePageDown:
+		p.pageDown()
 	case ui.PaneScrollUp:
 		p.scrollUp(lines)
 	case ui.PaneScrollDown:
@@ -325,21 +329,20 @@ func (m *model) scrollPane(p *pane, op ui.PaneScrollOp, lines int) {
 // handleScrollKey handles output window scrolling keys.
 // Returns true if the key was handled.
 func (m *model) handleScrollKey(msg tea.KeyPressMsg) bool {
-	var move func()
+	var op ui.PaneScrollOp
 	switch {
 	case matchesKey(msg, tea.KeyPgUp, 0):
-		move = m.output.pageUp
+		op = ui.PanePageUp
 	case matchesKey(msg, tea.KeyPgDown, 0):
-		move = m.output.pageDown
+		op = ui.PanePageDown
 	case matchesKey(msg, tea.KeyHome, tea.ModCtrl):
-		move = m.output.scrollToTop
+		op = ui.PaneScrollToTop
 	case matchesKey(msg, tea.KeyEnd, tea.ModCtrl):
-		move = m.output.scrollToBottom
+		op = ui.PaneScrollToBottom
 	default:
 		return false
 	}
-	m.clearCommittedSearchFocus()
-	move()
+	m.scrollPane(m.output, op, 0)
 	return true
 }
 

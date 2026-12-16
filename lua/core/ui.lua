@@ -144,8 +144,8 @@ rune.ui.layout({
     },
 })
 
-rune.bind("pgup", function() rune.pane.scroll_up("output", 20) end)
-rune.bind("pgdown", function() rune.pane.scroll_down("output", 20) end)
+rune.bind("pgup", function() rune._pane.page_up("output") end)
+rune.bind("pgdown", function() rune._pane.page_down("output") end)
 -- Bare Home/End are deliberately unbound: they fall through to the
 -- input widget as cursor-to-start/end, matching the composer's keymap.
 rune.bind("ctrl+home", function() rune.pane.scroll_to_top("output") end)

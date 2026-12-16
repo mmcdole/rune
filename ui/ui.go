@@ -106,4 +106,6 @@ const (
 	PaneScrollDown                         // forward toward newer rows
 	PaneScrollToTop                        // to the oldest row
 	PaneScrollToBottom                     // back to live tailing
+	PanePageUp                             // one page toward older rows
+	PanePageDown                           // one page toward newer rows
 )
