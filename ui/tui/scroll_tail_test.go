@@ -157,3 +157,22 @@ func TestScrollTailEvictionCanLeaveOnlyOneScreen(t *testing.T) {
 		t.Fatalf("after eviction: live=%v new=%d view=%q", p.live, p.newLines, p.view())
 	}
 }
+
+func TestScrollTailDividerDuringSearch(t *testing.T) {
+	m := newBareModel(t)
+	setLayout(m, ui.LayoutNode{Type: ui.LayoutTypeColumn, Children: []ui.LayoutNode{
+		{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(1), Border: ui.PaneBorderNone, ScrollTail: 8},
+		{Type: ui.LayoutTypeInput},
+	}})
+	m.Update(printLineMsg("earlier match"))
+	for i := range 30 {
+		m.Update(printLineMsg(fmt.Sprintf("line %d", i)))
+	}
+	m.Update(ui.SearchOptions{Query: "match"})
+	screen := ansi.Strip(m.View().Content)
+	divider := "── ● LIVE " + strings.Repeat("─", 70)
+	above, below, ok := strings.Cut(screen, divider)
+	if !ok || !strings.Contains(above, "earlier match") || !strings.Contains(below, "line 29") || !strings.Contains(below, "Search:") {
+		t.Fatalf("expected labeled live output between history and search:\n%s", screen)
+	}
+}

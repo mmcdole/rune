@@ -185,7 +185,7 @@ func (p *pane) view() string {
 	rows := make([]string, p.height)
 	if !p.live && p.historyHeight < p.height {
 		p.fillRows(rows[:p.historyHeight], bottom)
-		rows[p.historyHeight] = p.styles.paneBorder.Render(strings.Repeat("─", p.width))
+		rows[p.historyHeight] = p.liveDivider()
 		p.fillLive(rows[p.historyHeight+1:], p.newest())
 	} else if p.live {
 		p.fillLive(rows, bottom)
@@ -204,6 +204,17 @@ func (p *pane) view() string {
 	p.cachedView = b.String()
 	p.cacheValid = true
 	return p.cachedView
+}
+
+// liveDivider leaves at least two rule cells on either side of the label.
+func (p *pane) liveDivider() string {
+	rule := p.styles.paneBorder.Render
+	const prefixWidth = 10 // "── ● LIVE "
+	if p.width < prefixWidth+2 {
+		return rule(strings.Repeat("─", p.width))
+	}
+	label := p.styles.liveDot.Render("●") + " " + p.styles.muted.Render("LIVE")
+	return rule("──") + " " + label + " " + rule(strings.Repeat("─", p.width-prefixWidth))
 }
 
 func (p *pane) fillLive(rows []string, bottom rowPos) {
