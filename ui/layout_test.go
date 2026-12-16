@@ -228,6 +228,14 @@ func TestNormalizeLayoutTreeRejectsInvalidStructure(t *testing.T) {
 			want: "align must be",
 		},
 		{
+			name: "tail is bounded",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", ScrollTail: MaxLayoutCells + 1}},
+			want: "scroll_tail must be between",
+		}, {
+			name: "tail requires a pane",
+			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypeInput, ScrollTail: 2}},
+			want: "scroll_tail is only valid on panes",
+		}, {
 			name: "pane rejects separator field",
 			tree: LayoutTree{Root: LayoutNode{Type: LayoutTypePane, Name: "chat", SeparatorChar: "="}},
 			want: "char is only valid on separator",

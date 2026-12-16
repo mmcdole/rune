@@ -123,6 +123,27 @@ along with the pane name. `scroll_down` past the end or `scroll_to_bottom`
 returns the pane to live tailing. Panes scroll by wrapped rows, so a scroll can
 stop inside a long line.
 
+### Keep live output visible while scrolling
+
+Set `scroll_tail` on a pane in your layout to keep the newest rows below a
+divider while you read history. Splitting is off by default on every pane.
+For example, these two leaves enable it only on the main output.
+
+```lua
+{ type = "pane", name = "output", border = "none", scroll_tail = 5 },
+{ type = "pane", name = "chat", size = 8 },
+```
+
+The five live rows include the prompt when present. PageUp and PageDown move
+through the history above the divider. New lines still count toward the
+scroll indicator even when visible below it. Scroll back to live or press
+Ctrl+End on output to remove the divider.
+
+The pane needs room for five history rows, one divider and the requested
+live rows. With this setting, the pane uses ordinary scrolling whenever
+it has fewer than 11 content rows. Omit `scroll_tail` or set it to zero to
+disable the split.
+
 ## The mirror pattern
 
 Triggers commonly copy or move categories of output into panes:

@@ -118,8 +118,8 @@ type LayoutTree struct {
 // reserves cells between active children, and Dividers draws a rule between
 // them when their borders do not already provide one. Hidden is the
 // local hidden state: valid on identified regions and pane
-// placements (name is the runtime handle for the latter). Title, Border, and
-// Align are pane-only; InputBorder is input-only; SeparatorChar is
+// placements (name is the runtime handle for the latter). Title, Border,
+// Align and ScrollTail are pane-only; InputBorder is input-only; SeparatorChar is
 // separator-only. A non-nil empty Title deliberately suppresses title text,
 // while nil requests the pane resource's generated title.
 type LayoutNode struct {
@@ -136,6 +136,7 @@ type LayoutNode struct {
 	Title         *string
 	Border        PaneBorder
 	Align         PaneAlign
+	ScrollTail    int // live rows while scrolled, including any prompt; zero disables splitting
 	InputBorder   InputBorder
 	SeparatorChar string
 }
@@ -299,6 +300,13 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 	if node.Title != nil {
 		value := *node.Title
 		node.Title = &value
+	}
+
+	if node.ScrollTail != 0 && node.Type != LayoutTypePane {
+		return LayoutNode{}, fmt.Errorf("%s: scroll_tail is only valid on panes", path)
+	}
+	if node.ScrollTail < 0 || node.ScrollTail > MaxLayoutCells {
+		return LayoutNode{}, fmt.Errorf("%s.scroll_tail must be between 0 and %d", path, MaxLayoutCells)
 	}
 
 	if node.IsContainer() {

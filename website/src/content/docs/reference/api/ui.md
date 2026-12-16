@@ -72,6 +72,7 @@ replacement but are rebuilt with the Lua VM on reload.
 | `hidden` | `pane`, identified non-root `row`, `column` | Initial local hidden state; default `false` |
 | `title` | `pane` | Optional string replacing the generated pane title; `""` suppresses title text |
 | `border` | `pane`, `input` | For `pane`: `"full"` (default), `"horizontal"`, or `"none"`. For `input`: `"horizontal"` (default), `"top"`, `"bottom"`, or `"none"` |
+| `scroll_tail` | `pane` | Live rows to keep below history while scrolling (integer from 0 to 16384, default 0) |
 | `align` | `pane` | `"top"` or `"bottom"` alignment when content is shorter than the pane; default `"bottom"` for `output`, `"top"` for other panes |
 | `char` | `separator` | One-cell separator character |
 
@@ -172,6 +173,10 @@ across a reflow. Pane presentation fields are set directly on the leaf:
   there are fewer wrapped rows than the pane's height. Omitting it defaults to
   `"bottom"` for `output` and `"top"` for every other pane. Once content fills
   the pane, scrolling and live tailing work the same either way.
+- `scroll_tail` (integer) reserves that many live rows, including any prompt,
+  while scrolled. Zero disables splitting. The pane must also fit a divider
+  and at least five history rows inside its borders. See
+  [split scrolling](/interface/panes/#keep-live-output-visible-while-scrolling).
 
 The assigned pane rectangle includes its border. Adjacent bordered panes with
 `gap = 0` share a boundary. Setting `border = "none"` gives all assigned cells

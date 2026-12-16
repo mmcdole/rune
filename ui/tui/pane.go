@@ -16,21 +16,23 @@ import (
 // carries the server prompt and search highlighting. Whether and where a pane
 // appears on screen is placement state owned by the layout tree.
 type pane struct {
-	name         string
-	scrollback   *scrollback
-	revision     uint64 // changes to text or prompt that may affect measured height
-	live         bool   // tailing the newest row; otherwise scrolled to the anchor
-	anchorSeq    uint64 // line holding the bottom visible row while scrolled
-	anchorCol    int    // column where that row starts within its line
-	height       int
-	width        int
-	newLines     int
-	cacheValid   bool
-	cachedView   string
-	prompt       string
-	styles       styleSet
-	align        ui.PaneAlign
-	hasPlacement bool
+	name          string
+	scrollback    *scrollback
+	revision      uint64 // changes to text or prompt that may affect measured height
+	live          bool   // tailing the newest row; otherwise scrolled to the anchor
+	anchorSeq     uint64 // line holding the bottom visible row while scrolled
+	anchorCol     int    // column where that row starts within its line
+	height        int
+	scrollTail    int // requested live rows from the layout
+	historyHeight int // available rows when scrolled, after sizing
+	width         int
+	newLines      int
+	cacheValid    bool
+	cachedView    string
+	prompt        string
+	styles        styleSet
+	align         ui.PaneAlign
+	hasPlacement  bool
 
 	rowMemo   []rowMemo              // wrapped row counts, indexed by seq modulo capacity
 	wrapCache map[uint64]wrappedLine // multi-row lines recently drawn at this width
@@ -179,20 +181,46 @@ func (p *pane) view() string {
 		return p.cachedView
 	}
 
-	bottom, live := p.resolve()
-	hasPrompt := live && p.prompt != ""
-	contentHeight := p.height
-	if hasPrompt {
-		contentHeight--
+	bottom := p.resolve()
+	rows := make([]string, p.height)
+	if !p.live && p.historyHeight < p.height {
+		p.fillRows(rows[:p.historyHeight], bottom)
+		rows[p.historyHeight] = p.styles.paneBorder.Render(strings.Repeat("─", p.width))
+		p.fillLive(rows[p.historyHeight+1:], p.newest())
+	} else if p.live {
+		p.fillLive(rows, bottom)
+	} else {
+		p.fillRows(rows, bottom)
 	}
 
+	var b strings.Builder
+	b.Grow(p.height * (p.width + 1))
+	for i, row := range rows {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(clipRow(row, p.width))
+	}
+	p.cachedView = b.String()
+	p.cacheValid = true
+	return p.cachedView
+}
+
+func (p *pane) fillLive(rows []string, bottom rowPos) {
+	if p.prompt != "" {
+		rows[len(rows)-1] = p.prompt
+		rows = rows[:len(rows)-1]
+	}
+	p.fillRows(rows, bottom)
+}
+
+func (p *pane) fillRows(rows []string, bottom rowPos) {
 	// Fill upward from the bottom row. Bottom-aligned panes (default for output)
 	// leave blank padding at the top when content is shorter than the window;
 	// top-aligned panes (default for user panes) shift rows up so content starts
 	// at row 0.
-	rows := make([]string, contentHeight)
 	if p.scrollback.len() > 0 {
-		y := contentHeight - 1
+		y := len(rows) - 1
 		var single [1]string
 		for line := bottom.line; line >= 0 && y >= 0; line-- {
 			lineRows := p.lineRows(line, &single)
@@ -209,24 +237,6 @@ func (p *pane) view() string {
 			clear(rows[used:])
 		}
 	}
-
-	var b strings.Builder
-	b.Grow(p.height * (p.width + 1))
-	for i, row := range rows {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(clipRow(row, p.width))
-	}
-	if hasPrompt {
-		if contentHeight > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(clipRow(p.prompt, p.width))
-	}
-	p.cachedView = b.String()
-	p.cacheValid = true
-	return p.cachedView
 }
 
 // write appends logical lines. Wrapping happens at render time.
@@ -299,16 +309,12 @@ func (p *pane) clearHighlight() {
 
 // pageUp scrolls up one page.
 func (p *pane) pageUp() {
-	if rows := p.height - 1; rows > 0 {
-		p.scrollUp(rows)
-	}
+	p.scrollUp(max(1, p.historyHeight-1))
 }
 
 // pageDown scrolls down one page.
 func (p *pane) pageDown() {
-	if rows := p.height - 1; rows > 0 {
-		p.scrollDown(rows)
-	}
+	p.scrollDown(max(1, p.historyHeight-1))
 }
 
 // scrollUp scrolls up by the given rows (toward older content).
@@ -316,7 +322,12 @@ func (p *pane) scrollUp(rows int) {
 	if rows <= 0 || p.scrollback.len() == 0 {
 		return
 	}
-	pos, _ := p.resolve()
+	var pos rowPos
+	if p.live {
+		pos = p.liveBoundary()
+	} else {
+		pos = p.resolve()
+	}
 	p.setAnchor(p.up(pos, rows))
 }
 
@@ -325,7 +336,7 @@ func (p *pane) scrollDown(rows int) {
 	if rows <= 0 || p.live {
 		return
 	}
-	pos, _ := p.resolve()
+	pos := p.resolve()
 	p.setAnchor(p.down(pos, rows))
 }
 
@@ -351,14 +362,14 @@ func (p *pane) centerOn(seq uint64, col int) {
 	if p.scrollback.len() == 0 {
 		return
 	}
-	p.setAnchor(p.down(p.locate(seq, col), (p.height+1)/2-1))
+	p.setAnchor(p.down(p.locate(seq, col), (p.historyHeight+1)/2-1))
 }
 
 // saveScroll captures the current position for a later restoreScroll.
 func (p *pane) saveScroll() scrollPos {
 	pos := scrollPos{live: p.live, newLines: p.newLines, appended: p.scrollback.appended}
 	if p.scrollback.len() > 0 {
-		bottom, _ := p.resolve()
+		bottom := p.resolve()
 		pos.bottomSeq = p.scrollback.seq(bottom.line)
 		pos.bottomCol = p.colOf(bottom)
 	}
@@ -384,7 +395,14 @@ func (p *pane) restoreScroll(pos scrollPos) {
 // resize keeps the same text at the bottom of a scrolled window: the
 // anchor names a line and column, which survive rewrapping.
 func (p *pane) resize(width, height int) {
-	if width != p.width || height != p.height {
+	// Keep at least five history rows above the one-row divider.
+	const minHistory = 5
+	history := height
+	if p.scrollTail > 0 && height >= minHistory+1+p.scrollTail {
+		history -= 1 + p.scrollTail
+	}
+	if width != p.width || height != p.height || history != p.historyHeight {
+		p.historyHeight = history
 		if width != p.width {
 			clear(p.wrapCache)
 		}
@@ -403,6 +421,11 @@ func (p *pane) onNewLines(count int) {
 	p.revision++
 	if !p.live {
 		p.newLines += count
+		// Only a ring no larger than the pane can lose enough wrapped
+		// rows on eviction for the entire buffer to fit again.
+		if len(p.scrollback.lines) <= p.height && p.scrollback.len() == len(p.scrollback.lines) {
+			p.setAnchor(p.locate(p.anchorSeq, p.anchorCol))
+		}
 	}
 	p.cacheValid = false
 }
@@ -519,45 +542,51 @@ func (p *pane) colOf(pos rowPos) int {
 
 // --- Scroll resolution ---
 
-// resolve maps the stored anchor onto the current width. An evicted
-// anchor pins to the oldest full window.
-func (p *pane) resolve() (rowPos, bool) {
+// resolve pins an evicted anchor to the oldest full window. Only
+// navigation checks the live boundary: a transient prompt disappearing
+// must not release the anchor while we are reading history.
+func (p *pane) resolve() rowPos {
 	if p.scrollback.len() == 0 {
-		return rowPos{}, true
+		return rowPos{}
 	}
 	if p.live {
-		return p.newest(), true
+		return p.newest()
 	}
-	return p.clamp(p.locate(p.anchorSeq, p.anchorCol))
+	return p.clampOldest(p.locate(p.anchorSeq, p.anchorCol))
 }
 
-// setAnchor makes pos the bottom visible row, or returns to live at the newest row.
-func (p *pane) setAnchor(pos rowPos) {
-	pos, live := p.clamp(pos)
-	p.live = live
-	if live {
-		p.newLines = 0
-	} else {
-		p.anchorSeq = p.scrollback.seq(pos.line)
-		p.anchorCol = p.colOf(pos)
+func (p *pane) clampOldest(pos rowPos) rowPos {
+	if top := p.down(rowPos{}, p.historyHeight-1); pos.before(top) {
+		return top
 	}
+	return pos
+}
+
+// setAnchor makes pos the bottom history row or resumes live output.
+func (p *pane) setAnchor(pos rowPos) {
+	if p.scrollback.len() == 0 {
+		p.scrollToBottom()
+		return
+	}
+	pos = p.clampOldest(pos)
+	if !pos.before(p.liveBoundary()) {
+		p.scrollToBottom()
+		return
+	}
+	p.live = false
+	p.anchorSeq = p.scrollback.seq(pos.line)
+	p.anchorCol = p.colOf(pos)
 	p.cacheValid = false
 }
 
-// clamp keeps a scrolled bottom row low enough that the window stays
-// full, and reports live once it reaches the newest row.
-func (p *pane) clamp(pos rowPos) (rowPos, bool) {
-	if p.scrollback.len() == 0 {
-		return rowPos{}, true
+// liveBoundary is the history bottom that would put the same text at
+// the top as the live view. Moving up one row then reveals one older row.
+func (p *pane) liveBoundary() rowPos {
+	reserve := p.height - p.historyHeight
+	if reserve > 0 && p.prompt != "" {
+		reserve--
 	}
-	if top := p.down(rowPos{}, p.height-1); pos.before(top) {
-		pos = top
-	}
-	newest := p.newest()
-	if !pos.before(newest) {
-		return newest, true
-	}
-	return pos, false
+	return p.up(p.newest(), reserve)
 }
 
 // locate finds the row holding column col of the line with sequence seq,
