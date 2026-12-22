@@ -20,6 +20,8 @@ rune.pane.is_hidden(name)             -- local hidden value; nil when not placed
 rune.pane.clear(name)                  -- empty the buffer; unknown is a no-op
 rune.pane.scroll_up(name, lines?)      -- scroll back; default 1
 rune.pane.scroll_down(name, lines?)    -- scroll forward; default 1
+rune.pane.page_up(name)                -- scroll back one page
+rune.pane.page_down(name)              -- scroll forward one page
 rune.pane.scroll_to_top(name)          -- jump to the oldest line
 rune.pane.scroll_to_bottom(name)       -- return to live tailing
 ```
@@ -79,15 +81,17 @@ Borders and titles belong to the layout declaration; see
 
 ## Scrolling
 
-The `scroll_*` functions operate on a pane by name. Use the reserved `output`
-name for server-output scrollback:
+The `scroll_*` and `page_*` functions operate on a pane by name. Use the
+reserved `output` name for server-output scrollback:
 
 ```lua
 rune.pane.scroll_up("output", 20)
 rune.pane.scroll_up("chat", 5)
 ```
 
-When supplied, `lines` must be a positive integer.
+When supplied, `lines` must be a positive integer. A page is one row
+less than the pane's visible history, with a minimum of one row, so it follows
+resizes and excludes any live tail.
 
 For [split scrolling](/interface/panes/#split-scrolling), set `scroll_tail`
 on the pane in your layout. The same scroll functions move the history
@@ -102,10 +106,10 @@ long line.
 
 ```lua
 rune.bind("shift+pgup", function()
-    rune.pane.scroll_up("chat", 5)
+    rune.pane.page_up("chat")
 end)
 rune.bind("shift+pgdown", function()
-    rune.pane.scroll_down("chat", 5)
+    rune.pane.page_down("chat")
 end)
 ```
 
