@@ -186,7 +186,7 @@ All handlers run; return values are ignored.
 | `connected` | address | Connection established |
 | `disconnecting` | none | Before Rune closes the connection on a local disconnect request |
 | `disconnected` | none | Connection closed |
-| `reloading` / `reloaded` | none | Around `/reload` (order: `reloading`, `ready`, `reloaded`) |
+| `reloading` / `reloaded` | none | Around `/reload` (order: `reloading`, `ready`, `reloaded`). `reloading` runs just before the old scripts are dropped, so state saved there is final |
 | `loaded` | path | After `/load` or `rune.load` loads a file (not for startup auto-load) |
 | `error` | message | On engine-level errors |
 | `callback_error` | info table | Whenever a registered callback raises an error |
@@ -200,6 +200,10 @@ All handlers run; return values are ignored.
 `/disconnect` and `rune.disconnect()` fire `disconnecting`. Rune also fires it
 if it cannot queue a required Telnet reply. A server-initiated close fires
 only `disconnected`.
+
+Connecting while already connected replaces the connection without firing
+`disconnecting` or `disconnected`. If a script resets something when a
+connection ends, reset it in `connecting` too.
 
 Rune closes the socket without waiting for sends queued by `disconnecting`
 handlers. To log out of a game, send its logout command while connected

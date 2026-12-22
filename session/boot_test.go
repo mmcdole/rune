@@ -218,11 +218,16 @@ func TestReloadRestoresDimensionsWithoutSyntheticResize(t *testing.T) {
 func TestReloadRequestsInOneEventRebuildOnce(t *testing.T) {
 	s, _, uiMock := newTestSession(t)
 	if err := s.engine.DoString("setup", `
-		reloading_count = 0
-		rune.hooks.on("reloading", function() reloading_count = reloading_count + 1 end)
+		local count, value = 0, "before"
+		rune.hooks.on("reloading", function()
+			count = count + 1
+			rune.session.set("reloading_count", tostring(count))
+			rune.session.set("value", value)
+			rune.reload() -- joins the reload in progress
+		end)
 		rune.reload()
 		rune.reload()
-		assert(reloading_count == 1, "reloading fired " .. reloading_count .. " times")
+		value = "after"
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +244,10 @@ func TestReloadRequestsInOneEventRebuildOnce(t *testing.T) {
 	if reloaded != 1 {
 		t.Fatalf("rebuilt %d times, want once: %v", reloaded, printed)
 	}
+	assertSessionLua(t, s.engine, `
+		assert(rune.session.get("reloading_count") == "1", "reloading fired more than once")
+		assert(rune.session.get("value") == "after", "reloading ran before the requesting event finished")
+	`)
 }
 
 func TestFirstSuccessfulReloadCompletesStartupOnce(t *testing.T) {

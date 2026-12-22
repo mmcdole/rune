@@ -153,14 +153,14 @@ A wrapper around the scripting seam in `script/`, which the Lunar backend
 implements by default and the LuaJIT backend implements under `-tags luajit`.
 
 - **Single Host interface:** The Engine depends on one `lua.Host` interface (`lua/host.go`). Session exposes it through an unexported `luaHost` adapter (`session/host.go`) that delegates to Session and its storage services. Tests substitute a mock Host.
-- **Reactivity:** The Engine updates a global `rune.state` table whenever system state changes (connection, scroll position), allowing scripts to reactively render UI elements.
+- **Reactivity:** The Engine updates `rune._state` whenever system state changes (connection, scroll position). Scripts read it through `rune.state`, a read-only proxy defined in Lua, to render UI elements reactively.
 - **Submitted lines:** Keyboard submissions and normal control sends share `Session.runInputLines` in `session/input.go`. The loop calls `Engine.ProcessSubmittedLine`, echoes the surviving text, then calls `Engine.ExecuteInputLine`. Lua expands history and runs input hooks in the first call, and executes local commands or game sends in the second. The pause between them lets Go echo the actual text before execution produces effects. See the submission flow below.
 - **Trigger matching:** The trigger module builds one `Matcher` per pass (output, prompt) from its registry snapshot, rebuilt only when the snapshot changes. Each line costs one Go call that returns the matching positions and captures; Lua then visits only those positions, plus open spans, in priority order. A rewrite re-matches the rest of the pass, so later triggers see it. Regex compilation is cached per Engine and shared with `rune.regex`.
 - **Config publication:** Go owns the typed config schema and defaults. Session compares the UI-facing settings from `Engine.Config()` against what the UI last received at the end of each event, publishing an update only when they differ. Startup and reload are single events, so everything core scripts, user scripts, and ready hooks set publishes as one snapshot.
 
 ## 2.4 Script Robustness
 
-- **Watchdog**: every Go→Lua entry runs under `Engine.guard` with a deadline (`Engine.CallTimeout`, default 5s). Runaway scripts are interrupted with an error; the VM stays usable. Nested entries share the outermost deadline. Host calls that legitimately block on the user (e.g. `open_editor` running `$EDITOR`) run under `Engine.pauseWatchdog`, which pauses the countdown and resumes with the remaining budget.
+- **Watchdog**: every Go→Lua entry runs under `Engine.guard` with a budget of running time (`Engine.CallTimeout`, default 5s). Time while the process is frozen, such as system sleep, barely counts. Runaway scripts are interrupted with an error; the VM stays usable. Nested entries share the outermost budget. Host calls that legitimately block on the user (e.g. `open_editor` running `$EDITOR`) run under `Engine.pauseWatchdog`, which pauses the countdown and resumes with the remaining budget.
 - **Handler isolation**: `rune.hooks._call` runs each handler under `pcall`; a throwing handler is reported and skipped, not allowed to abort the chain.
 - **Failure quarantine**: `rune._guarded_call(label, data, fn, ...)` (`lua/core/guard.lua`) tracks consecutive failures on a registry entry and disables it after 3 in a row, or at once when the watchdog interrupts it, since each repeat would stall the client for the full timeout. Used by every registry (hooks, triggers, aliases, timers, binds, bar renderers, slash commands, GMCP handlers) through `registry:call`. Commands are quarantined individually (`rune.command._dispatch`), so a broken user command cannot abort the internal input dispatcher.
 - **Degraded mode**: missing hook dispatch passes authored input onward unchanged; missing input routing falls back to verbatim physical-line sends or plain command sends while preserving `/quit` and `/reload`. Output falls back to raw text. An internal dispatcher that starts and then errors is never retried through Go, because it may already have sent part of the submission.
@@ -383,7 +383,7 @@ from aliases, triggers, timers, and other callbacks finish the partial line
 only when the connection accepts their game send. Deferring that finish to the
 end of the active batch keeps the wire write immediate while letting the
 callback that sent it rewrite or gag the visible line before it is committed.
-During inbound processing, `activeBatch` points to the `eventBatchState` for
+During inbound processing, `activeBatch` points to the `inboundBatch` for
 one `network.EventBatch`; it records whether server data arrived since the
 last prompt boundary and whether an accepted send owes a partial-line finish.
 Only after the complete batch has run
@@ -446,7 +446,7 @@ The `ui/tui/tui.go` file acts as an adapter, converting the Bubble Tea `Update`/
 
 ### 5.2 The Observer Pattern (Reactive State)
 
-The `rune.state` table in Lua serves as an observable state store. Go pushes updates to it; Lua reads from it during render cycles.
+`rune.state` in Lua serves as an observable state store. Go pushes updates to the `rune._state` table behind it; Lua reads from it during render cycles.
 
 ### 5.3 Typed Message Passing
 
