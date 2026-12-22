@@ -65,8 +65,9 @@ func newCountingUI() *countingUI {
 	}
 }
 
-func (u *countingUI) Run() error { <-u.done; return nil }
-func (u *countingUI) Quit()      { u.quitOnce.Do(func() { close(u.done) }) }
+func (u *countingUI) Run() error   { <-u.done; return nil }
+func (u *countingUI) Quit()        { u.quitOnce.Do(func() { close(u.done) }) }
+func (u *countingUI) EnableInput() {}
 func (u *countingUI) Events() <-chan ui.UIEvent {
 	return u.events
 }

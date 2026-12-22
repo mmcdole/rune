@@ -28,8 +28,8 @@ func (s *Session) startup() {
 	}
 
 	// The ready hook can change bindings. Queue input behind those changes.
-	if display, ok := s.ui.(interface{ EnableInput() }); ok && s.ctx.Err() == nil {
-		display.EnableInput()
+	if s.ctx.Err() == nil {
+		s.ui.EnableInput()
 	}
 }
 

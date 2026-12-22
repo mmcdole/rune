@@ -4,12 +4,14 @@ package ui
 import "github.com/mmcdole/rune/input"
 
 // UI is the Session-facing display and input contract.
-// Run drains output while scripts load. A UI that needs startup bindings
-// before accepting keys can implement EnableInput() to receive that signal.
+// Run drains output while scripts load.
 // Quit may be called concurrently and must unblock pending writes.
 type UI interface {
 	Run() error
 	Quit()
+	// EnableInput is called at most once, after startup publishes its bindings.
+	// Keys typed before then must wait for them.
+	EnableInput()
 
 	// Input/Output
 	Events() <-chan UIEvent

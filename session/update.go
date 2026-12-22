@@ -38,12 +38,28 @@ type githubRelease struct {
 }
 
 // updatePolicy lets tests inject a fake release source, clock, and running
-// version without mutating globals or contacting GitHub. Zero values use the
-// production defaults.
+// version without mutating globals or contacting GitHub.
 type updatePolicy struct {
 	currentVersion string
 	now            func() time.Time
 	fetchRelease   func(ctx context.Context) (githubRelease, error)
+}
+
+// withDefaults fills unset fields with the production values.
+func (p updatePolicy) withDefaults() updatePolicy {
+	if p.currentVersion == "" {
+		p.currentVersion = version.Number
+	}
+	if p.now == nil {
+		p.now = time.Now
+	}
+	if p.fetchRelease == nil {
+		userAgent := version.Name + "/" + strings.TrimPrefix(p.currentVersion, "v")
+		p.fetchRelease = func(ctx context.Context) (githubRelease, error) {
+			return fetchLatestGitHubRelease(ctx, updateReleasesAPIURL, userAgent)
+		}
+	}
+	return p
 }
 
 func updateCheckDisabledByEnv() bool {
@@ -62,11 +78,8 @@ func (s *Session) checkUpdatesAtStartup() {
 	if updateCheckDisabledByEnv() || !s.engine.CheckForUpdates() {
 		return
 	}
-	curStr := s.update.currentVersion
-	if curStr == "" {
-		curStr = version.Number
-	}
-	cur, ok := version.ParseStable(curStr)
+	policy := s.update.withDefaults()
+	cur, ok := version.ParseStable(policy.currentVersion)
 	if !ok {
 		return
 	}
@@ -74,32 +87,19 @@ func (s *Session) checkUpdatesAtStartup() {
 		return
 	}
 
-	nowFn := s.update.now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	now := nowFn()
-
 	cachePath := filepath.Join(s.config.StateDir, updateCacheFilename)
 	cache, hasCache := readUpdateCache(cachePath)
 	if hasCache && version.IsNewer(cache.Latest, cur.String()) {
 		s.engine.NotifyUpdateAvailable(cur.String(), cache.Latest, updateReleasesURL)
 	}
 
+	now := policy.now()
 	if hasCache && !now.Before(cache.CheckedAt) && now.Sub(cache.CheckedAt) < updateCheckTTL {
 		return
 	}
 
-	fetch := s.update.fetchRelease
-	if fetch == nil {
-		userAgent := version.Name + "/" + cur.String()
-		fetch = func(ctx context.Context) (githubRelease, error) {
-			return fetchLatestGitHubRelease(ctx, updateReleasesAPIURL, userAgent)
-		}
-	}
-
 	s.workers.Go(func() {
-		rel, err := fetch(s.ctx)
+		rel, err := policy.fetchRelease(s.ctx)
 		if err != nil || rel.Draft || rel.Prerelease {
 			return
 		}
@@ -108,7 +108,7 @@ func (s *Session) checkUpdatesAtStartup() {
 			return
 		}
 		_ = writeUpdateCache(cachePath, updateCache{
-			CheckedAt: nowFn().UTC(),
+			CheckedAt: policy.now().UTC(),
 			Latest:    latest.String(),
 		})
 	})
@@ -167,5 +167,5 @@ func writeUpdateCache(path string, c updateCache) error {
 	if err != nil {
 		return err
 	}
-	return storage.WriteJSON(path, data, 0700)
+	return storage.WriteJSON(path, data, 0o700)
 }

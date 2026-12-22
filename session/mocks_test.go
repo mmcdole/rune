@@ -185,6 +185,7 @@ func newMockUI() *mockUI {
 
 func (m *mockUI) Run() error                { <-m.done; return nil }
 func (m *mockUI) Quit()                     { m.quitOnce.Do(func() { close(m.done) }) }
+func (m *mockUI) EnableInput()              {}
 func (m *mockUI) Events() <-chan ui.UIEvent { return m.events }
 
 func (m *mockUI) Print(text string) {

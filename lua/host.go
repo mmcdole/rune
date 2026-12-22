@@ -127,6 +127,17 @@ type HTTPResponse struct {
 	Headers map[string]string
 }
 
+// ClientState holds the current client state for Lua access.
+type ClientState struct {
+	Connected    bool
+	Address      string
+	Scrolled     bool // output is scrolled back from live tailing
+	ScrollLines  int  // Lines behind live (when scrolled)
+	SearchActive bool // scrollback-search navigator is trapping input
+	Width        int  // Terminal width
+	Height       int  // Terminal height
+}
+
 // JSONStore is a Go-owned key→JSON file. Values are raw JSON (the lua package
 // converts Lua values). Writes are write-through and atomic; reads are served
 // from memory.

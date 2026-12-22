@@ -73,8 +73,8 @@ func (s *Session) send(data string) error {
 	if err != nil {
 		return err
 	}
-	if state := s.activeBatch; state != nil && state.connectionID == s.connectionID {
-		state.finishAfterSend = true
+	if active := s.activeBatch; active != nil && active.connectionID == s.connectionID {
+		active.finishAfterSend = true
 	} else {
 		s.finishPartialLine()
 	}

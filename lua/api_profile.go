@@ -40,11 +40,7 @@ func (e *Engine) registerProfileFuncs() {
 			if err != nil {
 				return fail(c, err)
 			}
-			list := make([]any, len(names))
-			for i, n := range names {
-				list[i] = n
-			}
-			c.Return(script.Tree{V: list})
+			c.Return(script.Tree{V: anySlice(names)})
 			return nil
 		},
 
