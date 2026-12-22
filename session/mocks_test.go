@@ -33,6 +33,8 @@ const (
 // validates the connection ID on every send, so ordering bugs between hook
 // dispatch and connection turnover fail here too.
 type mockNetwork struct {
+	frameErr error // returned by SendFrame when set
+
 	mu              sync.Mutex
 	sent            []string
 	gmcpSent        []struct{ Package, Data string }
@@ -106,6 +108,9 @@ func (m *mockNetwork) SendLine(connectionID uint64, data string) error {
 func (m *mockNetwork) SendFrame(connectionID uint64, frame []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.frameErr != nil {
+		return m.frameErr
+	}
 	if !m.connected || connectionID != m.connectionID {
 		return network.ErrNotConnected
 	}

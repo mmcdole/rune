@@ -15,9 +15,9 @@ import (
 	"github.com/mmcdole/rune/version"
 )
 
-// defaultCallTimeout bounds each entry into the Lua VM. A script that
-// exceeds it (e.g. an accidental infinite loop) is interrupted with an
-// error instead of hanging the event loop forever.
+// defaultCallTimeout bounds the running time of each entry into the Lua VM. A
+// script that exceeds it (e.g. an accidental infinite loop) is interrupted with
+// an error instead of hanging the event loop forever.
 const defaultCallTimeout = 5 * time.Second
 
 // Engine drives Rune's scripting environment through the engine-neutral
@@ -48,8 +48,8 @@ type Engine struct {
 
 	// Watchdog
 	CallTimeout time.Duration // Time budget per Lua entry; see defaultCallTimeout
-	inLua       bool          // True while inside a guarded Lua call (re-entrancy)
-	deadline    time.Time     // Active watchdog deadline; zero outside Lua
+	watchdog    watchdog
+	inLua       bool // True while inside a guarded Lua call (re-entrancy)
 
 	// True once the user has been warned that the core Lua pipeline is missing
 	// or violated a result contract. Reset for each VM generation.
@@ -83,6 +83,7 @@ func NewEngine(host Host) *Engine {
 		CallTimeout:  defaultCallTimeout,
 		startTime:    host.Now(),
 	}
+	e.watchdog.interrupt = e.vm.Interrupt
 	e.registerAPIs()
 	return e
 }
@@ -107,6 +108,7 @@ func (e *Engine) Init() error {
 // Close cleans up the VM.
 func (e *Engine) Close() {
 	e.host.TimerCancelAll()
+	e.watchdog.disarm()
 	e.vm.Close()
 }
 
@@ -139,22 +141,20 @@ func (e *Engine) DoFile(path string) error {
 	return e.guard(func() error { return e.vm.DoFile(resolved) })
 }
 
-// BeginExecution shares one watchdog deadline across a caller-owned sequence of
+// BeginExecution shares one watchdog budget across a caller-owned sequence of
 // Lua calls. Call the returned function exactly once (normally in a defer) to
-// report deadline exhaustion and release the scope. Nested scopes reuse the
-// current deadline. Only the Session goroutine may use an execution scope.
+// report its exhaustion and release the scope. Nested scopes reuse the current
+// budget. Only the Session goroutine may use an execution scope.
 func (e *Engine) BeginExecution() func(error) error {
 	owner := !e.inLua
-	var armErr error
 	if owner {
 		e.inLua = true
-		armErr = e.armWatchdog()
+		e.armWatchdog(e.CallTimeout)
 	}
 	return func(err error) error {
-		// pauseWatchdog can re-arm the deadline; always inspect the active one.
-		// pcall must not hide exhaustion of the shared deadline, and callers
+		// pcall must not hide exhaustion of the shared budget, and callers
 		// recognize it as context.DeadlineExceeded.
-		exceeded := e.deadlineExceeded()
+		exceeded := e.budgetExhausted()
 		if exceeded && !errors.Is(err, context.DeadlineExceeded) {
 			err = errors.Join(err, context.DeadlineExceeded)
 		}
@@ -162,9 +162,7 @@ func (e *Engine) BeginExecution() func(error) error {
 			return err
 		}
 		e.inLua = false
-		if disarmErr := e.setDeadline(time.Time{}); armErr != nil || disarmErr != nil {
-			err = errors.Join(err, armErr, disarmErr)
-		}
+		e.disarmWatchdog()
 		if exceeded {
 			e.quarantineRunaway()
 			// Only the outer scope adds the user-facing interruption message.
@@ -317,28 +315,27 @@ func (e *Engine) registerAPIs() {
 func (e *Engine) guard(fn func() error) (err error) {
 	finish := e.BeginExecution()
 	defer func() { err = finish(err) }()
-	if e.deadlineExceeded() {
+	if e.budgetExhausted() {
 		return context.DeadlineExceeded
 	}
 	return fn()
 }
 
-// armWatchdog gives the current Lua entry a full CallTimeout from now.
-func (e *Engine) armWatchdog() error {
-	return e.setDeadline(time.Now().Add(e.CallTimeout))
+// armWatchdog lets Lua run for budget before interrupting it, replacing any
+// earlier budget.
+func (e *Engine) armWatchdog(budget time.Duration) {
+	e.disarmWatchdog()
+	e.watchdog.arm(budget)
 }
 
-// setDeadline records and installs the watchdog deadline; zero disarms it.
-func (e *Engine) setDeadline(t time.Time) error {
-	e.deadline = t
-	if err := e.vm.SetDeadline(t); err != nil {
-		return fmt.Errorf("script watchdog: %w", err)
-	}
-	return nil
+func (e *Engine) disarmWatchdog() {
+	e.watchdog.disarm()
+	e.vm.ClearInterrupt()
 }
 
-func (e *Engine) deadlineExceeded() bool {
-	return !e.deadline.IsZero() && !time.Now().Before(e.deadline)
+func (e *Engine) budgetExhausted() bool {
+	left, armed := e.watchdog.remaining()
+	return armed && left <= 0
 }
 
 // quarantineRunaway disables the guarded callback the watchdog interrupted.
@@ -347,21 +344,15 @@ func (e *Engine) deadlineExceeded() bool {
 func (e *Engine) quarantineRunaway() {
 	e.inLua = true
 	defer func() { e.inLua = false }()
-	if err := e.armWatchdog(); err != nil {
-		e.host.Print(text.Red("[Error] " + err.Error()))
-		return
-	}
+	e.armWatchdog(e.CallTimeout)
 	found, err := e.vm.CallModule("rune", "_quarantine_runaway", 0, nil, nil)
-	exceeded := e.deadlineExceeded()
-	if disarmErr := e.setDeadline(time.Time{}); err == nil {
-		err = disarmErr
-	}
+	exceeded := e.budgetExhausted()
+	e.disarmWatchdog()
 	if exceeded {
 		// A quarantined hook itself timed out; clean up without dispatching hooks.
-		if armErr := e.armWatchdog(); armErr == nil {
-			_, _ = e.vm.CallModule("rune", "_quarantine_runaway", 0, []any{true}, nil)
-			_ = e.setDeadline(time.Time{})
-		}
+		e.armWatchdog(e.CallTimeout)
+		_, _ = e.vm.CallModule("rune", "_quarantine_runaway", 0, []any{true}, nil)
+		e.disarmWatchdog()
 	}
 	if err != nil {
 		e.host.Print(text.Red("[Error] quarantine runaway script: " + err.Error()))
@@ -372,19 +363,18 @@ func (e *Engine) quarantineRunaway() {
 
 // pauseWatchdog excludes time in the editor from the script's execution budget.
 func (e *Engine) pauseWatchdog(fn func()) error {
-	if e.deadline.IsZero() {
+	left, armed := e.watchdog.remaining()
+	if !armed {
 		fn()
 		return nil
 	}
-	remaining := time.Until(e.deadline)
-	if remaining <= 0 {
+	if left <= 0 {
 		return context.DeadlineExceeded
 	}
-	if err := e.setDeadline(time.Time{}); err != nil {
-		return err
-	}
+	e.disarmWatchdog()
 	fn()
-	return e.setDeadline(time.Now().Add(remaining))
+	e.armWatchdog(left)
+	return nil
 }
 
 // ---------------------------------------------------------------------------

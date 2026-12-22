@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"time"
 
 	"github.com/mmcdole/rune/ctl"
@@ -66,7 +67,10 @@ func (s *Session) endEventBatch(active *inboundBatch) {
 func (s *Session) applyProtocolEffect(active *inboundBatch, effect network.Effect) {
 	switch effect.Kind {
 	case network.EffectSendFrame:
-		if err := s.net.SendFrame(active.connectionID, effect.Data); err != nil {
+		// If the server has already hung up, its last text may still be in this
+		// batch or queued behind it. InboundDisconnect follows that text.
+		err := s.net.SendFrame(active.connectionID, effect.Data)
+		if err != nil && !errors.Is(err, network.ErrNotConnected) {
 			s.disconnect()
 		}
 	case network.EffectServerData:
