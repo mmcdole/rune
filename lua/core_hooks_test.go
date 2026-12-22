@@ -91,3 +91,21 @@ func TestSilencedConnectNoticeStillRemembersAddress(t *testing.T) {
 			"last_address = " .. tostring(rune.store.get("last_address")))
 	`)
 }
+
+// Another client on the same store must not redirect this one's /reconnect.
+func TestReconnectPrefersThisClientsAddress(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		rune.connect = function(addr) dialed = addr end
+		rune.store.set("last_address", "saved.example.com:4000")
+		rune.command._dispatch("reconnect", "")
+		assert(dialed == "saved.example.com:4000", "fresh client dialed " .. tostring(dialed))
+	`)
+	engine.NotifyConnected("mine.example.com:4000")
+	assertLua(t, engine, `
+		rune.store.set("last_address", "other.example.com:4000")
+		rune.command._dispatch("reconnect", "")
+		assert(dialed == "mine.example.com:4000", "dialed " .. tostring(dialed))
+	`)
+}

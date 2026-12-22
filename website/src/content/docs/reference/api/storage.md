@@ -68,7 +68,10 @@ the key.
 The store is backed by `store.json` under `rune.config_dir` —
 pretty-printed, so it is hand-editable while the client is closed.
 Writes hit disk immediately and atomically; reads are served from
-memory. A corrupt file at boot is preserved as `store.json.bak` and
+memory. Each write re-reads the file under a lock (`.store.json.lock`)
+and changes only its own key, so clients sharing a config directory keep
+each other's data. If the file has been broken by hand while Rune is
+running, writes return `nil, err` and leave it alone. A corrupt file at boot is preserved as `store.json.bak` and
 reported, never silently discarded.
 
 ## rune.world

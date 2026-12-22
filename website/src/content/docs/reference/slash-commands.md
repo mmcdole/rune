@@ -19,7 +19,7 @@ mode to send a literal slash or a password starting with `/`.
 | `/connect <host> <port> [tls\|tls+insecure]` | Connect directly |
 | `/connect <host:port>` | Address form; schemes `tls://`, `tls+insecure://` |
 | `/disconnect` | Close the connection |
-| `/reconnect` | Redial the last server (stored durably; survives `/reload` and restarts) |
+| `/reconnect` | Redial the last server this client connected to, or after a restart, the last one saved |
 | `/world add <name> <host> <port> [tls\|tls+insecure]` | Save a bookmark (also accepts a `host:port` address) |
 | `/world remove <name>` | Delete a bookmark |
 | `/world` / `/world list` / `/worlds` | List bookmarks |
