@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Store is a JSON object on disk, shared by every client using the same config
@@ -19,10 +20,15 @@ type Store struct {
 	disabled error
 }
 
-// OpenStore always returns a usable reader. Report the diagnostic once at boot.
-// A corrupt store can be replaced only after its original bytes are backed up.
+// OpenStore opens the values scripts save, <configDir>/store.json.
 func OpenStore(configDir string) (*Store, error) {
-	s := &Store{path: filepath.Join(configDir, "store.json"), values: make(map[string]json.RawMessage)}
+	return openStore(filepath.Join(configDir, "store.json"))
+}
+
+// openStore always returns a usable reader. Report the diagnostic once at boot.
+// A corrupt store can be replaced only after its original bytes are backed up.
+func openStore(path string) (*Store, error) {
+	s := &Store{path: path, values: make(map[string]json.RawMessage)}
 	// A config directory that is missing or read-only can still be read.
 	if unlock, err := s.lock(); err == nil {
 		defer unlock()
@@ -32,7 +38,7 @@ func OpenStore(configDir string) (*Store, error) {
 		return s, nil
 	}
 	if err != nil {
-		s.disabled = fmt.Errorf("reading %s: %w (durable store disabled this session)", s.path, err)
+		s.disabled = fmt.Errorf("reading %s: %w (saving to it is disabled this session)", s.path, err)
 		return s, s.disabled
 	}
 	values, err := decodeStore(data)
@@ -42,7 +48,7 @@ func OpenStore(configDir string) (*Store, error) {
 	}
 	backup := s.path + ".bak"
 	if renameErr := os.Rename(s.path, backup); renameErr != nil {
-		s.disabled = fmt.Errorf("%s is corrupt (%v), backup failed: %w (durable store disabled this session)", s.path, err, renameErr)
+		s.disabled = fmt.Errorf("%s is corrupt (%v), backup failed: %w (saving to it is disabled this session)", s.path, err, renameErr)
 		return s, s.disabled
 	}
 	return s, fmt.Errorf("%s is corrupt (%v); preserved as %s, starting empty", s.path, err, backup)
@@ -51,6 +57,11 @@ func OpenStore(configDir string) (*Store, error) {
 func (s *Store) Get(key string) (string, bool) {
 	raw, ok := s.values[key]
 	return string(raw), ok
+}
+
+// Keys returns the stored keys, sorted.
+func (s *Store) Keys() []string {
+	return slices.Sorted(maps.Keys(s.values))
 }
 
 func (s *Store) Set(key, rawJSON string) error {

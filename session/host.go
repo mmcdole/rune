@@ -89,11 +89,10 @@ func (h luaHost) HistoryAdd(cmd string) {
 	h.s.addHistorySubmission(input.Command(cmd))
 }
 
-// Durable store
+// Durable stores
 
-func (h luaHost) StoreSet(key, rawJSON string) error { return h.s.store.Set(key, rawJSON) }
-func (h luaHost) StoreGet(key string) (string, bool) { return h.s.store.Get(key) }
-func (h luaHost) StoreDelete(key string) error       { return h.s.store.Delete(key) }
+func (h luaHost) Store() lua.JSONStore  { return h.s.store }
+func (h luaHost) Worlds() lua.JSONStore { return h.s.worlds }
 
 // Logging
 

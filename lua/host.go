@@ -71,13 +71,9 @@ type Host interface {
 	HistoryEntries() []input.Submission
 	HistoryAdd(cmd string)
 
-	// Durable store: a Go-owned key→JSON store backed by
-	// <config>/store.json; survives client exit. Values are raw JSON
-	// (the lua package converts Lua values); writes are write-through
-	// and atomic. Reads are served from memory.
-	StoreSet(key, rawJSON string) error
-	StoreGet(key string) (string, bool)
-	StoreDelete(key string) error
+	// Durable stores, which survive client exit.
+	Store() JSONStore  // values scripts save: <config>/store.json
+	Worlds() JSONStore // bookmarks by name: <config>/worlds.json
 
 	// Logging: Go owns the file handle and mode so an active log survives
 	// /reload and is flushed/closed on exit. WHAT gets logged (which
@@ -129,4 +125,14 @@ type HTTPResponse struct {
 	Status  int
 	Body    string
 	Headers map[string]string
+}
+
+// JSONStore is a Go-owned key→JSON file. Values are raw JSON (the lua package
+// converts Lua values). Writes are write-through and atomic; reads are served
+// from memory.
+type JSONStore interface {
+	Get(key string) (string, bool)
+	Keys() []string // sorted
+	Set(key, rawJSON string) error
+	Delete(key string) error
 }

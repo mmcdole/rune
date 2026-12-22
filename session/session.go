@@ -31,7 +31,7 @@ var _ Network = (*network.TCPClient)(nil)
 
 // Config holds startup settings for a Session.
 type Config struct {
-	ConfigDir       string // Directory for the user's files (init.lua, store.json, worlds)
+	ConfigDir       string // Directory for the user's files (init.lua, store.json, worlds.json)
 	StateDir        string // Directory for files Rune writes while running (logs, ctl); empty: ConfigDir
 	ConnectTarget   string // CLI connect target (world, host port, or address)
 	ControlName     string // Opt-in local IPC control socket name (--control); empty disables IPC
@@ -71,13 +71,14 @@ type Session struct {
 	draft   draftState
 	history []input.Submission
 
-	store        *storage.Store
-	storeLoadErr error
-	profiles     *storage.Profiles
-	log          *storage.Log
-	update       updatePolicy
-	control      *ctl.Server
-	ctlBuf       *ctl.OutputBuffer
+	store     *storage.Store
+	worlds    *storage.Store
+	storeErrs []error // reported at boot
+	profiles  *storage.Profiles
+	log       *storage.Log
+	update    updatePolicy
+	control   *ctl.Server
+	ctlBuf    *ctl.OutputBuffer
 }
 
 // New prepares a session without starting any goroutines.
@@ -103,7 +104,10 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 	if cfg.ControlName != "" {
 		s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
 	}
-	s.store, s.storeLoadErr = storage.OpenStore(cfg.ConfigDir)
+	var storeErr, worldsErr error
+	s.store, storeErr = storage.OpenStore(cfg.ConfigDir)
+	s.worlds, worldsErr = storage.OpenWorlds(cfg.ConfigDir, s.store)
+	s.storeErrs = []error{storeErr, worldsErr}
 	s.engine = lua.NewEngine(luaHost{s})
 	s.engine.RegisterDirectories(cfg.ConfigDir, cfg.StateDir)
 

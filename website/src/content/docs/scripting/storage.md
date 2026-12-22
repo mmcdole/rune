@@ -66,7 +66,8 @@ delete, so don't use the store to pass messages between them.
 
 ## Worlds
 
-Named bookmarks, stored durably under the `"worlds"` key:
+Named bookmarks, saved in `worlds.json` in the config directory. They have
+their own file so you can keep them in git without your scripts' data:
 
 ```txt
 /world add viking vikingmud.org 2001
@@ -92,8 +93,11 @@ stores a character name per world and reads it back on connect.
 - Unstorable values (functions, cycles, mixed-key tables) return
   `nil, err` instead of writing — check the return when storing anything
   built at runtime.
-- A corrupt `store.json` is preserved as `store.json.bak` at boot and
-  reported, never silently discarded.
+- A corrupt `store.json` or `worlds.json` is preserved with a `.bak`
+  suffix at boot and reported, never silently discarded.
+- Rune 0.15 and earlier kept worlds in `store.json`. They move to
+  `worlds.json` the first time a newer version starts, and older versions
+  no longer see them.
 - `store.json` is plaintext on disk, so keep passwords out of it. The
   [auto-login recipe](/cookbook/autologin/) shows alternatives.
 

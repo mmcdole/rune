@@ -4,7 +4,7 @@ description: Full signatures for the session store, the durable store, and world
 ---
 
 Two Go-owned stores with different lifetimes, plus world bookmarks
-built on the durable one. For a task-oriented introduction, see
+in a file of their own. For a task-oriented introduction, see
 [Storage & Worlds](/scripting/storage/).
 
 ## Quick reference
@@ -31,7 +31,7 @@ The name encodes the lifetime:
 | Survives `/reload` | yes | yes |
 | Survives client exit | **no** | **yes** (disk: `<config>/store.json`) |
 | Values | strings only | strings, numbers, booleans, JSON-able tables |
-| Use for | combat toggles, counters, mid-session scratch | bookmarks, settings, anything durable |
+| Use for | combat toggles, counters, mid-session scratch | settings, counts, anything durable |
 
 ## rune.session
 
@@ -76,8 +76,8 @@ reported, never silently discarded.
 
 ## rune.world
 
-Named server bookmarks, kept in `rune.store` under the `"worlds"`
-key. `/connect <name>` resolves bookmarks before host:port parsing,
+Named server bookmarks, kept in `worlds.json` under `rune.config_dir`
+and saved the same way as `rune.store`. `/connect <name>` resolves bookmarks before host:port parsing,
 and bare `/connect` opens a picker over them.
 
 ### rune.world.add

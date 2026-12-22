@@ -254,8 +254,8 @@ func TestJSONCompatibilityPolicy(t *testing.T) {
  `); err != nil {
 		t.Fatal(err)
 	}
-	if host.StoreData["empty"] != "{}" || host.StoreData["large"] != "9007199254740992" || host.StoreData["rawbytes"] != "\"\ufffd\"" {
-		t.Fatalf("unexpected store encodings: %+v", host.StoreData)
+	if host.StoreFile.Data["empty"] != "{}" || host.StoreFile.Data["large"] != "9007199254740992" || host.StoreFile.Data["rawbytes"] != "\"\ufffd\"" {
+		t.Fatalf("unexpected store encodings: %+v", host.StoreFile.Data)
 	}
 	engine.OnGMCP("Test.Data", `{"n":null,"a":1,"a":2,"large":9007199254740992}`)
 	if err := engine.DoString("check compatibility", `assert(gmcp_json_seen)`); err != nil {
