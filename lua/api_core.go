@@ -41,10 +41,12 @@ func (e *Engine) registerCoreFuncs() {
 			return nil
 		},
 
-		// rune._echo(text): Outputs text to the local game window
+		// rune._echo(text): Outputs text to the local game window and
+		// returns the string printed (numbers are formatted here).
 		"_echo": func(c *script.Call) error {
 			msg := c.Str(1)
 			e.host.Print(msg)
+			c.Return(msg)
 			return nil
 		},
 

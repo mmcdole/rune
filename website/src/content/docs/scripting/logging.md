@@ -1,6 +1,6 @@
 ---
 title: Logging
-description: Session transcripts that read like your screen, with a logging policy you can rewrite.
+description: Session transcripts of your game, with a logging policy you can rewrite.
 ---
 
 One command starts a transcript:

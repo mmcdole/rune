@@ -230,12 +230,10 @@ rune._on_watchdog_reset(function() in_print_event = false end)
 -- Print text to the main window, then tell "print" handlers (log-print).
 -- Rune's own messages use rune._echo, which fires nothing.
 function rune.echo(text)
-    if type(text) == "number" then
-        text = tostring(text)
-    elseif type(text) ~= "string" then
+    if type(text) ~= "string" and type(text) ~= "number" then
         rune._raise("rune.echo: text must be a string")
     end
-    rune._echo(text)
+    text = rune._echo(text)
     if in_print_event then return end
     in_print_event = true
     rune.hooks._call("print", text)

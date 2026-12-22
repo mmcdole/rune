@@ -196,7 +196,7 @@ All handlers run; return values are ignored.
 | `window_size_changed` | width, height | On the first reported terminal size and every resize; `rune.state.width`/`height` already hold the new values |
 | `gmcp` | package, data, raw JSON | On every GMCP message, before package-specific `rune.gmcp.on` handlers |
 | `gmcp_enabled` | none | GMCP negotiated; the core handler sends `Core.Hello` |
-| `print` | text | After a script prints with `rune.echo`, or `/echo` runs. Rune's own messages do not fire it, and neither does `rune.echo` inside a `print` handler |
+| `print` | text | After a script prints with `rune.echo`, or `/echo` runs. Rune's own messages and Lua's `print()` do not fire it, and neither does `rune.echo` inside a `print` handler |
 
 `/disconnect` and `rune.disconnect()` fire `disconnecting`. Rune also fires it
 if it cannot queue a required Telnet reply. A server-initiated close fires

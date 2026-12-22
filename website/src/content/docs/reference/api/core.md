@@ -11,7 +11,7 @@ introduction, see [Scripting Basics](/getting-started/scripting-basics/).
 ```lua
 rune.send(text)        -- process command syntax and aliases, then send
 rune.send_raw(text)    -- game lines, bypassing command processing
-rune.echo(text)        -- print to the local display only
+rune.echo(text)        -- print locally; never sent to the game
 rune.connect(address)  -- "host:port", optional tls:// scheme
 rune.disconnect()      -- close the connection
 rune.load(path)        -- run a Lua script; true, or nil + error

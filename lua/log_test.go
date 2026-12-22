@@ -125,7 +125,7 @@ func TestLogIncludesScriptEcho(t *testing.T) {
 	startTestLog(t, engine, host, "nil")
 	assertLua(t, engine, `
 		rune.echo(rune.style.red("plain"))
-		rune.echo(42)
+		rune.echo(1e15)
 		rune.trigger.exact("ugly", function()
 			rune.echo("tidy")
 			return false
@@ -133,7 +133,7 @@ func TestLogIncludesScriptEcho(t *testing.T) {
 	`)
 	engine.OnOutput(text.NewLine("ugly"))
 	dispatchTestCommand(engine, "/echo typed")
-	wantLogWrites(t, host, "plain", "42", "tidy", "typed")
+	wantLogWrites(t, host, "plain", "1000000000000000", "tidy", "typed")
 
 	assertLua(t, engine, `rune.log.stop()`)
 	startTestLog(t, engine, host, "{ raw = true }")

@@ -161,7 +161,7 @@ characters are made visible, then the `"echo"`
 [hook event](/reference/api/hooks/) runs, so the core styling, the
 `log-echo` logging policy, and your own echo handlers all see it and may
 rewrite or hide it. Returns nothing. Unlike `rune.echo`, which prints text
-as is, this is for a line that should appear (and be logged) as if typed.
+as is, this is for a line that should appear as if typed.
 
 It echoes unconditionally, like `rune.history.add`. An `input` hook that
 consumes a line and echoes it itself should check `ctx.hidden` first, so a
