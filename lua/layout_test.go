@@ -79,12 +79,12 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 					size = "2fr",
 					dividers = true,
 					children = {
-						{ type = "pane", name = "output", size = "2fr", border = "none", align = "top" },
+						{ type = "pane", name = "output", size = "2fr", border = "none", align = "top", scroll_tail = 5 },
 						{
 							type = "column", id = "sidebar", hidden = true,
 							size = "30%", min_size = 20, max_size = 40,
 							children = {
-								{ type = "pane", name = "chat", title = "Chat", border = "horizontal", align = "bottom" },
+								{ type = "pane", name = "chat", title = "Chat", border = "horizontal", align = "bottom", scroll_tail = 0 },
 								{ type = "bar", name = "vitals", size = 1 },
 							},
 						},
@@ -107,7 +107,7 @@ func TestLayoutParsesDirectStrictTreeWithFlatLeafFields(t *testing.T) {
 				Size:     ui.Fraction(2),
 				Dividers: true,
 				Children: []ui.LayoutNode{
-					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(2), Border: ui.PaneBorderNone, Align: ui.PaneAlignTop},
+					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Size: ui.Fraction(2), Border: ui.PaneBorderNone, Align: ui.PaneAlignTop, ScrollTail: ui.ScrollTail{Size: ui.Cells(5)}},
 					{
 						Type: ui.LayoutTypeColumn, ID: "sidebar", Hidden: true,
 						Size: ui.Percent(30), MinSize: intPtr(20), MaxSize: intPtr(40),
@@ -340,6 +340,18 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 		{name: "pane border value", body: `{ type="column",children={{type="pane",name="output",border="rounded"},{type="input"}} }`, want: "border must be"},
 		{name: "pane align type", body: `{ type="column",children={{type="pane",name="output",align=1},{type="input"}} }`, want: "align must be a string"},
 		{name: "pane align value", body: `{ type="column",children={{type="pane",name="output",align="middle"},{type="input"}} }`, want: "align must be"},
+		{name: "fractional tail", body: `{type="pane",name="output",scroll_tail=1.5}`, want: "scroll_tail must be a finite integer"},
+		{name: "negative tail", body: `{type="pane",name="chat",scroll_tail=-1}`, want: "scroll_tail must be between"},
+		{name: "missing tail size", body: `{type="pane",name="output",scroll_tail={min_size=5}}`, want: "scroll_tail.size is required"},
+		{name: "unknown tail field", body: `{type="pane",name="output",scroll_tail={size=5,min=1}}`, want: `scroll_tail has unknown field "min"`},
+		{name: "numeric tail key", body: `{type="pane",name="output",scroll_tail={5}}`, want: "scroll_tail field names must be strings"},
+		{name: "auto tail", body: `{type="pane",name="output",scroll_tail="auto"}`, want: "scroll_tail must be a row count or percentage"},
+		{name: "weighted tail", body: `{type="pane",name="output",scroll_tail={size="1fr"}}`, want: "size must be a row count or percentage"},
+		{name: "oversized percentage", body: `{type="pane",name="output",scroll_tail="101%"}`, want: "value must be between 1 and 100"},
+		{name: "zero minimum", body: `{type="pane",name="output",scroll_tail={size=8,min_size=0}}`, want: "scroll_tail.min_size must be between"},
+		{name: "inverted tail bounds", body: `{type="pane",name="output",scroll_tail={size="25%",min_size=5,max_size=3}}`, want: "scroll_tail: min_size must not exceed max_size"},
+		{name: "fixed tail outside bounds", body: `{type="pane",name="output",scroll_tail={size=8,max_size=4}}`, want: "scroll_tail: fixed size 8 exceeds max_size 4"},
+		{name: "bar tail", body: `{type="bar",name="status",scroll_tail=0}`, want: `unknown field "scroll_tail"`},
 		{name: "bar align", body: `{ type="column",children={{type="pane",name="output"},{type="bar",name="status",align="top"},{type="input"}} }`, want: `unknown field "align"`},
 		{name: "input border type", body: `{ type="column",children={{type="pane",name="output"},{type="input",border=false}} }`, want: "border must be a string"},
 		{name: "input border value", body: `{ type="column",children={{type="pane",name="output"},{type="input",border="full"}} }`, want: "border must be"},
@@ -368,6 +380,29 @@ func TestLayoutValidationIsStrictAndAtomic(t *testing.T) {
 				t.Fatalf("invalid replacement published %d presentation changes", got)
 			}
 		})
+	}
+}
+
+func TestScrollTailSizeForms(t *testing.T) {
+	engine, _, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `
+		rune.ui.layout({type="column", children={
+			{type="pane", name="output", scroll_tail={size="25%", min_size=5, max_size=12}},
+			{type="pane", name="chat", scroll_tail="30%"},
+			{type="pane", name="log", scroll_tail={size=8, min_size=3}},
+			{type="input"},
+		}})
+	`)
+	panes := engine.Layout().Root.Children
+	for i, want := range []ui.ScrollTail{
+		{Size: ui.Percent(25), MinSize: 5, MaxSize: 12},
+		{Size: ui.Percent(30)},
+		{Size: ui.Cells(8), MinSize: 3},
+	} {
+		if got := panes[i].ScrollTail; got != want {
+			t.Errorf("%s tail = %+v, want %+v", panes[i].Name, got, want)
+		}
 	}
 }
 

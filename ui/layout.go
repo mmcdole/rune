@@ -104,6 +104,15 @@ func Percent(percent int) LayoutSize {
 // AutoSize returns a rule that uses the widget's measured preferred size.
 func AutoSize() LayoutSize { return LayoutSize{Kind: LayoutSizeAuto} }
 
+// ScrollTail sizes the live rows inside a scrolled pane. A zero value
+// disables splitting. Size is in rows or a percentage of content height.
+// Zero bounds mean one live row minimum and no explicit maximum.
+type ScrollTail struct {
+	Size    LayoutSize
+	MinSize int
+	MaxSize int
+}
+
 // LayoutTree is the representation shared across the layout pipeline. Raw Lua
 // table shape is normalized before construction.
 type LayoutTree struct {
@@ -118,8 +127,8 @@ type LayoutTree struct {
 // reserves cells between active children, and Dividers draws a rule between
 // them when their borders do not already provide one. Hidden is the
 // local hidden state: valid on identified regions and pane
-// placements (name is the runtime handle for the latter). Title, Border, and
-// Align are pane-only; InputBorder is input-only; SeparatorChar is
+// placements (name is the runtime handle for the latter). Title, Border,
+// Align and ScrollTail are pane-only; InputBorder is input-only; SeparatorChar is
 // separator-only. A non-nil empty Title deliberately suppresses title text,
 // while nil requests the pane resource's generated title.
 type LayoutNode struct {
@@ -136,6 +145,7 @@ type LayoutNode struct {
 	Title         *string
 	Border        PaneBorder
 	Align         PaneAlign
+	ScrollTail    ScrollTail
 	InputBorder   InputBorder
 	SeparatorChar string
 }
@@ -301,6 +311,22 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 		node.Title = &value
 	}
 
+	if tail := node.ScrollTail; tail != (ScrollTail{}) {
+		if node.Type != LayoutTypePane {
+			return LayoutNode{}, fmt.Errorf("%s: scroll_tail is only valid on panes", path)
+		}
+		if tail.Size.Kind != LayoutSizeCells && tail.Size.Kind != LayoutSizePercent {
+			return LayoutNode{}, fmt.Errorf("%s.scroll_tail: size must be a row count or percentage", path)
+		}
+		maximum := tail.MaxSize
+		if maximum == 0 {
+			maximum = MaxLayoutCells
+		}
+		if err := validateSizing(tail.Size, tail.MinSize, maximum, path+".scroll_tail"); err != nil {
+			return LayoutNode{}, err
+		}
+	}
+
 	if node.IsContainer() {
 		if node.Gap < 0 || node.Gap > MaxLayoutCells {
 			return LayoutNode{}, fmt.Errorf("%s: gap must be between 0 and %d cells", path, MaxLayoutCells)
@@ -351,24 +377,36 @@ func (v *layoutValidation) node(node LayoutNode, path string, depth int, root bo
 }
 
 func validateNodeSize(node LayoutNode, path string) error {
-	if err := validateLayoutSize(node.Size); err != nil {
+	minimum, maximum := 0, MaxLayoutCells
+	if node.MinSize != nil {
+		minimum = *node.MinSize
+	}
+	if node.MaxSize != nil {
+		maximum = *node.MaxSize
+	}
+	return validateSizing(node.Size, minimum, maximum, path)
+}
+
+// validateSizing checks a preferred size and its bounds.
+func validateSizing(size LayoutSize, minimum, maximum int, path string) error {
+	if err := validateLayoutSize(size); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if node.MinSize != nil && (*node.MinSize < 0 || *node.MinSize > MaxLayoutCells) {
+	if minimum < 0 || minimum > MaxLayoutCells {
 		return fmt.Errorf("%s: min_size must be between 0 and %d cells", path, MaxLayoutCells)
 	}
-	if node.MaxSize != nil && (*node.MaxSize < 1 || *node.MaxSize > MaxLayoutCells) {
+	if maximum < 1 || maximum > MaxLayoutCells {
 		return fmt.Errorf("%s: max_size must be between 1 and %d cells", path, MaxLayoutCells)
 	}
-	if node.MinSize != nil && node.MaxSize != nil && *node.MinSize > *node.MaxSize {
+	if minimum > maximum {
 		return fmt.Errorf("%s: min_size must not exceed max_size", path)
 	}
-	if node.Size.Kind == LayoutSizeCells {
-		if node.MinSize != nil && node.Size.Value < *node.MinSize {
-			return fmt.Errorf("%s: fixed size %d is below min_size %d", path, node.Size.Value, *node.MinSize)
+	if size.Kind == LayoutSizeCells {
+		if size.Value < minimum {
+			return fmt.Errorf("%s: fixed size %d is below min_size %d", path, size.Value, minimum)
 		}
-		if node.MaxSize != nil && node.Size.Value > *node.MaxSize {
-			return fmt.Errorf("%s: fixed size %d exceeds max_size %d", path, node.Size.Value, *node.MaxSize)
+		if size.Value > maximum {
+			return fmt.Errorf("%s: fixed size %d exceeds max_size %d", path, size.Value, maximum)
 		}
 	}
 	return nil

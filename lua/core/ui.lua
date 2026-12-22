@@ -15,6 +15,7 @@
 --   rune.pane.create/write/replace/clear(name, ...)
 --   rune.pane.show/hide/toggle/is_hidden(name)
 --   rune.pane.scroll_up/scroll_down(name, lines), scroll_to_top/bottom(name)
+--   rune.pane.page_up/page_down(name)
 --   rune.clipboard.set(text)                  -- OSC 52
 --
 -- Notes:
@@ -120,6 +121,8 @@ rune.pane = {
     clear = rune._pane.clear,
     scroll_up = rune._pane.scroll_up,
     scroll_down = rune._pane.scroll_down,
+    page_up = rune._pane.page_up,
+    page_down = rune._pane.page_down,
     scroll_to_top = rune._pane.scroll_to_top,
     scroll_to_bottom = rune._pane.scroll_to_bottom,
 }
@@ -144,8 +147,8 @@ rune.ui.layout({
     },
 })
 
-rune.bind("pgup", function() rune.pane.scroll_up("output", 20) end)
-rune.bind("pgdown", function() rune.pane.scroll_down("output", 20) end)
+rune.bind("pgup", function() rune.pane.page_up("output") end)
+rune.bind("pgdown", function() rune.pane.page_down("output") end)
 -- Bare Home/End are deliberately unbound: they fall through to the
 -- input widget as cursor-to-start/end, matching the composer's keymap.
 rune.bind("ctrl+home", function() rune.pane.scroll_to_top("output") end)

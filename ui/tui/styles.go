@@ -22,6 +22,7 @@ type styleSet struct {
 	// Panes
 	paneHeader lipgloss.Style
 	paneBorder lipgloss.Style
+	liveDot    lipgloss.Style
 
 	// Misc
 	muted   lipgloss.Style
@@ -58,6 +59,8 @@ func defaultStyles() styleSet {
 			Background(lipgloss.Color("62")),
 		paneBorder: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("240")),
+
+		liveDot: lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
 
 		// Misc
 		muted: lipgloss.NewStyle().

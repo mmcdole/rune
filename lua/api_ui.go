@@ -222,6 +222,10 @@ func (e *Engine) registerPaneFuncs() {
 			return nil
 		},
 
+		// The TUI knows the current viewport height when the key is handled.
+		"page_up":   e.paneScroll("page_up", ui.PanePageUp, false),
+		"page_down": e.paneScroll("page_down", ui.PanePageDown, false),
+
 		// rune._pane.scroll_*(name[, lines]): move a pane's scroll position
 		"scroll_up":        e.paneScroll("scroll_up", ui.PaneScrollUp, true),
 		"scroll_down":      e.paneScroll("scroll_down", ui.PaneScrollDown, true),
