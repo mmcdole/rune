@@ -161,36 +161,36 @@ func TestLogOmitsRuneMessages(t *testing.T) {
 	wantLogWrites(t, host, "boom")
 }
 
-func TestLogPrintHookCanBeReplacedOrDisabled(t *testing.T) {
+func TestLogEchoHookCanBeReplacedOrDisabled(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
 	startTestLog(t, engine, host, "nil")
 	assertLua(t, engine, `
-		rune.hooks.on("print", function(text) rune.log.write("[stamp] " .. text) end,
-			{ name = "log-print", priority = 200 })
+		rune.hooks.on("echo", function(text) rune.log.write("[stamp] " .. text) end,
+			{ name = "log-echo", priority = 200 })
 		rune.echo("one")
-		rune.hooks.disable("log-print")
+		rune.hooks.disable("log-echo")
 		rune.echo("two")
 	`)
 	wantLogWrites(t, host, "[stamp] one")
 }
 
-// A "print" handler may echo without recursing, and a handler the watchdog
+// An "echo" handler may echo without recursing, and a handler the watchdog
 // interrupts must not leave the event off for good.
-func TestPrintHookReentry(t *testing.T) {
+func TestEchoHookReentry(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 
 	assertLua(t, engine, `
 		seen = {}
-		rune.hooks.on("print", function(text)
+		rune.hooks.on("echo", function(text)
 			seen[#seen + 1] = text
 			rune.echo("nested " .. text)
 		end)
 		rune.echo("a")
 		assert(#seen == 1, "a handler's own echo must not fire the event")
-		rune.hooks.on("print", function() `+runawayLoop()+` end, { name = "runaway" })
+		rune.hooks.on("echo", function() `+runawayLoop()+` end, { name = "runaway" })
 	`)
 	if last := host.PrintCalls[len(host.PrintCalls)-1]; last != "nested a" {
 		t.Fatalf("last print = %q, want the handler's echo", last)

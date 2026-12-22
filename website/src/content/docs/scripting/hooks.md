@@ -34,7 +34,7 @@ Handlers run in priority order:
 | `input` | one physical line, context | Before echo and history: a string, including `""`, replaces the text for later handlers, `false` consumes that line, and any other value leaves it unchanged. The context is read-only: `context.mode` is `"command"` or `"verbatim"`, and `context.hidden` is `true` while the server hides input (a password prompt). |
 | `output` | a line object | Once per complete line. `false` gags, a string rewrites. The core handler runs output triggers at priority 100. |
 | `prompt` | a line object, `confirmed` | Cumulative partial-line observation (`false`) or GA/EOR-confirmed prompt (`true`). The core runs prompt triggers at priority 100. |
-| `echo` | one display-safe line of the final input | Like `output` but a plain string. Terminal controls have already been made visible. The `> ` prefix comes from the core `echo-style` handler; register your own under that name to replace it. |
+| `input_echo` | one display-safe line of the final input | Like `output` but a plain string. Terminal controls have already been made visible. The `> ` prefix comes from the core `input-echo-style` handler; register your own under that name to replace it. |
 
 For every data-flow event, rewrites chain: a handler returning a string
 replaces the text for subsequent handlers, `nil` or another value passes the
@@ -50,7 +50,7 @@ skip the affected line. Scripts intentionally sending several lines can call
 `rune.send` or `rune.send_raw`, then return `false`.
 
 Rune saves surviving lines together as one history entry after processing.
-Input hooks, echo hooks, and command handlers do not yet see that entry.
+Input hooks, `input_echo` hooks, and command handlers do not yet see that entry.
 Explicit script additions appear immediately in both history reads and later
 history expansion.
 
@@ -157,7 +157,7 @@ end)
 
 ## Priorities in practice
 
-The core's output, prompt, and echo handlers sit at priority 100. Run before
+The core's output, prompt, and `input_echo` handlers sit at priority 100. Run before
 them to see the pre-trigger/pre-style value, or after them to see their result;
 the session logger, for example, is `log-output` at priority 200.
 

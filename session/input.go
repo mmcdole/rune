@@ -104,7 +104,7 @@ func (s *Session) submit(event ui.InputSubmittedMsg) {
 			return
 		}
 		history = append(history, line)
-		if styled, show := s.engine.OnEcho(line); show {
+		if styled, show := s.engine.OnInputEcho(line); show {
 			s.ui.Print(text.SanitizeDisplay(styled))
 		}
 		s.recordControlEntry(ctl.KindSend, line)

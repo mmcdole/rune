@@ -13,10 +13,10 @@
 -- Notes:
 --   Written: server output after triggers (rewritten as rewritten, gagged
 --   lines skipped), the local echo of typed input, and what scripts print
---   with rune.echo. Rune's own messages, prompts, and panes are not. Echo
---   never fires while the server hides input, so passwords stay out. Plain
+--   with rune.echo. Rune's own messages, prompts, and panes are not. Input
+--   echo never fires while the server hides input, so passwords stay out. Plain
 --   mode strips ANSI. Change the policy by re-registering the "log-output" /
---   "log-echo" / "log-print" hooks.
+--   "log-input-echo" / "log-echo" hooks.
 
 local green, red, gray = rune.style.green, rune.style.red, rune.style.gray
 
@@ -86,17 +86,17 @@ rune.hooks.on("output", function(line)
     end
 end, { name = "log-output", priority = 200 })
 
+rune.hooks.on("input_echo", function(text)
+    if mode then
+        write(mode == "raw" and text or rune._strip_ansi(text))
+    end
+end, { name = "log-input-echo", priority = 200 })
+
 rune.hooks.on("echo", function(text)
     if mode then
         write(mode == "raw" and text or rune._strip_ansi(text))
     end
 end, { name = "log-echo", priority = 200 })
-
-rune.hooks.on("print", function(text)
-    if mode then
-        write(mode == "raw" and text or rune._strip_ansi(text))
-    end
-end, { name = "log-print", priority = 200 })
 
 -- /log - status, start [raw|path], stop
 rune.command.add("log", function(args)

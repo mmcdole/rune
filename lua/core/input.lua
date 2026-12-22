@@ -10,7 +10,7 @@
 --   rune.input.get()  rune.input.set(text)
 --   rune.input.get_cursor()  rune.input.set_cursor(pos)  -- UTF-8 byte offsets
 --   rune.input.open_editor(initial)   -- $EDITOR; edited_text, ok
---   rune.input.echo(text)             -- echo text as a typed line (echo hooks)
+--   rune.input.echo(text)             -- echo text as a typed line (input_echo hooks)
 --   rune.send(text)                   -- command syntax and aliases, then send
 --   rune.send_raw(text)               -- literal game lines
 --
@@ -336,11 +336,11 @@ end
 
 -- Defaults
 
--- Local echo styling. Re-register "echo-style" to restyle echoed input
+-- Local echo styling. Re-register "input-echo-style" to restyle echoed input
 -- (Go keeps a plain fallback for when the Lua core is unavailable).
-rune.hooks.on("echo", function(text)
+rune.hooks.on("input_echo", function(text)
     return rune.style.green("> " .. text)
-end, { name = "echo-style", priority = 100 })
+end, { name = "input-echo-style", priority = 100 })
 
 rune.bind("ctrl+u", function() rune.input.set("") end)
 

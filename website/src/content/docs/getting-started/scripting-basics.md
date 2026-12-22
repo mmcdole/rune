@@ -81,12 +81,12 @@ loaded on `/reload`, along with `init.lua`.
 The input hooks, local echo, default keymap, and status bar are Lua scripts
 embedded in the binary. They use the same registration functions as your
 `init.lua`. For example, replace the default `> ` prefix on echoed commands
-with an echo hook:
+with an `input_echo` hook:
 
 ```lua
-rune.hooks.on("echo", function(text)
+rune.hooks.on("input_echo", function(text)
     return rune.style.cyan("» " .. text)
-end, { priority = 50 })  -- runs before the default handler
+end, { name = "input-echo-style" })  -- replaces the default handler
 ```
 
 Anything the client does through this API, your scripts can override.

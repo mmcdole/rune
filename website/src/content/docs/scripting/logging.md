@@ -43,7 +43,7 @@ rune.log.write(text)          -- append a line directly (no-op when not logging)
 ## Changing the policy
 
 What gets written is three hooks at priority 200: `log-output` (server
-lines), `log-echo` (typed input), and `log-print` (script output). To add
+lines), `log-input-echo` (typed input), and `log-echo` (script output). To add
 timestamps, replace each one you want stamped by registering under its name:
 
 ```lua
@@ -55,7 +55,7 @@ end, { name = "log-output", priority = 200 })
 To keep script output out of the log:
 
 ```lua
-rune.hooks.disable("log-print")
+rune.hooks.disable("log-echo")
 ```
 
 To log every raw line including gagged ones, register at a priority below

@@ -232,7 +232,7 @@ stays deferred until the submission finishes so it can safely replace the Lua VM
 draft, could return multiline text, and ran before all submission processing.
 They now receive individual lines in both modes, and replacements cannot contain
 newlines. Returning `false` consumes only the current line. History is recorded
-after processing, so echo hooks and command handlers no longer see the current
+after processing, so `input_echo` hooks and command handlers no longer see the current
 submission already in history. Scripts that intentionally send several lines can
 call `rune.send` or `rune.send_raw` and return `false` to consume the original line.
 

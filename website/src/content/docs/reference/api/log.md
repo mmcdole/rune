@@ -35,8 +35,8 @@ What gets written is Lua policy, carried by three priority-200 hooks:
 
 - `log-output`: server output after trigger processing (rewrites are logged
   as rewritten, gagged lines are not logged)
-- `log-echo`: the local echo of accepted, possibly rewritten input
-- `log-print`: text scripts print with `rune.echo`, and `/echo`
+- `log-input-echo`: the local echo of accepted, possibly rewritten input
+- `log-echo`: text scripts print with `rune.echo`, and `/echo`
 
 Plain mode strips ANSI; raw mode keeps the codes. Prompts, panes, and Rune's
 own messages (command output, `[System]` notices, script errors) are not
@@ -46,7 +46,7 @@ logged.
 already calls `rune.echo` does not need it for the same line.
 
 :::note
-The echo hook does not fire while the server suppresses echo, so
+The `input_echo` hook does not fire while the server suppresses echo, so
 passwords stay out of logs.
 :::
 
