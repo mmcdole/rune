@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 	"unsafe"
 
 	lua "github.com/mmcdole/lunar"
@@ -36,17 +34,8 @@ type Engine struct {
 	// rebuilt with the State on every Init.
 	classes map[string]*lua.UserDataType[any]
 
-	// The watchdog. Lunar observes a deadline through a context installed
-	// on the State, and a context can be cancelled only once, so one
-	// context is reused until it fires and one timer cancels it.
-	// SetDeadline moves the timer; a disarm leaves it running, and a fire
-	// checks the deadline under watchMu, so a stale fire does nothing and
-	// one for a later deadline re-arms the timer for what is left.
-	watchMu       sync.Mutex
-	watchDeadline time.Time
-	watchTimer    *time.Timer
-	watchCtx      context.Context
-	watchCancel   context.CancelCauseFunc
+	ctx    context.Context // see installContext
+	cancel context.CancelCauseFunc
 }
 
 // New creates an uninitialized engine; call Init before use.
@@ -76,7 +65,7 @@ func (e *Engine) Init() error {
 	}
 	e.state = state
 	e.classes = map[string]*lua.UserDataType[any]{}
-	e.disarmWatchdog()
+	e.installContext()
 
 	for _, t := range e.types {
 		if err := e.installType(t); err != nil {
@@ -102,12 +91,6 @@ func (e *Engine) Close() {
 		e.state = nil
 	}
 	e.classes = map[string]*lua.UserDataType[any]{}
-	e.watchMu.Lock()
-	e.watchDeadline = time.Time{}
-	if e.watchTimer != nil {
-		e.watchTimer.Stop()
-	}
-	e.watchMu.Unlock()
 }
 
 func (e *Engine) RegisterModule(
@@ -206,27 +189,19 @@ func (e *Engine) CallModule(
 	return true, consume(scoped)
 }
 
-func (e *Engine) SetDeadline(t time.Time) error {
-	if e.state == nil {
-		return nil // no VM, nothing to interrupt
+func (e *Engine) Interrupt() { e.cancel(context.DeadlineExceeded) }
+
+func (e *Engine) ClearInterrupt() {
+	if e.state != nil && e.ctx.Err() != nil {
+		e.installContext()
 	}
-	if t.IsZero() {
-		e.disarmWatchdog()
-		return e.state.RemoveContext()
-	}
-	e.watchMu.Lock()
-	if e.watchCtx == nil || e.watchCtx.Err() != nil {
-		e.watchCtx, e.watchCancel = context.WithCancelCause(context.Background())
-	}
-	e.watchDeadline = t
-	if e.watchTimer == nil {
-		e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
-	} else {
-		e.watchTimer.Reset(time.Until(t))
-	}
-	ctx := e.watchCtx
-	e.watchMu.Unlock()
-	return e.state.SetContext(ctx)
+}
+
+// installContext gives the State a context for Interrupt to cancel. A context
+// can be cancelled only once, so each interrupt uses one up.
+func (e *Engine) installContext() {
+	e.ctx, e.cancel = context.WithCancelCause(context.Background())
+	_ = e.state.SetContext(e.ctx) // fails only on a closed State
 }
 
 // ---------------------------------------------------------------------------
@@ -405,27 +380,6 @@ func (e *Engine) callValues(
 		results[index] = lua.Nil()
 	}
 	return results, nil
-}
-
-func (e *Engine) disarmWatchdog() {
-	e.watchMu.Lock()
-	e.watchDeadline = time.Time{}
-	e.watchMu.Unlock()
-}
-
-// watchdogFired runs on the timer's goroutine.
-func (e *Engine) watchdogFired() {
-	e.watchMu.Lock()
-	defer e.watchMu.Unlock()
-	d := e.watchDeadline
-	if d.IsZero() {
-		return // the entry it was armed for has finished
-	}
-	if left := time.Until(d); left > 0 {
-		e.watchTimer.Reset(left)
-		return
-	}
-	e.watchCancel(context.DeadlineExceeded)
 }
 
 // ---------------------------------------------------------------------------
