@@ -34,7 +34,7 @@ function rune.regex.match(pattern, text)
     local captures, err = rune._regex.match(pattern, text)
     if err and not reported[pattern] then
         reported[pattern] = true
-        rune.echo(rune.style.red("[Regex]") .. " invalid pattern '" .. tostring(pattern) ..
+        rune._echo(rune.style.red("[Regex]") .. " invalid pattern '" .. tostring(pattern) ..
             "': " .. tostring(err))
     end
     return captures

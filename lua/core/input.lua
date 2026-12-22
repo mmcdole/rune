@@ -40,7 +40,7 @@ end
 local function send_one(line)
     local ok, err = rune._send_raw(line)
     if not ok then
-        rune.echo(rune.style.red("[Error]") .. " " .. tostring(err))
+        rune._echo(rune.style.red("[Error]") .. " " .. tostring(err))
     end
     return ok, err
 end
@@ -166,7 +166,7 @@ local function expand_commands(text, separator, marker)
         if prefix ~= nil then
             local replacement = find_previous(prefix, separator, marker)
             if not replacement then
-                rune.echo(rune.style.yellow("[History]") ..
+                rune._echo(rune.style.yellow("[History]") ..
                     " no matching command: " .. trim(piece))
                 return false
             end
@@ -220,7 +220,7 @@ end)
 
 local function stop_expansion(message)
     expansion.stopped = true
-    rune.echo(rune.style.red("[Error]") .. " " .. message)
+    rune._echo(rune.style.red("[Error]") .. " " .. message)
 end
 
 -- Execute a game-command sequence: split separators, decode literal separators,
@@ -321,7 +321,7 @@ function rune.input._execute_input_line(text, mode, hidden)
             return
         end
         if not hidden then
-            rune.echo(rune.style.red("[Error]") .. " Unknown command: /" .. cmd)
+            rune._echo(rune.style.red("[Error]") .. " Unknown command: /" .. cmd)
             return
         end
     end
@@ -347,7 +347,7 @@ rune.bind("ctrl+u", function() rune.input.set("") end)
 -- /raw <text> - Send without alias expansion
 rune.command.add("raw", function(args)
     if args == "" then
-        rune.echo("[Usage] /raw <text>")
+        rune._echo("[Usage] /raw <text>")
         return
     end
     rune.send_raw(args)

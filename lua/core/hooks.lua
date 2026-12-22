@@ -6,6 +6,7 @@
 -- handler registry and how each event chains its handlers' results.
 --
 -- API:
+--   rune.echo(text)                        -- print, then fire "print"
 --   rune.hooks.on(event, handler, opts?)   -- returns a handle
 --   rune.hooks._call(event, ...)           -- internal: run an event's chain
 --   rune.hooks.has(event)  rune.hooks.count(event?)  rune.hooks.clear(event?)
@@ -30,7 +31,7 @@
 --   connected, disconnecting, disconnected, reloading, reloaded, loaded,
 --   error, callback_error, quarantined, update_available, input_changed,
 --   window_size_changed, gmcp (package, data, raw; a catch-all beside
---   rune.gmcp.on), gmcp_enabled.
+--   rune.gmcp.on), gmcp_enabled, print (text; a script called rune.echo).
 
 local gray = rune.style.gray
 
@@ -217,6 +218,28 @@ local chains = {
 -- are honored by each chain's registry:active check.
 function rune.hooks._call(event, ...)
     return (chains[event] or notify)(event, by_event[event] or no_handlers, ...)
+end
+
+-- Script output
+
+-- True while "print" handlers run. A handler that echoes still prints, but
+-- does not fire the event again.
+local in_print_event = false
+rune._on_watchdog_reset(function() in_print_event = false end)
+
+-- Print text to the main window, then tell "print" handlers (log-print).
+-- Rune's own messages use rune._echo, which fires nothing.
+function rune.echo(text)
+    if type(text) == "number" then
+        text = tostring(text)
+    elseif type(text) ~= "string" then
+        rune._raise("rune.echo: text must be a string")
+    end
+    rune._echo(text)
+    if in_print_event then return end
+    in_print_event = true
+    rune.hooks._call("print", text)
+    in_print_event = false
 end
 
 -- Defaults

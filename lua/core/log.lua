@@ -12,10 +12,11 @@
 --
 -- Notes:
 --   Written: server output after triggers (rewritten as rewritten, gagged
---   lines skipped) and the local echo of typed input. Echo never fires
---   while the server hides input, so passwords stay out. Plain mode strips
---   ANSI so the log reads like the screen. Change the policy by
---   re-registering the "log-output" / "log-echo" hooks.
+--   lines skipped), the local echo of typed input, and what scripts print
+--   with rune.echo. Rune's own messages, prompts, and panes are not. Echo
+--   never fires while the server hides input, so passwords stay out. Plain
+--   mode strips ANSI. Change the policy by re-registering the "log-output" /
+--   "log-echo" / "log-print" hooks.
 
 local green, red, gray = rune.style.green, rune.style.red, rune.style.gray
 
@@ -91,22 +92,28 @@ rune.hooks.on("echo", function(text)
     end
 end, { name = "log-echo", priority = 200 })
 
+rune.hooks.on("print", function(text)
+    if mode then
+        write(mode == "raw" and text or rune._strip_ansi(text))
+    end
+end, { name = "log-print", priority = 200 })
+
 -- /log - status, start [raw|path], stop
 rune.command.add("log", function(args)
     local sub, rest = args:match("^(%S*)%s*(.*)$")
     if sub == "" or sub == "status" then
         local path = rune.log.status()
         if path then
-            rune.echo(green("[Log]") .. " logging to " .. path ..
+            rune._echo(green("[Log]") .. " logging to " .. path ..
                 (mode == "raw" and gray("  (raw)") or ""))
         else
-            rune.echo(gray("[Log] not logging") ..
+            rune._echo(gray("[Log] not logging") ..
                 "  (/log start [raw] [file], /log stop)")
         end
     elseif sub == "start" then
         local current = rune.log.status()
         if current then
-            rune.echo("[Log] already logging to " .. current ..
+            rune._echo("[Log] already logging to " .. current ..
                 " (/log stop first)")
             return
         end
@@ -119,19 +126,19 @@ rune.command.add("log", function(args)
         end
         local path, err = rune.log.start(file ~= "" and file or nil, { raw = raw })
         if path then
-            rune.echo(green("[Log]") .. " logging to " .. path ..
+            rune._echo(green("[Log]") .. " logging to " .. path ..
                 (raw and gray("  (raw)") or ""))
         else
-            rune.echo(red("[Error]") .. " " .. tostring(err))
+            rune._echo(red("[Error]") .. " " .. tostring(err))
         end
     elseif sub == "stop" then
         local path = rune.log.status()
         if rune.log.stop() then
-            rune.echo(green("[Log]") .. " stopped (" .. path .. ")")
+            rune._echo(green("[Log]") .. " stopped (" .. path .. ")")
         else
-            rune.echo(gray("[Log] not logging"))
+            rune._echo(gray("[Log] not logging"))
         end
     else
-        rune.echo("[Usage] /log [status] | /log start [raw] [file] | /log stop")
+        rune._echo("[Usage] /log [status] | /log start [raw] [file] | /log stop")
     end
 end, "Log the session to a file (/log start [raw] [file], /log stop)")

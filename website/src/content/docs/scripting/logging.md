@@ -13,10 +13,17 @@ One command starts a transcript:
 /log stop
 ```
 
-The log mirrors what you saw: server lines after triggers ran (rewrites
-logged as rewritten, gagged lines omitted) plus the local echo of what
-Rune accepted and echoed. Prompts are skipped. Passwords stay out, because
-the echo doesn't fire while the server hides input. By default the log is
+The log is a transcript of your game:
+
+- server lines after triggers ran (rewrites logged as rewritten, gagged
+  lines omitted)
+- the local echo of what you typed
+- what your scripts print with `rune.echo`, and `/echo`
+
+Rune's own messages stay out: command output such as `/help`, `[System]`
+notices, and script errors. So do prompts and panes; to log pane text, call
+`rune.log.write` too. Passwords stay out, because the echo doesn't fire
+while the server hides input. By default the log is
 ANSI-stripped so it reads anywhere; `raw` keeps the escape codes for a
 color-faithful transcript.
 
@@ -35,13 +42,20 @@ rune.log.write(text)          -- append a line directly (no-op when not logging)
 
 ## Changing the policy
 
-What gets written is two hooks, named `log-output` and `log-echo` at
-priority 200. To add timestamps, replace one by registering under its name:
+What gets written is three hooks at priority 200: `log-output` (server
+lines), `log-echo` (typed input), and `log-print` (script output). To add
+timestamps, replace each one you want stamped by registering under its name:
 
 ```lua
 rune.hooks.on("output", function(line)
     rune.log.write(os.date("[%H:%M:%S] ") .. line:clean())
 end, { name = "log-output", priority = 200 })
+```
+
+To keep script output out of the log:
+
+```lua
+rune.hooks.disable("log-print")
 ```
 
 To log every raw line including gagged ones, register at a priority below

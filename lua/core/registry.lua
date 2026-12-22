@@ -214,7 +214,7 @@ function Registry:validate_options(opts, api, source)
     end
     for key in pairs(opts) do
         if not self.allowed[key] then
-            rune.echo(rune.style.yellow("[Warning]") .. " " .. api .. ": unknown option '" ..
+            rune._echo(rune.style.yellow("[Warning]") .. " " .. api .. ": unknown option '" ..
                 tostring(key) .. "' ignored" .. (source and (" @" .. source) or ""))
         end
     end
@@ -274,7 +274,7 @@ function Registry:add(data, opts, api, source)
         -- is dropped with a notice rather than raised: raising aborts the
         -- rest of the user's script, so one old option in an init.lua would
         -- cost every registration below it.
-        rune.echo(rune.style.yellow("[Deprecated]") .. " " .. api ..
+        rune._echo(rune.style.yellow("[Deprecated]") .. " " .. api ..
             ": name '" .. tostring(opts.name) .. "' ignored, manage it as '" ..
             data.name .. "'" .. (source and (" @" .. source) or ""))
     end
@@ -451,15 +451,15 @@ end
 -- on/off status and its group and origin.
 function rune._registry.print_list(title, rows, columns)
     local style = rune.style
-    rune.echo(style.green("[" .. title .. "]") .. style.gray(" (" .. #rows .. " total)"))
+    rune._echo(style.green("[" .. title .. "]") .. style.gray(" (" .. #rows .. " total)"))
     if #rows == 0 then
-        rune.echo("  " .. style.gray("(none)"))
+        rune._echo("  " .. style.gray("(none)"))
         return
     end
     for _, row in ipairs(rows) do
         local status = row.enabled and style.green("[on] ") or style.red("[off]")
         local group = row.group and ("  " .. style.cyan("<" .. row.group .. ">")) or ""
-        rune.echo("  " .. status .. " " .. columns(row) .. group .. origin(row))
+        rune._echo("  " .. status .. " " .. columns(row) .. group .. origin(row))
     end
 end
 

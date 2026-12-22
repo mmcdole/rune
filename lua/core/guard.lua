@@ -85,7 +85,7 @@ end
 local function emit_guard_event(event, info, fallback)
     local hooks = rune.hooks
     if in_guard_event or type(hooks) ~= "table" or type(hooks._call) ~= "function" then
-        rune.echo(fallback(info))
+        rune._echo(fallback(info))
         return
     end
     in_guard_event = true
@@ -95,7 +95,7 @@ local function emit_guard_event(event, info, fallback)
     end
     in_guard_event = false
     if not ok then
-        rune.echo(fallback(info))
+        rune._echo(fallback(info))
     end
 end
 

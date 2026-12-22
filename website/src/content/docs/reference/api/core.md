@@ -30,7 +30,8 @@ rune.config.set(key, value)   -- validate and update a configuration value
 ```
 
 `rune.echo` prints locally and never touches the server — pair it with
-[rune.style](/reference/api/style/) for colored messages. `rune.reload`
+[rune.style](/reference/api/style/) for colored messages. The text also goes
+to an open [log](/reference/api/log/). `rune.reload`
 reloads the core plus your scripts; [`rune.session`](/reference/api/storage/)
 state survives it.
 

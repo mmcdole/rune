@@ -14,8 +14,8 @@ local red, gray, cyan = rune.style.red, rune.style.gray, rune.style.cyan
 
 -- Startup
 
-rune.echo("Rune MUD Client " .. rune.version .. " (lua: " .. rune.engine .. ")")
-rune.echo("Type /help for commands")
+rune._echo("Rune MUD Client " .. rune.version .. " (lua: " .. rune.engine .. ")")
+rune._echo("Type /help for commands")
 
 -- First-run welcome: shown at startup only while no init.lua exists, so
 -- new users learn where config lives and how to connect; it disappears
@@ -27,15 +27,15 @@ if rune.config_dir then
     if f then
         f:close()
     else
-        rune.echo("")
-        rune.echo(gray("Welcome! To get started:"))
-        rune.echo(gray("  connect:   ") .. cyan("/connect <host> <port>") ..
+        rune._echo("")
+        rune._echo(gray("Welcome! To get started:"))
+        rune._echo(gray("  connect:   ") .. cyan("/connect <host> <port>") ..
             gray("  (or ") .. cyan("tls") .. gray(" as a third argument)"))
-        rune.echo(gray("  bookmark:  ") .. cyan("/world add <name> <host> <port>") ..
+        rune._echo(gray("  bookmark:  ") .. cyan("/world add <name> <host> <port>") ..
             gray("  then ") .. cyan("/connect <name>"))
-        rune.echo(gray("  scripting: ") .. cyan(init_path) .. gray(" auto-loads at startup"))
-        rune.echo(gray("  docs:      ") .. cyan("https://github.com/mmcdole/rune"))
-        rune.echo("")
+        rune._echo(gray("  scripting: ") .. cyan(init_path) .. gray(" auto-loads at startup"))
+        rune._echo(gray("  docs:      ") .. cyan("https://github.com/mmcdole/rune"))
+        rune._echo("")
     end
 end
 
@@ -44,7 +44,7 @@ end
 -- [System] notices, one named hook per event: notice-<event> (kebab-case).
 local function notice(event, render)
     rune.hooks.on(event, function(...)
-        rune.echo(render(...))
+        rune._echo(render(...))
     end, { name = "notice-" .. event:gsub("_", "-"), priority = 100 })
 end
 
@@ -60,7 +60,7 @@ notice("callback_error", rune._format_callback_error)
 notice("quarantined", rune._format_quarantined)
 
 rune.hooks.on("update_available", function(info)
-    rune.echo(cyan("[Update]") .. " Rune " .. info.current .. " -> " ..
+    rune._echo(cyan("[Update]") .. " Rune " .. info.current .. " -> " ..
         info.latest .. " is available")
-    rune.echo("         " .. gray(info.url))
+    rune._echo("         " .. gray(info.url))
 end, { name = "notice-update-available", priority = 100 })

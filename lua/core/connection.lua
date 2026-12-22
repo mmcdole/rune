@@ -96,15 +96,15 @@ end
 
 local function print_worlds()
     local worlds = rune.world.list()
-    rune.echo(green("[Worlds]") .. gray(" (" .. #worlds .. " total)"))
+    rune._echo(green("[Worlds]") .. gray(" (" .. #worlds .. " total)"))
     if #worlds == 0 then
-        rune.echo("  " .. gray("(none - /world add <name> <host> <port> [tls])"))
+        rune._echo("  " .. gray("(none - /world add <name> <host> <port> [tls])"))
         return
     end
     local last = rune.session.get("last_address")
     for _, w in ipairs(worlds) do
         local marker = (w.address == last) and green(" *") or "  "
-        rune.echo(string.format(" %s %-16s %s", marker, yellow(w.name), w.address))
+        rune._echo(string.format(" %s %-16s %s", marker, yellow(w.name), w.address))
     end
 end
 
@@ -120,7 +120,7 @@ rune.command.add("connect", function(args)
     if args == "" then
         local worlds = rune.world.list()
         if #worlds == 0 then
-            rune.echo(USAGE_CONNECT)
+            rune._echo(USAGE_CONNECT)
             return
         end
         local items = {}
@@ -146,7 +146,7 @@ rune.command.add("connect", function(args)
     if address then
         rune.connect(address)
     else
-        rune.echo(USAGE_CONNECT)
+        rune._echo(USAGE_CONNECT)
     end
 end, "Connect to a world or address")
 
@@ -159,7 +159,7 @@ rune.command.add("reconnect", function()
     if addr then
         rune.connect(addr)
     else
-        rune.echo(red("[Error]") .. " No previous connection")
+        rune._echo(red("[Error]") .. " No previous connection")
     end
 end, "Reconnect to last server")
 
@@ -171,31 +171,31 @@ rune.command.add("world", function(args)
         local name, addr_text = rest:match("^(%S+)%s+(.+)$")
         local address = addr_text and parse_address(addr_text)
         if not address then
-            rune.echo("[Usage] /world add <name> <host> <port> [tls|tls+insecure]")
+            rune._echo("[Usage] /world add <name> <host> <port> [tls|tls+insecure]")
             return
         end
         local ok, err = rune.world.add(name, address)
         if ok then
-            rune.echo(green("[World]") .. " " .. name .. " -> " .. address)
+            rune._echo(green("[World]") .. " " .. name .. " -> " .. address)
         else
-            rune.echo(red("[Error]") .. " " .. tostring(err))
+            rune._echo(red("[Error]") .. " " .. tostring(err))
         end
     elseif sub == "remove" then
         local name = rest:match("^(%S+)$")
         if not name then
-            rune.echo("[Usage] /world remove <name>")
+            rune._echo("[Usage] /world remove <name>")
             return
         end
         local ok, err = rune.world.remove(name)
         if ok then
-            rune.echo(green("[World]") .. " removed " .. name)
+            rune._echo(green("[World]") .. " removed " .. name)
         elseif err then
-            rune.echo(red("[Error]") .. " " .. tostring(err))
+            rune._echo(red("[Error]") .. " " .. tostring(err))
         else
-            rune.echo(red("[Error]") .. " no world named " .. name)
+            rune._echo(red("[Error]") .. " no world named " .. name)
         end
     else
-        rune.echo("[Usage] /world [list] | /world add <name> <host> <port> [tls|tls+insecure] | /world remove <name>")
+        rune._echo("[Usage] /world [list] | /world add <name> <host> <port> [tls|tls+insecure] | /world remove <name>")
     end
 end, "Manage world bookmarks (/world add|remove|list)")
 

@@ -196,6 +196,7 @@ All handlers run; return values are ignored.
 | `window_size_changed` | width, height | On the first reported terminal size and every resize; `rune.state.width`/`height` already hold the new values |
 | `gmcp` | package, data, raw JSON | On every GMCP message, before package-specific `rune.gmcp.on` handlers |
 | `gmcp_enabled` | none | GMCP negotiated; the core handler sends `Core.Hello` |
+| `print` | text | After a script prints with `rune.echo`, or `/echo` runs. Rune's own messages do not fire it, and neither does `rune.echo` inside a `print` handler |
 
 `/disconnect` and `rune.disconnect()` fire `disconnecting`. Rune also fires it
 if it cannot queue a required Telnet reply. A server-initiated close fires
@@ -259,6 +260,7 @@ change between releases. These are public, for you to disable or replace:
 | `echo-style` | `echo` | Adds the green `> ` to echoed input (priority 100) |
 | `log-output` | `output` | Writes server lines to an open log (priority 200) |
 | `log-echo` | `echo` | Writes echoed input to an open log (priority 200) |
+| `log-print` | `print` | Writes `rune.echo` text to an open log (priority 200) |
 | `gmcp-hello` | `gmcp_enabled` | Sends `Core.Hello` (priority 100); subscriptions are sent separately, after it |
 | `notice-<event>` | each of `connecting`, `connected`, `disconnecting`, `disconnected`, `reloading`, `reloaded`, `loaded`, `error`, `callback_error` (`notice-callback-error`), `quarantined`, `update_available` (`notice-update-available`) | Prints the `[System]`, `[Error]`, `[Update]`, or callback error/quarantine notice for that event |
 

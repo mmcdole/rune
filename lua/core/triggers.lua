@@ -457,17 +457,17 @@ end, "List all triggers")
 -- /test <line> - Simulate server output (test triggers)
 rune.command.add("test", function(args)
     if args == "" then
-        rune.echo("[Usage] /test <line>")
+        rune._echo("[Usage] /test <line>")
         return
     end
 
-    rune.echo("[Test Input] " .. args)
+    rune._echo("[Test Input] " .. args)
 
     local result = process("output", rune.line.new(args))
     if result == nil then result = args end
     if result and result ~= "" then
-        rune.echo("[Test Output] " .. result)
+        rune._echo("[Test Output] " .. result)
     else
-        rune.echo("[Test Output] (gagged)")
+        rune._echo("[Test Output] (gagged)")
     end
 end, "Test triggers with simulated line")

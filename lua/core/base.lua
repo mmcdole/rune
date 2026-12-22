@@ -7,7 +7,7 @@
 -- names, since every public rune.* name lives in Lua.
 --
 -- API:
---   rune.echo(text)  rune.time()  rune.quit()  rune.reload()  rune.load(path)
+--   rune.time()  rune.quit()  rune.reload()  rune.load(path)
 --   rune.config.get(key)  rune.config.set(key, value)
 --   rune.state.<field>                     -- read-only client state
 --   rune.line.new(raw)                     -- line object with :raw()/:clean()
@@ -16,6 +16,8 @@
 --   rune.debug, rune.dbg(msg)
 --
 -- Notes:
+--   Core files print Rune's own messages with rune._echo. The public
+--   rune.echo (hooks.lua) is for script text, which also reaches the log.
 --   rune.version, rune.engine, rune.config_dir, and rune.state_dir are data
 --   set by Go.
 
@@ -34,8 +36,6 @@ setmetatable(rune.config, {
 })
 
 -- Core actions
-
-rune.echo = rune._echo
 
 -- Wall-clock seconds since the Unix epoch, with sub-second precision.
 -- Subtract two readings for a duration; os.date accepts it for display.
