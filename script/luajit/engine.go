@@ -20,8 +20,7 @@ import (
 	"path/filepath"
 	"runtime/cgo"
 	"strings"
-	"sync"
-	"time"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/mmcdole/rune/script"
@@ -43,19 +42,11 @@ type Engine struct {
 	ownMeta map[uintptr]struct{} // lua_topointer of our type metatables
 
 	// The watchdog: no debug hook is installed during normal execution (hooks
-	// disable the JIT); the hook is armed asynchronously only after the
-	// deadline expires. A JIT-compiled loop that never exits its trace may
-	// not observe it — the standard LuaJIT embedding tradeoff.
-	//
-	// SetDeadline records the deadline and moves one lazy AfterFunc timer;
-	// a disarm leaves it running, and watchdogFired checks watchDeadline and
-	// watchState under watchMu, so a stale fire does nothing and a fire for
-	// a later deadline re-arms the timer for what is left.
-	watchMu       sync.Mutex
-	watchState    *C.lua_State
-	watchDeadline time.Time
-	watchHooked   bool
-	watchTimer    *time.Timer
+	// disable the JIT); Interrupt installs it asynchronously. A JIT-compiled
+	// loop that never exits its trace may not observe it — the standard
+	// LuaJIT embedding tradeoff.
+	main   *C.lua_State // the main state; e.l moves between coroutines
+	hooked atomic.Bool
 }
 
 // engines resolves callbacks back to their Engine. Unsynchronized:
@@ -81,11 +72,8 @@ func (e *Engine) Init() error {
 	}
 	C.luaL_openlibs(l)
 	e.l = l
-	e.watchMu.Lock()
-	e.watchState = l
-	e.watchDeadline = time.Time{}
-	e.watchHooked = false
-	e.watchMu.Unlock()
+	e.main = l
+	e.hooked.Store(false)
 	e.funcs = nil
 	e.ownMeta = map[uintptr]struct{}{}
 	engines[l] = e
@@ -206,25 +194,18 @@ func (e *Engine) CallModule(module, fn string, nret int, args []any, consume fun
 	return true, consume(vals)
 }
 
-func (e *Engine) SetDeadline(t time.Time) error {
-	if e.l == nil {
-		return nil // no VM, nothing to interrupt
+func (e *Engine) Interrupt() {
+	if e.main != nil {
+		C.rune_sethook_interrupt(e.main)
+		e.hooked.Store(true)
 	}
-	e.watchMu.Lock()
-	defer e.watchMu.Unlock()
-	if e.watchHooked {
-		C.rune_clearhook(e.l)
-		e.watchHooked = false
+}
+
+func (e *Engine) ClearInterrupt() {
+	if e.hooked.Load() {
+		C.rune_clearhook(e.main)
+		e.hooked.Store(false)
 	}
-	e.watchDeadline = t
-	if !t.IsZero() {
-		if e.watchTimer == nil {
-			e.watchTimer = time.AfterFunc(time.Until(t), e.watchdogFired)
-		} else {
-			e.watchTimer.Reset(time.Until(t))
-		}
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -246,14 +227,7 @@ func (e *Engine) closeState() {
 	if e.l == nil {
 		return
 	}
-	e.watchMu.Lock()
-	e.watchDeadline = time.Time{}
-	e.watchState = nil
-	e.watchHooked = false
-	if e.watchTimer != nil {
-		e.watchTimer.Stop()
-	}
-	e.watchMu.Unlock()
+	e.main = nil
 	C.lua_close(e.l) // __gc releases Obj payload handles during close
 	delete(engines, e.l)
 	e.l = nil
@@ -383,22 +357,6 @@ func (e *Engine) pcall(nargs, nret int) error {
 		C.lua_remove(e.l, C.int(msgh))
 	}
 	return nil
-}
-
-// watchdogFired runs on the timer's goroutine.
-func (e *Engine) watchdogFired() {
-	e.watchMu.Lock()
-	defer e.watchMu.Unlock()
-	d := e.watchDeadline
-	if d.IsZero() || e.watchState == nil || e.watchHooked {
-		return
-	}
-	if left := time.Until(d); left > 0 {
-		e.watchTimer.Reset(left)
-		return
-	}
-	C.rune_sethook_interrupt(e.watchState)
-	e.watchHooked = true
 }
 
 // ---------------------------------------------------------------------------

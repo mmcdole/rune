@@ -106,9 +106,9 @@ func (e *Engine) registerCoreFuncs() {
 		},
 
 		// rune._watchdog_expired(): true once the current Lua entry has
-		// passed its watchdog deadline.
+		// used up its watchdog budget.
 		"_watchdog_expired": func(c *script.Call) error {
-			c.Return(e.deadlineExceeded())
+			c.Return(e.budgetExhausted())
 			return nil
 		},
 

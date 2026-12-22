@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -170,9 +171,9 @@ func TestStaleInboundBatchCannotChangeCurrentConnection(t *testing.T) {
 func TestRequiredProtocolReplyFailureDisconnectsAndStopsBatch(t *testing.T) {
 	s, net, uiMock := newTestSession(t)
 	s.clientState.Connected = true
+	net.connected = true
+	net.frameErr = errors.New("send buffer full")
 	connectionID := s.connectionID
-	// The mock is deliberately not connected, so queuing the required reply
-	// fails before the later server-data effect can run.
 	wire := append([]byte{bIAC, bWILL, optEcho}, []byte("must not print\r\n")...)
 	s.handleNetworkEvent(network.Inbound{
 		Kind:         network.InboundBatch,
@@ -189,6 +190,36 @@ func TestRequiredProtocolReplyFailureDisconnectsAndStopsBatch(t *testing.T) {
 	if net.connected {
 		t.Fatal("network remained connected")
 	}
+}
+
+// A server can negotiate, say why it is refusing the connection, and hang up
+// before Session handles any of it. The reply fails, but the text must show.
+func TestServerTextBeforeHangupIsShown(t *testing.T) {
+	s, _, uiMock := newTestSession(t)
+	assertSessionLua(t, s.engine, `
+		fired = {}
+		for _, event in ipairs({"disconnecting", "disconnected"}) do
+			rune.hooks.on(event, function() fired[#fired + 1] = event end)
+		end
+	`)
+	s.clientState.Connected = true // the mock socket is already closed
+	connectionID := s.connectionID
+	parser := network.NewParser()
+	for _, wire := range [][]byte{
+		append([]byte{bIAC, bWILL, optEcho}, "The game is full.\r\n"...),
+		[]byte("Try again later.\r\n"),
+	} {
+		s.handleNetworkEvent(network.Inbound{
+			Kind: network.InboundBatch, ConnectionID: connectionID, Batch: parser.Receive(wire),
+		})
+	}
+	s.handleNetworkEvent(network.Inbound{Kind: network.InboundDisconnect, ConnectionID: connectionID})
+
+	printed := uiMock.drainPrinted()
+	if !contains(printed, "The game is full.") || !contains(printed, "Try again later.") {
+		t.Errorf("server text lost: %q", printed)
+	}
+	assertSessionLua(t, s.engine, `assert(table.concat(fired, ",") == "disconnected", table.concat(fired, ","))`)
 }
 
 // --- Protocol effects and prompt ordering ---

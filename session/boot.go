@@ -86,11 +86,7 @@ func (s *Session) loadUserScript() {
 // requestReload marks a VM reload pending so the event loop rebuilds once the
 // current event finishes. Several requests in one event rebuild once.
 func (s *Session) requestReload() {
-	if s.reloadPending {
-		return
-	}
 	s.reloadPending = true
-	s.engine.NotifyReloading()
 }
 
 // applyPendingReload rebuilds the VM as its own presentation transaction.
@@ -99,7 +95,8 @@ func (s *Session) applyPendingReload() {
 		return
 	}
 	defer s.flushPresentation()
-	s.reloadPending = false
+	s.engine.NotifyReloading()
+	s.reloadPending = false // a request from the hook joins this reload
 	if err := s.loadScripts(); err != nil {
 		s.printLocal(text.Red(fmt.Sprintf("Reload Failed: %v", err)))
 	} else {

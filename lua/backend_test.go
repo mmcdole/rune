@@ -410,15 +410,12 @@ func TestScriptEngineReentrySharesWatchdog(t *testing.T) {
 				t.Fatalf("watchdog setup: %v", err)
 			}
 
-			if err := vm.SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			timer := time.AfterFunc(100*time.Millisecond, vm.Interrupt)
 			started := time.Now()
 			err := vm.DoString("nested watchdog", tc.code)
 			elapsed := time.Since(started)
-			if err := vm.SetDeadline(time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			timer.Stop()
+			vm.ClearInterrupt()
 
 			if nestedErr == nil || err == nil {
 				t.Fatalf("nested watchdog errors = nested %v, outer %v", nestedErr, err)
