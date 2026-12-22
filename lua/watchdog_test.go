@@ -1,15 +1,17 @@
 package lua
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mmcdole/rune/script"
 	"github.com/mmcdole/rune/text"
 )
 
-func TestExecutionScopeSharesOneWatchdogDeadline(t *testing.T) {
+func TestExecutionScopeSharesOneWatchdogBudget(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	engine.CallTimeout = 100 * time.Millisecond
@@ -40,38 +42,38 @@ func TestExecutionScopeSharesOneWatchdogDeadline(t *testing.T) {
 	}
 }
 
-func TestNestedExecutionScopeKeepsOuterDeadline(t *testing.T) {
+func TestNestedExecutionScopeKeepsOuterBudget(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
 	outer := engine.BeginExecution()
-	deadline := engine.deadline
+	before, _ := engine.watchdog.remaining()
 	inner := engine.BeginExecution()
 	if err := inner(nil); err != nil {
 		t.Fatal(err)
 	}
-	if engine.deadline != deadline {
-		t.Fatal("nested scope replaced or removed outer deadline")
+	if left, armed := engine.watchdog.remaining(); !armed || left > before {
+		t.Fatal("nested scope replaced or removed the outer budget")
 	}
-	expireDeadline(t, engine)
+	exhaustBudget(t, engine)
 	if err := engine.DoString("expired outer", "error('must not execute')"); err == nil {
-		t.Fatal("nested scope lost the outer deadline")
+		t.Fatal("nested scope lost the outer budget")
 	}
 	if err := outer(nil); err == nil {
-		t.Fatal("scope exit hid deadline exhaustion")
+		t.Fatal("scope exit hid budget exhaustion")
 	}
 	if err := engine.DoString("fresh execution", "assert(true)"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestExecutionScopeDoesNotEnterLuaAfterDeadline(t *testing.T) {
+func TestExecutionScopeDoesNotEnterLuaAfterBudget(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
 	called := false
 	err := func() (err error) {
 		finish := engine.BeginExecution()
 		defer func() { err = finish(err) }()
-		expireDeadline(t, engine)
+		exhaustBudget(t, engine)
 		return engine.guard(func() error { called = true; return nil })
 	}()
 	if err == nil || called {
@@ -133,11 +135,9 @@ func TestWatchdogKeepsRemainingBudgetAfterEditor(t *testing.T) {
 	defer finish(nil)
 
 	// Simulate a script that spent all but one second before opening the editor.
-	if err := engine.setDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	engine.armWatchdog(time.Second)
 	assertLua(t, engine, `rune.input.open_editor("")`)
-	if left := time.Until(engine.deadline); left <= 0 || left > time.Second {
+	if left, _ := engine.watchdog.remaining(); left <= 0 || left > time.Second {
 		t.Fatalf("editor returned with %v left, expected at most one second", left)
 	}
 }
@@ -213,33 +213,63 @@ func TestWatchdogRunawayHookDoesNotHang(t *testing.T) {
 	}
 }
 
-// A deadline that expires between entries fires the backend's watchdog with
-// no script running. The backends keep their watchdog across entries, so the
-// next entry must start clean: no pending interrupt hook (LuaJIT), no
-// cancelled context left in place (Lunar).
-func TestWatchdogExpiryBetweenEntriesDoesNotInterruptNext(t *testing.T) {
+// An interrupt stays in force until it is cleared, then leaves nothing behind
+// for the next entry: no pending hook (LuaJIT), no cancelled context (Lunar).
+func TestClearInterruptLetsScriptsRunAgain(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
-	vm := engine.vm
-	vm.RegisterModule("expiryprobe", map[string]script.GoFunc{
-		"pause": func(c *script.Call) error {
-			time.Sleep(5 * time.Millisecond)
-			return nil
-		},
-	}, nil)
-
-	for range 10 {
-		vm.SetDeadline(time.Now().Add(time.Millisecond))
-		time.Sleep(5 * time.Millisecond) // the deadline passes while no script runs
-		vm.SetDeadline(time.Time{})
-
-		vm.SetDeadline(time.Now().Add(time.Second))
-		err := vm.DoString("next", `expiryprobe.pause(); local x = 1 + 1`)
-		vm.SetDeadline(time.Time{})
-		if err != nil {
+	const code = `for i = 1, 10 do rune.time() end`
+	for range 3 {
+		engine.vm.Interrupt()
+		if err := engine.vm.DoString("interrupted", code); err == nil {
+			t.Fatal("script ran despite a pending interrupt")
+		}
+		engine.vm.ClearInterrupt()
+		if err := engine.vm.DoString("next", code); err != nil {
 			t.Fatalf("next entry interrupted: %v", err)
 		}
 	}
+}
+
+func TestWatchdogInterruptsOnceAtBudget(t *testing.T) {
+	for _, budget := range []time.Duration{-1, 0, time.Millisecond, 300 * time.Millisecond, 5 * time.Second} {
+		t.Run(budget.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var fired []time.Duration
+				start := time.Now()
+				w := watchdog{interrupt: func() { fired = append(fired, time.Since(start)) }}
+				w.arm(budget)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				w.disarm()
+				if want := []time.Duration{max(budget, 0)}; !slices.Equal(fired, want) {
+					t.Fatalf("interrupted at %v, want %v", fired, want)
+				}
+			})
+		})
+	}
+}
+
+func TestWatchdogChargesLittleForAFrozenProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fired := false
+		w := watchdog{interrupt: func() { fired = true }}
+		w.arm(5 * time.Second)
+		// Beats keep up with the virtual clock, so backdate the last charge
+		// to look as if nothing ran for an hour.
+		w.mu.Lock()
+		w.last = w.last.Add(-time.Hour)
+		w.mu.Unlock()
+		if left, _ := w.remaining(); left != 5*time.Second-watchdogMaxCharge {
+			t.Fatalf("an hour frozen left %v of the budget", left)
+		}
+		w.disarm()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if fired {
+			t.Fatal("interrupted after disarm")
+		}
+	})
 }
 
 // TestRunawayTriggerIsQuarantined: once the watchdog deadline passes, no Lua
@@ -392,12 +422,10 @@ func TestWatchdogQuarantineEmitsQuarantinedHook(t *testing.T) {
 	`)
 }
 
-// expireDeadline moves the active watchdog deadline into the past.
-func expireDeadline(t *testing.T, engine *Engine) {
+// exhaustBudget uses up the active watchdog budget.
+func exhaustBudget(t *testing.T, engine *Engine) {
 	t.Helper()
-	if err := engine.setDeadline(time.Now().Add(-time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	engine.armWatchdog(-time.Second)
 }
 
 // runawayLoop returns an infinite loop the active backend's watchdog

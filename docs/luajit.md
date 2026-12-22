@@ -45,7 +45,7 @@ x64's +-2GB branch range makes allocation failure unlikely there.
 ## Engine interface
 
 `script.Engine` is the whole contract: module/type registration, code
-loading, module calls, and the watchdog deadline (`SetDeadline`, modeled on `net.Conn`).
+loading, module calls, and `Interrupt`/`ClearInterrupt`, which the watchdog uses.
 Host functions receive a `script.Call` scope. Both backends follow these rules:
 
 - Values and table views obtained in a call scope die with the scope.
@@ -77,7 +77,7 @@ The full test suite is the backend conformance contract:
   from Go travel as a panic sentinel and become `lua_error` only once
   execution is back in C, so no longjmp crosses Go frames.
 - The watchdog cannot interrupt a JIT-compiled loop that never exits
-  its trace: compiled code does not poll debug hooks. The deadline
+  its trace: compiled code does not poll debug hooks. The interrupt
   hook is armed asynchronously on expiry (keeping the JIT enabled the
   rest of the time). Loops that call a host function abort traces
   and remain interruptible. A bare `while true do end` loop is not interruptible.
