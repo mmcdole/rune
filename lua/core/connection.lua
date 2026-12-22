@@ -3,7 +3,7 @@
 -- /disconnect, /reconnect, /world, and /worlds commands.
 --
 -- Go owns the transport (dialing, TLS, telnet); this file owns how a
--- target is named and remembered. Bookmarks live in rune.store, so they
+-- target is named and remembered. Bookmarks live in worlds.json, so they
 -- survive restarts. The last address lives in rune.session, so it survives
 -- /reload and each client keeps its own.
 --
@@ -22,7 +22,6 @@
 
 local green, red, yellow, gray = rune.style.green, rune.style.red, rune.style.yellow, rune.style.gray
 
-local WORLDS_KEY = "worlds"
 local USAGE_CONNECT = "[Usage] /connect <world> | /connect <host> <port> [tls|tls+insecure]"
 
 rune.connect = rune._connect
@@ -31,10 +30,6 @@ rune.disconnect = rune._disconnect
 -- World bookmarks
 
 rune.world = {}
-
-local function load_worlds()
-    return rune.store.get(WORLDS_KEY) or {}
-end
 
 -- Add or replace a world. Extra opts keys are stored verbatim
 -- alongside the address (room for future fields like on_connect).
@@ -51,34 +46,32 @@ function rune.world.add(name, address, opts)
         for k, v in pairs(opts) do entry[k] = v end
     end
     entry.address = address
-    local worlds = load_worlds()
-    worlds[name] = entry
-    return rune.store.set(WORLDS_KEY, worlds)
+    return rune._worlds.set(name, entry)
 end
 
 -- Remove a world. Returns true if it existed, false if not, or nil + error
 -- message if saving failed.
 function rune.world.remove(name)
-    local worlds = load_worlds()
-    if not worlds[name] then
+    if not rune.world.get(name) then
         return false
     end
-    worlds[name] = nil
-    return rune.store.set(WORLDS_KEY, worlds)
+    return rune._worlds.delete(name)
 end
 
 -- Returns the stored entry table ({address=..., ...}), or nil.
 function rune.world.get(name)
-    return load_worlds()[name]
+    return type(name) == "string" and rune._worlds.get(name) or nil
 end
 
 -- Returns a sorted array of {name, address}.
 function rune.world.list()
     local result = {}
-    for name, entry in pairs(load_worlds()) do
-        result[#result + 1] = { name = name, address = entry.address }
+    for _, name in ipairs(rune._worlds.keys()) do
+        local entry = rune.world.get(name)
+        if entry then -- a hand-edited file may hold null
+            result[#result + 1] = { name = name, address = entry.address }
+        end
     end
-    table.sort(result, function(a, b) return a.name < b.name end)
     return result
 end
 

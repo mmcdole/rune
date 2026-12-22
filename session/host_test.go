@@ -21,7 +21,7 @@ func TestStoreSurvivesRestart(t *testing.T) {
 
 	s1, _, _ := bootTestSession(t, Config{ConfigDir: dir})
 	if err := s1.engine.DoString("write",
-		`assert(rune.store.set("worlds", { arctic = { address = "mud.arcticmud.org:2700" } }))`); err != nil {
+		`assert(rune.store.set("prefs", { greet = { text = "Hail" } }))`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,12 +31,35 @@ func TestStoreSurvivesRestart(t *testing.T) {
 
 	s2, _, _ := bootTestSession(t, Config{ConfigDir: dir})
 	if err := s2.engine.DoString("read", `
-		local worlds = rune.store.get("worlds")
-		assert(worlds and worlds.arctic, "worlds table missing after restart")
-		assert(worlds.arctic.address == "mud.arcticmud.org:2700")
+		local prefs = rune.store.get("prefs")
+		assert(prefs and prefs.greet, "prefs missing after restart")
+		assert(prefs.greet.text == "Hail")
 	`); err != nil {
 		t.Fatalf("store did not survive restart: %v", err)
 	}
+}
+
+// Bookmarks go to worlds.json, extra fields included, and not to store.json.
+func TestWorldsSurviveRestartInTheirOwnFile(t *testing.T) {
+	dir := t.TempDir()
+	s1, _, _ := bootTestSession(t, Config{ConfigDir: dir})
+	assertSessionLua(t, s1.engine, `
+		assert(rune.world.add("viking", "vikingmud.org:2001", { character = "Ragnar" }))
+		assert(rune.world.add("arctic", "mud.arcticmud.org:2700"))
+		assert(rune.world.add("gone", "example.com:1"))
+		assert(rune.world.remove("gone") == true)
+		assert(rune.world.remove("gone") == false)
+	`)
+	if _, err := os.Stat(filepath.Join(dir, "store.json")); !os.IsNotExist(err) {
+		t.Errorf("bookmarks touched store.json (stat err %v)", err)
+	}
+	s2, _, _ := bootTestSession(t, Config{ConfigDir: dir})
+	assertSessionLua(t, s2.engine, `
+		local list = rune.world.list()
+		assert(#list == 2 and list[1].name == "arctic" and list[2].name == "viking")
+		assert(rune.world.get("viking").character == "Ragnar")
+		assert(rune.world.get("gone") == nil)
+	`)
 }
 
 // TestCorruptStoreBackedUpNotDiscarded verifies a corrupt store.json

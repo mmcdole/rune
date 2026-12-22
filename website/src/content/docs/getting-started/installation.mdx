@@ -40,7 +40,8 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 |---|---|
 | Config & scripts | `~/.config/rune/` (`%APPDATA%\rune` on Windows) |
 | Your main script | `~/.config/rune/init.lua`, auto-loaded at startup |
-| Bookmarks & durable state | `~/.config/rune/store.json` |
+| World bookmarks | `~/.config/rune/worlds.json` |
+| Data saved by scripts | `~/.config/rune/store.json` |
 | Session logs | `~/.local/state/rune/logs/` (`%LOCALAPPDATA%\rune\logs` on Windows) |
 
 Rune creates data files as needed; installation requires only the binary.
@@ -54,7 +55,7 @@ directory:
 rune --config-dir ~/muds/tank aardwolf
 ```
 
-Rune reads `init.lua`, `store.json`, and world data from that directory.
+Rune reads `init.lua`, `store.json`, and `worlds.json` from that directory.
 `RUNE_CONFIG_DIR` provides the same override for shell profiles and launchers:
 
 ```sh

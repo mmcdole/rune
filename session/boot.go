@@ -16,8 +16,10 @@ func (s *Session) startup() {
 	stop := context.AfterFunc(s.ctx, s.ui.Quit)
 	defer stop()
 
-	if s.storeLoadErr != nil {
-		s.printLocal(text.Red("[System] " + s.storeLoadErr.Error()))
+	for _, err := range s.storeErrs {
+		if err != nil {
+			s.printLocal(text.Red("[System] " + err.Error()))
+		}
 	}
 	err := s.loadScripts()
 	s.flushPresentation()

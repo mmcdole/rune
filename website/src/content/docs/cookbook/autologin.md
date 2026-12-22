@@ -5,7 +5,7 @@ description: Store a character name on each world bookmark and answer the login 
 
 World bookmarks accept extra fields, so you can store the character per
 world. Run this once (from `/lua` or `init.lua`; worlds persist in
-[`rune.store`](/scripting/storage/)):
+[`worlds.json`](/scripting/storage/#worlds)):
 
 ```lua
 rune.world.add("viking", "vikingmud.org:2001", { character = "Ragnar" })
@@ -53,7 +53,7 @@ rune.trigger.contains("What is your name", send_character, { on = "prompt" })
 Two options, in order of preference.
 
 **Read from the environment (recommended):** keep the password in your
-system keychain or an environment variable, never in Lua or `store.json`:
+system keychain or an environment variable, never in Lua, `store.json` or `worlds.json`:
 
 ```lua
 local password_sent = false

@@ -88,9 +88,21 @@ func TestWorldRemoveReportsSaveFailure(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
 	defer cleanup()
 	assertLua(t, engine, `assert(rune.world.add("home", "example.com:4000"))`)
-	host.StoreErr = errors.New("disk full")
+	host.WorldsFile.Err = errors.New("disk full")
 	assertLua(t, engine, `
 		local ok, err = rune.world.remove("home")
 		assert(ok == nil and err == "disk full", "got " .. tostring(ok) .. ", " .. tostring(err))
+	`)
+}
+
+func TestWorldLookupsTolerateMissingEntries(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	host.WorldsFile.Data = map[string]string{"empty": "null", "home": `{"address":"example.com:4000"}`}
+	assertLua(t, engine, `
+		assert(rune.world.get(nil) == nil)
+		assert(rune.world.remove(nil) == false)
+		local list = rune.world.list()
+		assert(#list == 1 and list[1].name == "home")
 	`)
 }

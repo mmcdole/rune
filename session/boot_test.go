@@ -104,7 +104,8 @@ func TestCLITargetConnectsOnStartup(t *testing.T) {
 }
 
 // TestCLITargetResolvesWorldNames verifies a bare world name on the
-// CLI resolves through the saved-worlds store, like /connect does.
+// CLI resolves through the saved worlds, like /connect does. They start in
+// store.json, where older versions kept them.
 func TestCLITargetResolvesWorldNames(t *testing.T) {
 	dir := t.TempDir()
 	store := `{"worlds": {"arctic": {"address": "tls://mud.arcticmud.org:2701"}}}`

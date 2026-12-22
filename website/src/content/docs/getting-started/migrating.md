@@ -117,7 +117,8 @@ terminal-client muscle memory expects.
 Your scripts, bookmarks, and durable state live under `~/.config/rune/`
 (session logs go to `~/.local/state/rune/logs/`); the full path table is in
 [Installation](/getting-started/installation/#where-things-live). Your
-scripts go in `init.lua`; bookmarks and durable state in `store.json`.
+scripts go in `init.lua`, bookmarks in `worlds.json`, and durable state in
+`store.json`.
 
 Full signatures for every `rune.*` namespace:
 [API reference](/reference/api/).

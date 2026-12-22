@@ -2,6 +2,8 @@ package lua
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -19,9 +21,8 @@ var _ Host = (*MockHost)(nil)
 
 // MockHost implements all service interfaces for testing.
 type MockHost struct {
-	clock    time.Time
-	StoreErr error // returned by StoreSet when set
-	mu       sync.Mutex
+	clock time.Time
+	mu    sync.Mutex
 
 	// Captured calls
 	SendCalls       []string
@@ -60,8 +61,9 @@ type MockHost struct {
 	LogRaw    bool
 	LogWrites []string
 
-	// Durable store capture (see Host.StoreSet); raw JSON values
-	StoreData map[string]string
+	// Durable stores (see Host.Store and Host.Worlds)
+	StoreFile  mockStore
+	WorldsFile mockStore
 
 	// Profile snapshot files (see Host.ProfileSave): name -> raw JSON.
 	// ProfileErr, when set, fails every Profile* call.
@@ -238,30 +240,38 @@ func (m *MockHost) HistoryAdd(cmd string) {
 	m.History = append(m.History, entry)
 }
 
-func (m *MockHost) StoreSet(key, rawJSON string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.StoreErr != nil {
-		return m.StoreErr
-	}
-	if m.StoreData == nil {
-		m.StoreData = make(map[string]string)
-	}
-	m.StoreData[key] = rawJSON
-	return nil
+func (m *MockHost) Store() JSONStore  { return &m.StoreFile }
+func (m *MockHost) Worlds() JSONStore { return &m.WorldsFile }
+
+// mockStore is an in-memory JSONStore. Err, when set, fails every edit.
+type mockStore struct {
+	Data map[string]string
+	Err  error
 }
 
-func (m *MockHost) StoreGet(key string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	v, ok := m.StoreData[key]
+func (s *mockStore) Get(key string) (string, bool) {
+	v, ok := s.Data[key]
 	return v, ok
 }
 
-func (m *MockHost) StoreDelete(key string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.StoreData, key)
+func (s *mockStore) Keys() []string { return slices.Sorted(maps.Keys(s.Data)) }
+
+func (s *mockStore) Set(key, rawJSON string) error {
+	if s.Err != nil {
+		return s.Err
+	}
+	if s.Data == nil {
+		s.Data = make(map[string]string)
+	}
+	s.Data[key] = rawJSON
+	return nil
+}
+
+func (s *mockStore) Delete(key string) error {
+	if s.Err != nil {
+		return s.Err
+	}
+	delete(s.Data, key)
 	return nil
 }
 

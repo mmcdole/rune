@@ -103,7 +103,7 @@ Examples:
   rune tls://mud.example.com:4000
   rune --control prod arctic
 
-Scripts and saved data - init.lua, store.json, and worlds - live in
+Scripts and saved data - init.lua, store.json, and worlds.json - live in
 %s. Use --config-dir or RUNE_CONFIG_DIR to keep them in a
 different directory. Session logs go to %s; use
 --state-dir or RUNE_STATE_DIR to move the state directory.
