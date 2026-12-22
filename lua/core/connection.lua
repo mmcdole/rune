@@ -3,8 +3,9 @@
 -- /disconnect, /reconnect, /world, and /worlds commands.
 --
 -- Go owns the transport (dialing, TLS, telnet); this file owns how a
--- target is named and remembered. Bookmarks and the last address live in
--- rune.store, so they survive restarts.
+-- target is named and remembered. Bookmarks live in rune.store, so they
+-- survive restarts. The last address lives in rune.session, so it survives
+-- /reload and each client keeps its own.
 --
 -- API:
 --   rune.connect(address)                 -- "host:port", optional tls:// scheme
@@ -100,12 +101,6 @@ local function parse_address(text)
     return nil
 end
 
--- The address /reconnect dials and /world marks: this client's last connection,
--- or before its first, the last one saved by any client.
-local function last_address()
-    return rune.session.get("last_address") or rune.store.get("last_address")
-end
-
 local function print_worlds()
     local worlds = rune.world.list()
     rune.echo(green("[Worlds]") .. gray(" (" .. #worlds .. " total)"))
@@ -113,7 +108,7 @@ local function print_worlds()
         rune.echo("  " .. gray("(none - /world add <name> <host> <port> [tls])"))
         return
     end
-    local last = last_address()
+    local last = rune.session.get("last_address")
     for _, w in ipairs(worlds) do
         local marker = (w.address == last) and green(" *") or "  "
         rune.echo(string.format(" %s %-16s %s", marker, yellow(w.name), w.address))
@@ -122,10 +117,10 @@ end
 
 -- Defaults
 
--- Remember the last address that actually connected (not every attempt).
+-- Remember the last address that actually connected (not every attempt),
+-- for /reconnect and the /world marker.
 rune.hooks.on("connected", function(addr)
     rune.session.set("last_address", addr)
-    rune.store.set("last_address", addr)
 end, { name = "_remember-address" })
 
 rune.command.add("connect", function(args)
@@ -167,7 +162,7 @@ rune.command.add("disconnect", function()
 end, "Disconnect from server")
 
 rune.command.add("reconnect", function()
-    local addr = last_address()
+    local addr = rune.session.get("last_address")
     if addr then
         rune.connect(addr)
     else
