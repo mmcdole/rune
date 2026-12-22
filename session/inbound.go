@@ -38,15 +38,15 @@ func (s *Session) handleNetworkEvent(inbound network.Inbound) {
 // A script can send while the batch is still producing its prompt.
 // Let the prompt hook rewrite it before the send commits it to scrollback.
 func (s *Session) handleEventBatch(connectionID uint64, batch network.EventBatch) {
-	state := &inboundBatch{connectionID: connectionID}
-	s.activeBatch = state
-	defer s.endEventBatch(state)
+	active := &inboundBatch{connectionID: connectionID}
+	s.activeBatch = active
+	defer s.endEventBatch(active)
 
 	complete := s.protocol.Process(batch, func(effect network.Effect) bool {
-		s.applyProtocolEffect(state, effect)
+		s.applyProtocolEffect(active, effect)
 		return s.connectionID == connectionID
 	})
-	if !complete || !state.checkPartialPrompt {
+	if !complete || !active.checkPartialPrompt {
 		return
 	}
 	if partial := s.partialLine.peek(); partial != "" {
@@ -54,26 +54,26 @@ func (s *Session) handleEventBatch(connectionID uint64, batch network.EventBatch
 	}
 }
 
-func (s *Session) endEventBatch(state *inboundBatch) {
-	if s.activeBatch == state {
+func (s *Session) endEventBatch(active *inboundBatch) {
+	if s.activeBatch == active {
 		s.activeBatch = nil
 	}
-	if s.connectionID == state.connectionID && state.finishAfterSend {
+	if s.connectionID == active.connectionID && active.finishAfterSend {
 		s.finishPartialLine()
 	}
 }
 
-func (s *Session) applyProtocolEffect(state *inboundBatch, effect network.Effect) {
+func (s *Session) applyProtocolEffect(active *inboundBatch, effect network.Effect) {
 	switch effect.Kind {
 	case network.EffectSendFrame:
-		if err := s.net.SendFrame(state.connectionID, effect.Data); err != nil {
+		if err := s.net.SendFrame(active.connectionID, effect.Data); err != nil {
 			s.disconnect()
 		}
 	case network.EffectServerData:
-		state.checkPartialPrompt = true
-		s.handleServerData(effect.Data, state.connectionID)
+		active.checkPartialPrompt = true
+		s.handleServerData(effect.Data, active.connectionID)
 	case network.EffectPromptBoundary:
-		state.checkPartialPrompt = false
+		active.checkPartialPrompt = false
 		s.handlePromptBoundary()
 	case network.EffectGMCPEnabled:
 		s.engine.NotifyGMCPEnabled()

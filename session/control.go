@@ -78,9 +78,10 @@ type ctlBackend struct {
 
 var _ ctl.Backend = ctlBackend{}
 
-// Once queued, wait for loopDone so /quit can cancel the session and still
+// callLoop sends a request to the session loop and waits for its reply. Once
+// queued, wait for loopDone so /quit can cancel the session and still
 // return its buffered reply before the loop exits.
-func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) sessionEvent) (T, error) {
+func callLoop[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) sessionEvent) (T, error) {
 	var zero T
 	if b.s.ctx.Err() != nil {
 		return zero, ctl.ErrSessionClosed
@@ -115,13 +116,13 @@ func call[T any](ctx context.Context, b ctlBackend, makeReq func(chan T) session
 }
 
 func (b ctlBackend) Status(ctx context.Context) (ctl.Status, error) {
-	return call(ctx, b, func(ch chan ctl.Status) sessionEvent {
+	return callLoop(ctx, b, func(ch chan ctl.Status) sessionEvent {
 		return ctlStatusReq{reply: ch}
 	})
 }
 
 func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResponse, error) {
-	res, err := call(ctx, b, func(ch chan ctlSendReply) sessionEvent {
+	res, err := callLoop(ctx, b, func(ch chan ctlSendReply) sessionEvent {
 		return ctlSendReq{ctx: ctx, req: req, reply: ch}
 	})
 	if err != nil {
@@ -131,14 +132,14 @@ func (b ctlBackend) Send(ctx context.Context, req ctl.SendRequest) (ctl.SendResp
 }
 
 func (b ctlBackend) Output(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, error) {
-	return call(ctx, b, func(ch chan []ctl.Entry) sessionEvent {
+	return callLoop(ctx, b, func(ch chan []ctl.Entry) sessionEvent {
 		return ctlOutputReq{query: q, reply: ch}
 	})
 }
 
 func (b ctlBackend) Follow(ctx context.Context, q ctl.OutputQuery) ([]ctl.Entry, <-chan ctl.Entry, func(), error) {
 	ctx, unsubscribe := context.WithCancel(ctx)
-	res, err := call(ctx, b, func(ch chan ctlFollowReply) sessionEvent {
+	res, err := callLoop(ctx, b, func(ch chan ctlFollowReply) sessionEvent {
 		return ctlFollowReq{ctx: ctx, query: q, reply: ch}
 	})
 	if err != nil {
@@ -269,16 +270,6 @@ func (s *Session) handleControlFollow(req ctlFollowReq) {
 func (s *Session) handleControlUnsubscribe(ev ctlUnsubscribe) {
 	if s.ctlBuf != nil {
 		s.ctlBuf.Unsubscribe(ev.id)
-	}
-}
-
-// printLocal sanitizes msg, prints it to the main output window, and records it
-// in the IPC ring buffer as local output.
-func (s *Session) printLocal(msg string) {
-	safe := text.SanitizeDisplay(msg)
-	s.ui.Print(safe)
-	if s.ctlBuf != nil {
-		s.appendSafeControlEntry(ctl.KindLocal, safe)
 	}
 }
 

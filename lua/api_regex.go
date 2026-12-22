@@ -64,11 +64,7 @@ func (e *Engine) registerRegexFuncs() {
 				c.Return(nil)
 				return nil
 			}
-			arr := make([]any, len(matches))
-			for i, m := range matches {
-				arr[i] = m
-			}
-			c.Return(script.Tree{V: arr})
+			c.Return(script.Tree{V: anySlice(matches)})
 			return nil
 		},
 
@@ -101,11 +97,7 @@ func (e *Engine) registerRegexFuncs() {
 			caps := make([]any, len(captures))
 			for i, p := range positions {
 				pos[i] = p
-				list := make([]any, len(captures[i]))
-				for j, s := range captures[i] {
-					list[j] = s
-				}
-				caps[i] = list
+				caps[i] = anySlice(captures[i])
 			}
 			c.Return(script.Tree{V: pos}, script.Tree{V: caps})
 			return nil
@@ -154,11 +146,7 @@ func (e *Engine) registerRegexFuncs() {
 				c.Return(nil)
 				return nil
 			}
-			captures := make([]any, len(m)-1)
-			for i, s := range m[1:] {
-				captures[i] = s
-			}
-			c.Return(script.Tree{V: captures})
+			c.Return(script.Tree{V: anySlice(m[1:])})
 			return nil
 		},
 

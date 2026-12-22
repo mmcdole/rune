@@ -101,14 +101,6 @@ func (h luaHost) LogStop() bool                                  { return h.s.lo
 func (h luaHost) LogWrite(line string) bool                      { return h.s.logWrite(line) }
 func (h luaHost) ActiveLog() (string, bool)                      { return h.s.log.Status() }
 
-func (s *Session) logWrite(line string) bool {
-	written, err := s.log.WriteLine(line)
-	if err != nil {
-		s.printLocal(text.Red("[Log] " + err.Error()))
-	}
-	return written
-}
-
 // Profile snapshots
 
 func (h luaHost) ProfileSave(name, rawJSON string) error  { return h.s.profiles.Save(name, rawJSON) }
