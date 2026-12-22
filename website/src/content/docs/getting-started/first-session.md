@@ -27,8 +27,8 @@ Or start `rune` empty and connect from inside:
 
 Use `/connect example` inside the client (or `rune example` from
 your shell) to connect by name. `/connect` with no arguments opens a picker
-over your saved worlds, and `/reconnect` redials the last server, even
-across restarts.
+over your saved worlds, and `/reconnect` redials the last server until
+you quit Rune.
 
 ## Find your way around
 

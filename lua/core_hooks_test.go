@@ -87,7 +87,28 @@ func TestSilencedConnectNoticeStillRemembersAddress(t *testing.T) {
 	assertLua(t, engine, `rune.hooks.disable("notice-connected")`)
 	engine.NotifyConnected("mud.example.com:4000")
 	assertLua(t, engine, `
-		assert(rune.store.get("last_address") == "mud.example.com:4000",
-			"last_address = " .. tostring(rune.store.get("last_address")))
+		assert(rune.session.get("last_address") == "mud.example.com:4000",
+			"last_address = " .. tostring(rune.session.get("last_address")))
 	`)
+}
+
+// The address is this client's own: it survives /reload but is never saved.
+func TestReconnectAddressSurvivesReloadOnly(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+	assertLua(t, engine, `rune.store.set("last_address", "old.example.com:4000")`)
+	dispatchTestCommand(engine, "/reconnect")
+	if len(host.ConnectCalls) != 0 {
+		t.Fatalf("fresh client dialed %v", host.ConnectCalls)
+	}
+	engine.NotifyConnected("mine.example.com:4000")
+	if err := engine.Init(); err != nil {
+		t.Fatal(err)
+	}
+	loadTestCoreScripts(t, engine)
+	dispatchTestCommand(engine, "/reconnect")
+	if len(host.ConnectCalls) != 1 || host.ConnectCalls[0] != "mine.example.com:4000" {
+		t.Fatalf("after reload dialed %v", host.ConnectCalls)
+	}
+	assertLua(t, engine, `assert(rune.store.get("last_address") == "old.example.com:4000", "address saved to disk")`)
 }

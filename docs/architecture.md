@@ -466,7 +466,7 @@ from before a reload matches no callback in the rebuilt VM.
 - `input/`: Input submission types and cursor conversions
 - `lua/`: Scripting engine, `rune._*` primitive registration, embedded Lua core (`lua/core/`). `Engine.LoadCore` runs the core files in the order listed by `coreOrder` (`lua/core.go`); a file loads after everything it uses at load time.
 - `network/`: TCP and Telnet logic
-- `storage/` owns the active log, profile files, and durable store. Store edits become visible only after atomic replacement succeeds. A failed read or failed corrupt-file backup disables writes until restart. The update cache shares the JSON file writer.
+- `storage/` owns the active log, profile files, and durable store. Each store edit locks and re-reads the file, then changes one key, so clients sharing a config directory keep each other's data. Edits become visible only after atomic replacement succeeds. A failed read or failed corrupt-file backup disables writes until restart. The update cache shares the JSON file writer.
 - `session/`: Main application controller (exposes `lua.Host` via `session/host.go`)
 - `text/`: Line type, ANSI stripper, degraded-path colors
 - `timer/`: Timer scheduling service

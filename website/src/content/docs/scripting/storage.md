@@ -59,6 +59,11 @@ local prefs = rune.store.get("prefs") or {}
 
 `rune.store.set(key, nil)` (or `rune.store.delete(key)`) removes a key.
 
+Clients sharing a config directory share the store. Saving one key keeps
+what other clients saved under the rest; if two save the same key, the last
+one wins. A client sees the others' changes after its own next save or
+delete, so don't use the store to pass messages between them.
+
 ## Worlds
 
 Named bookmarks, stored durably under the `"worlds"` key:
