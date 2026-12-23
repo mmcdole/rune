@@ -125,6 +125,7 @@ type step struct {
 	Input          *inputState `json:"input,omitempty"`
 	Press          *string     `json:"press,omitempty"`
 	Resize         *size       `json:"resize,omitempty"`
+	OutputSize     *size       `json:"output_size,omitempty"`
 
 	ExpectSent      *string `json:"expect_sent,omitempty"`
 	ExpectSentBytes []int   `json:"expect_sent_bytes,omitempty"`
@@ -266,6 +267,8 @@ func runStep(t *testing.T, c *client, st step, desc string) {
 		c.ui.events <- ui.ExecuteBindMsg(*st.Press)
 	case st.Resize != nil:
 		c.ui.events <- ui.WindowSizeChangedMsg{Width: st.Resize.Width, Height: st.Resize.Height}
+	case st.OutputSize != nil:
+		c.ui.events <- ui.OutputSizeChangedMsg{Width: st.OutputSize.Width, Height: st.OutputSize.Height}
 
 	case st.ExpectSent != nil:
 		c.mud.expect([]byte(*st.ExpectSent), desc+": expect_sent")

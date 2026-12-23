@@ -65,8 +65,8 @@ type Effect struct {
 // point in wire order - never state from later in the batch.
 type Protocol struct {
 	secure     bool
-	width      int
-	height     int
+	size       windowSize
+	sentSize   windowSize // last size reported over NAWS
 	ttypeIndex int
 	nawsActive bool
 	gmcpLocal  bool
@@ -74,13 +74,18 @@ type Protocol struct {
 	localEcho  bool
 }
 
+type windowSize struct{ width, height int }
+
 // NewProtocol creates the Telnet state for one connection, seeded with the
-// current window size for NAWS. Transport security rides on each EventBatch
-// because Session creates the protocol before dialing.
+// current output size for NAWS, or 80x24 before it is known. Transport
+// security rides on each EventBatch because Session creates the protocol
+// before dialing.
 func NewProtocol(width, height int) *Protocol {
+	if width <= 0 || height <= 0 {
+		width, height = 80, 24
+	}
 	return &Protocol{
-		width:     width,
-		height:    height,
+		size:      windowSize{width, height},
 		localEcho: true,
 	}
 }
@@ -169,11 +174,15 @@ func (p *Protocol) GMCPFrame(pkg, data string) ([]byte, error) {
 	return subnegFrame(optGMCP, []byte(payload)), nil
 }
 
-// SetWindowSize records the terminal size and returns a NAWS report when the
-// server has enabled that option.
-func (p *Protocol) SetWindowSize(width, height int) []byte {
-	p.width, p.height = width, height
-	if !p.nawsActive {
+// SetWindowSize records the output size for the next NAWS report.
+func (p *Protocol) SetWindowSize(width, height int) {
+	p.size = windowSize{width, height}
+}
+
+// WindowSizeReport returns a NAWS report when the server has enabled that
+// option and has not been sent the current size.
+func (p *Protocol) WindowSizeReport() []byte {
+	if !p.nawsActive || p.size == p.sentSize {
 		return nil
 	}
 	return p.nawsFrame()

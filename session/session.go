@@ -61,12 +61,14 @@ type Session struct {
 	presentation  presentationState
 
 	// Connection and server output
-	clientState  lua.ClientState
-	connectionID uint64 // rejects work from retired connections
-	protocol     *network.Protocol
-	partialLine  partialLineBuffer
-	prompt       promptOverlay
-	activeBatch  *inboundBatch // lets reentrant sends wait for the final prompt rewrite
+	clientState   lua.ClientState
+	connectionID  uint64 // rejects work from retired connections
+	protocol      *network.Protocol
+	outputSize    ui.OutputSizeChangedMsg
+	outputSettled *time.Timer // fires once outputSize stops changing
+	partialLine   partialLineBuffer
+	prompt        promptOverlay
+	activeBatch   *inboundBatch // lets reentrant sends wait for the final prompt rewrite
 
 	draft   draftState
 	history []input.Submission
@@ -80,6 +82,8 @@ type Session struct {
 	control   *ctl.Server
 	ctlBuf    *ctl.OutputBuffer
 }
+
+const outputSettleTime = 300 * time.Millisecond
 
 // New prepares a session without starting any goroutines.
 func New(net Network, display ui.UI, cfg Config) *Session {
@@ -97,10 +101,12 @@ func New(net Network, display ui.UI, cfg Config) *Session {
 		sessionEvents: make(chan sessionEvent, 256),
 		loopDone:      make(chan struct{}),
 		protocol:      network.NewProtocol(0, 0),
+		outputSettled: time.NewTimer(outputSettleTime),
 		prompt:        newPromptOverlay(display),
 		log:           storage.NewLog(cfg.StateDir),
 		profiles:      storage.NewProfiles(cfg.StateDir),
 	}
+	s.outputSettled.Stop()
 	if cfg.ControlName != "" {
 		s.ctlBuf = ctl.NewOutputBuffer(ctl.DefaultBufferCapacity)
 	}
@@ -201,6 +207,8 @@ func (s *Session) processEvents() {
 			s.handleSessionEvent(event)
 		case event := <-s.timerEvents:
 			s.handleTimerEvent(event)
+		case <-s.outputSettled.C:
+			s.reportOutputSize()
 		case <-barTicker.C:
 			s.handleBarTick()
 		}
@@ -221,6 +229,8 @@ func (s *Session) handleUIEvent(event ui.UIEvent) {
 		s.engine.HandleKeyBind(string(event))
 	case ui.WindowSizeChangedMsg:
 		s.resize(event.Width, event.Height)
+	case ui.OutputSizeChangedMsg:
+		s.resizeOutput(event)
 	case ui.ScrollStateChangedMsg:
 		s.clientState.Scrolled = event.Scrolled
 		s.clientState.ScrollLines = event.NewLines

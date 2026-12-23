@@ -393,6 +393,15 @@ func (m *model) windowSize() ui.WindowSizeChangedMsg {
 	return ui.WindowSizeChangedMsg{Width: m.width, Height: m.height}
 }
 
+// outputSize keeps the last reported size while the output isn't on screen.
+func (m *model) outputSize() ui.OutputSizeChangedMsg {
+	output := m.layoutPlan.output
+	if output.Empty() {
+		return m.events.outputSize
+	}
+	return ui.OutputSizeChangedMsg{Width: output.Dx(), Height: output.Dy()}
+}
+
 func (m *model) postInput(events ...ui.UIEvent) bool {
 	for _, event := range events {
 		msg, ok := event.(ui.InputSubmittedMsg)
@@ -425,5 +434,5 @@ func (m *model) cancelPicker(id int) {
 
 func (m *model) flushEvents() bool {
 	scroll := ui.ScrollStateChangedMsg{Scrolled: !m.output.live, NewLines: m.output.newLines}
-	return m.events.flush(m.windowSize(), m.input, scroll)
+	return m.events.flush(m.windowSize(), m.input, m.outputSize(), scroll)
 }

@@ -14,12 +14,23 @@ type presentationState struct {
 
 func (s *Session) resize(width, height int) {
 	s.clientState.Width, s.clientState.Height = width, height
-	if frame := s.protocol.SetWindowSize(width, height); len(frame) > 0 {
-		_ = s.net.SendFrame(s.connectionID, frame)
-	}
 	// Resize hooks must see the new dimensions in rune.state.
 	s.publishClientState()
 	s.engine.NotifyWindowSizeChanged(width, height)
+}
+
+// Resizing, typing, and pickers can change the output size in bursts. The
+// server is told once it settles.
+func (s *Session) resizeOutput(size ui.OutputSizeChangedMsg) {
+	s.outputSize = size
+	s.protocol.SetWindowSize(size.Width, size.Height)
+	s.outputSettled.Reset(outputSettleTime)
+}
+
+func (s *Session) reportOutputSize() {
+	if frame := s.protocol.WindowSizeReport(); frame != nil {
+		_ = s.net.SendFrame(s.connectionID, frame)
+	}
 }
 
 // publishClientState mirrors clientState into rune.state and marks bars

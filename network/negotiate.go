@@ -45,15 +45,10 @@ type environName struct {
 	name string
 }
 
-// nawsFrame builds the RFC 1073 window-size report.
+// nawsFrame builds the RFC 1073 window-size report and records it as sent.
 func (p *Protocol) nawsFrame() []byte {
-	w, ht := p.width, p.height
-	if w <= 0 {
-		w = 80
-	}
-	if ht <= 0 {
-		ht = 24
-	}
+	p.sentSize = p.size
+	w, ht := p.size.width, p.size.height
 	payload := []byte{byte(w >> 8), byte(w), byte(ht >> 8), byte(ht)}
 	return subnegFrame(optNAWS, payload)
 }

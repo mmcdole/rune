@@ -65,7 +65,7 @@ func TestTTYPEIgnoresNonSend(t *testing.T) {
 }
 
 // TestNAWSReportsSizeOnDO verifies DO NAWS gets an immediate
-// big-endian size report and resizes re-send while active.
+// big-endian size report and only a new size is reported again.
 func TestNAWSReportsSizeOnDO(t *testing.T) {
 	p := NewProtocol(120, 40)
 
@@ -75,16 +75,29 @@ func TestNAWSReportsSizeOnDO(t *testing.T) {
 		t.Fatalf("DO NAWS: got %v, want %v", frame, want)
 	}
 
-	// Resize while active -> immediate report, multi-byte width
-	frame = p.SetWindowSize(300, 50)
+	if frame := p.WindowSizeReport(); frame != nil {
+		t.Fatalf("size already sent on DO, got %v", frame)
+	}
+
+	// Resize while active -> one report, multi-byte width
+	p.SetWindowSize(300, 50)
+	frame = p.WindowSizeReport()
 	want = subnegFrame(optNAWS, []byte{1, 44, 0, 50}) // 300 = 0x012C
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("resize report: got %v, want %v", frame, want)
 	}
 
+	// Changing and changing back needs no report
+	p.SetWindowSize(300, 20)
+	p.SetWindowSize(300, 50)
+	if frame := p.WindowSizeReport(); frame != nil {
+		t.Fatalf("size did not change, got %v", frame)
+	}
+
 	// DONT NAWS -> resizes go quiet
 	p.applyNegotiation(cmdDONT, optNAWS)
-	if frame := p.SetWindowSize(100, 30); frame != nil {
+	p.SetWindowSize(100, 30)
+	if frame := p.WindowSizeReport(); frame != nil {
 		t.Fatalf("expected no NAWS report after DONT, got %v", frame)
 	}
 }
@@ -110,6 +123,10 @@ func TestNAWSDefaultsWhenSizeUnknown(t *testing.T) {
 	want := subnegFrame(optNAWS, []byte{0, 80, 0, 24})
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("default size: got %v, want %v", frame, want)
+	}
+	p.SetWindowSize(80, 24)
+	if frame := p.WindowSizeReport(); frame != nil {
+		t.Fatalf("default size already sent, got %v", frame)
 	}
 }
 
