@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,16 +29,17 @@ func TestDraftReportsEachEditWhenQueueHasRoom(t *testing.T) {
 	}
 }
 
-// Fill the queue with a resize and the first edit, leaving "a" in the editor.
+// Fill the queue with the output size and the first edit, leaving "a" in the editor.
 func blockedDraft(t *testing.T) (*model, chan ui.UIEvent) {
 	t.Helper()
 	events := make(chan ui.UIEvent, 2)
 	m := newModel(events)
 	m.renderInterval = defaultRenderInterval
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	<-events // the terminal size, leaving the output size
 	m.Update(tea.PasteMsg{Content: "a"})
 	if len(events) != cap(events) {
-		t.Fatal("expected initial resize and draft report")
+		t.Fatal("expected output size and draft report")
 	}
 	return m, events
 }
@@ -286,6 +288,10 @@ func TestPickerAcceptanceRequiresRoomForWholeAction(t *testing.T) {
 		m := newModel(ch)
 		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 		m.Update(ui.PickerOptions{Inline: tc.inline, Items: pickerTestItems, CallbackID: 5})
+		m.events.outputSize = m.outputSize() // already reported
+		for len(ch) > 1 {
+			<-ch
+		}
 		m.Update(keyPress(tc.key))
 		if !m.input.isPicker() || m.input.value() != "" || len(ch) != 1 {
 			t.Fatal("changed while full")
@@ -357,6 +363,7 @@ func TestDeferredPickerCancellationDoesNotBlockSubmission(t *testing.T) {
 	m := newModel(events)
 	m.renderInterval = defaultRenderInterval
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.events.outputSize = m.outputSize() // already reported
 	m.Update(setInputMsg{text: "look", rev: 7})
 	m.Update(ui.PickerOptions{Items: pickerTestItems, CallbackID: 9})
 	m.Update(keyPress(tea.KeyEsc))
@@ -374,4 +381,58 @@ func TestDeferredPickerCancellationDoesNotBlockSubmission(t *testing.T) {
 	if len(events) != 0 {
 		t.Fatal("duplicate cancellation")
 	}
+}
+
+func TestOutputSizeFollowsLayout(t *testing.T) {
+	events := make(chan ui.UIEvent, 32)
+	m := newModel(events)
+	addPane(t, m, "status")
+	reports := func() (sizes []ui.OutputSizeChangedMsg) {
+		for len(events) > 0 {
+			if size, ok := (<-events).(ui.OutputSizeChangedMsg); ok {
+				sizes = append(sizes, size)
+			}
+		}
+		return sizes
+	}
+	layout := func(hideOutput, hideStatus bool) {
+		m.Update(normalized(ui.LayoutTree{Root: ui.LayoutNode{
+			Type: ui.LayoutTypeColumn,
+			Children: []ui.LayoutNode{
+				{Type: ui.LayoutTypeRow, Children: []ui.LayoutNode{
+					{Type: ui.LayoutTypePane, Name: ui.OutputPaneName, Border: ui.PaneBorderNone, Hidden: hideOutput},
+					{Type: ui.LayoutTypePane, Name: "status", Size: ui.Cells(20), Border: ui.PaneBorderNone, Hidden: hideStatus},
+				}},
+				{Type: ui.LayoutTypeInput},
+			},
+		}}))
+	}
+	expect := func(step string, want ...ui.OutputSizeChangedMsg) {
+		t.Helper()
+		if got := reports(); !slices.Equal(got, want) {
+			t.Fatalf("%s reported %v, want %v", step, got, want)
+		}
+	}
+
+	layout(false, true)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	full := ui.OutputSizeChangedMsg{Width: 80, Height: m.output.height}
+	if full.Height <= 0 || full.Height >= 24 {
+		t.Fatalf("output height = %d, want room left for the input", full.Height)
+	}
+	reports()
+
+	layout(false, false)
+	expect("opening a side pane", ui.OutputSizeChangedMsg{Width: 60, Height: full.Height})
+	layout(true, false)
+	expect("hiding the output")
+	layout(false, true)
+	expect("restoring the output", full)
+
+	m.Update(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
+	if got := reports(); len(got) != 1 || got[0].Height >= full.Height {
+		t.Fatalf("opening a picker reported %v, want one shorter output", got)
+	}
+	m.Update(keyPress(tea.KeyEsc))
+	expect("closing the picker", full)
 }

@@ -101,7 +101,7 @@ func (s *Session) resetConnectionState() bool {
 	}
 	s.partialLine.reset()
 	s.activeBatch = nil
-	s.protocol = network.NewProtocol(s.clientState.Width, s.clientState.Height)
+	s.protocol = network.NewProtocol(s.outputSize.Width, s.outputSize.Height)
 	s.engine.DiscardSpans()
 	return s.connectionID == id
 }

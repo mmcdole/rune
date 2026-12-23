@@ -17,6 +17,7 @@ type sessionEvents struct {
 	out chan<- ui.UIEvent
 
 	size             ui.WindowSizeChangedMsg
+	outputSize       ui.OutputSizeChangedMsg
 	searching        bool
 	scroll           ui.ScrollStateChangedMsg
 	pendingDraft     draftChange
@@ -36,8 +37,9 @@ func (e *sessionEvents) postInput(size ui.WindowSizeChangedMsg, in *inputField, 
 }
 
 // flush retries pending reports after a frame. Picker cleanup can wait
-// behind user actions. Scroll state must follow the frame the user sees.
-func (e *sessionEvents) flush(size ui.WindowSizeChangedMsg, in *inputField, scroll ui.ScrollStateChangedMsg) bool {
+// behind user actions. Output size and scroll state must follow the frame
+// the user sees.
+func (e *sessionEvents) flush(size ui.WindowSizeChangedMsg, in *inputField, outputSize ui.OutputSizeChangedMsg, scroll ui.ScrollStateChangedMsg) bool {
 	if !e.reportInput(size, in) {
 		return false
 	}
@@ -48,6 +50,12 @@ func (e *sessionEvents) flush(size ui.WindowSizeChangedMsg, in *inputField, scro
 		e.cancelledPickers = e.cancelledPickers[1:]
 	}
 	e.cancelledPickers = nil
+	if outputSize != e.outputSize {
+		if !e.tryPost(outputSize) {
+			return false
+		}
+		e.outputSize = outputSize
+	}
 	if scroll != e.scroll {
 		if !e.tryPost(scroll) {
 			return false

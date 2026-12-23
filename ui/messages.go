@@ -41,6 +41,15 @@ type WindowSizeChangedMsg struct {
 
 func (WindowSizeChangedMsg) uiEvent() {}
 
+// OutputSizeChangedMsg notifies Session of the output pane's text size.
+// Session reports it to the server.
+type OutputSizeChangedMsg struct {
+	Width  int
+	Height int
+}
+
+func (OutputSizeChangedMsg) uiEvent() {}
+
 // ScrollStateChangedMsg notifies Session of scroll state changes.
 // Session uses this to update rune.state.scroll_mode/scroll_lines. It is
 // state, not an event: the UI posts it only when the value changed.

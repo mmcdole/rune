@@ -10,7 +10,7 @@ description: The telnet and terminal protocols rune supports.
 | ECHO | 1 | Server-controlled local echo, so passwords stay hidden |
 | SGA / EOR | 3 / 25 | GA and EOR mark the end of a prompt; see [prompt semantics](/scripting/hooks/#prompt-semantics) |
 | TTYPE / MTTS | 24 | Reports `RUNE`, the terminal type, and MTTS flags: ANSI, VT100, UTF-8, 256 colors, truecolor, MNES, and TLS on TLS connections |
-| NAWS | 31 | Sends the window size, and sends it again on every resize |
+| NAWS | 31 | Sends the output pane's text size, and sends it again when it changes |
 | NEW-ENVIRON / MNES | 39 | `CLIENT_NAME`, `CLIENT_VERSION`, `CHARSET`, `MTTS`, `TERMINAL_TYPE` |
 | CHARSET | 42 | UTF-8 only |
 | MCCP2 | 86 | Compression |

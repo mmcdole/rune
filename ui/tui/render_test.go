@@ -198,6 +198,7 @@ func TestScrollStateRetriesAfterFullQueue(t *testing.T) {
 	m := newModel(events)
 	m.renderInterval = defaultRenderInterval
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) // fills the queue
+	m.events.outputSize = m.outputSize()               // already reported
 	for range 100 {
 		m.Update(printLineMsg("history"))
 	}
@@ -290,6 +291,7 @@ func TestZeroIntervalRetriesScrollReportOnNextUpdate(t *testing.T) {
 	events := make(chan ui.UIEvent, 1)
 	m := newModel(events)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) // fills the queue
+	m.events.outputSize = m.outputSize()               // already reported
 	m.Update(printLineMsg(strings.Repeat("history\n", 100)))
 	if _, cmd := m.Update(paneScrollMsg{name: ui.OutputPaneName, op: ui.PaneScrollUp, lines: 5}); cmd != nil || m.throttled || m.dirty {
 		t.Fatal("rejected report scheduled a timer or dirtied the screen")
@@ -685,6 +687,7 @@ func TestWindowAndSearchRetryAtRenderTick(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m.Update(ui.SearchOptions{})
+	m.events.outputSize = m.outputSize() // already reported
 	if len(events) != 1 {
 		t.Fatal("missing initial resize")
 	}
@@ -719,6 +722,7 @@ func TestSearchRetryUsesLatestMode(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.Update(ui.SearchOptions{})
 	m.Update(keyPress(tea.KeyEsc))
+	m.events.outputSize = m.outputSize() // already reported
 	if len(events) != 1 {
 		t.Fatal("missing initial resize")
 	}
