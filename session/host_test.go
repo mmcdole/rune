@@ -165,8 +165,8 @@ func TestStoreUnavailableRemainsReadOnly(t *testing.T) {
 // --- Logging ---
 
 // TestLogCapturesSessionToFile drives a logged session end-to-end and
-// verifies the file reads like the screen: ANSI-stripped output, the locally
-// echoed command, no gagged lines, start/stop stamps.
+// verifies the file's contents: ANSI-stripped output, the locally echoed
+// command, script echoes, no gagged lines or Rune messages, start/stop stamps.
 func TestLogCapturesSessionToFile(t *testing.T) {
 	s, net, _ := newTestSession(t)
 	net.connected = true
@@ -178,13 +178,14 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 	}
 
 	if err := s.engine.DoString("gag",
-		`rune.trigger.contains("secret", function() end, {gag=true})`); err != nil {
+		`rune.trigger.contains("secret", function() rune.echo("tidied") end, {gag=true})`); err != nil {
 		t.Fatal(err)
 	}
 
 	completeLine(s, "Hello \x1b[31mred\x1b[0m world")
 	completeLine(s, "a secret line")
 	userInput(s, "kill rat")
+	userInput(s, "/log status")
 	userInput(s, "/log stop")
 
 	if path, _ := s.log.Status(); path != "" {
@@ -208,6 +209,12 @@ func TestLogCapturesSessionToFile(t *testing.T) {
 	}
 	if strings.Contains(content, "secret") {
 		t.Errorf("gagged line leaked into log:\n%s", content)
+	}
+	if !strings.Contains(content, "tidied\n") {
+		t.Errorf("expected the trigger's echo in log, got:\n%s", content)
+	}
+	if strings.Contains(content, "logging to") {
+		t.Errorf("Rune's own message leaked into log:\n%s", content)
 	}
 	if !strings.Contains(content, "--- Log started") ||
 		!strings.Contains(content, "--- Log stopped") {

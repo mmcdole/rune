@@ -34,9 +34,9 @@ function rune.ui.layout(config)
         and (config.top ~= nil or config.bottom ~= nil or config.version ~= nil
             or next(config) == nil) then
         local source = rune._caller_source()
-        rune.echo(rune.style.red("[Error]") .. " rune.ui.layout: top/bottom layout tables are no longer supported"
+        rune._echo(rune.style.red("[Error]") .. " rune.ui.layout: top/bottom layout tables are no longer supported"
             .. (source and (" (" .. source .. ")") or ""))
-        rune.echo("  Pass a root node. See https://runemud.com/interface/layout/#migrating-from-topbottom-tables")
+        rune._echo("  Pass a root node. See https://runemud.com/interface/layout/#migrating-from-topbottom-tables")
         return false
     end
     rune._ui.layout(config)

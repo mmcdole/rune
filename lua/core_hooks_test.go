@@ -1,7 +1,7 @@
 package lua
 
 // The hooks Rune's own core installs: every one is named, the public ones
-// (echo-style, log-output, log-echo, gmcp-hello, notice-<event>) can be
+// (input-echo-style, log-output, log-input-echo, log-echo, gmcp-hello, notice-<event>) can be
 // replaced by re-registering the name, and splitting jobs apart keeps a
 // replacement from breaking something unrelated.
 
@@ -25,16 +25,16 @@ func TestEveryCoreEntryIsNamed(t *testing.T) {
 	`)
 }
 
-func TestEchoStyleIsReplacedByName(t *testing.T) {
+func TestInputEchoStyleIsReplacedByName(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
-	if styled, _ := engine.OnEcho("look"); !strings.Contains(styled, "> look") {
+	if styled, _ := engine.OnInputEcho("look"); !strings.Contains(styled, "> look") {
 		t.Fatalf("default echo = %q", styled)
 	}
 	assertLua(t, engine, `
-		rune.hooks.on("echo", function(text) return "» " .. text end, { name = "echo-style" })
+		rune.hooks.on("input_echo", function(text) return "» " .. text end, { name = "input-echo-style" })
 	`)
-	if styled, _ := engine.OnEcho("look"); styled != "» look" {
+	if styled, _ := engine.OnInputEcho("look"); styled != "» look" {
 		t.Fatalf("replaced echo = %q", styled)
 	}
 }

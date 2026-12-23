@@ -157,11 +157,11 @@ rune.input.echo(text)
 - `text` (string): the line to echo.
 
 Echoes `text` exactly as Rune echoes a submitted line: terminal control
-characters are made visible, then the `"echo"`
+characters are made visible, then the `"input_echo"`
 [hook event](/reference/api/hooks/) runs, so the core styling, the
-`log-echo` logging policy, and your own echo handlers all see it and may
+`log-input-echo` logging policy, and your own handlers all see it and may
 rewrite or hide it. Returns nothing. Unlike `rune.echo`, which prints text
-as is, this is for a line that should appear (and be logged) as if typed.
+as is, this is for a line that should appear as if typed.
 
 It echoes unconditionally, like `rune.history.add`. An `input` hook that
 consumes a line and echoes it itself should check `ctx.hidden` first, so a
@@ -191,7 +191,7 @@ rune.history.add(cmd)  -- append a normal command entry
 History survives `/reload`. After processing a submission, Rune stores the
 surviving lines together with their original Command or Verbatim mode. Consumed
 and invalid lines are omitted. An empty final history string is not added.
-Input hooks, echo hooks, and command handlers do not see the current submission
+Input hooks, `input_echo` hooks, and command handlers do not see the current submission
 in history while it is running. Explicit `add` calls remain visible immediately.
 Arrow navigation and `ctrl+r` restore the block and its stored mode, so even a
 one-line Verbatim entry returns to the draft editor. Consecutive entries are

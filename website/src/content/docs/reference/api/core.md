@@ -11,7 +11,7 @@ introduction, see [Scripting Basics](/getting-started/scripting-basics/).
 ```lua
 rune.send(text)        -- process command syntax and aliases, then send
 rune.send_raw(text)    -- game lines, bypassing command processing
-rune.echo(text)        -- print to the local display only
+rune.echo(text)        -- print locally; never sent to the game
 rune.connect(address)  -- "host:port", optional tls:// scheme
 rune.disconnect()      -- close the connection
 rune.load(path)        -- run a Lua script; true, or nil + error
@@ -30,7 +30,8 @@ rune.config.set(key, value)   -- validate and update a configuration value
 ```
 
 `rune.echo` prints locally and never touches the server — pair it with
-[rune.style](/reference/api/style/) for colored messages. `rune.reload`
+[rune.style](/reference/api/style/) for colored messages. The text also goes
+to an open [log](/reference/api/log/). `rune.reload`
 reloads the core plus your scripts; [`rune.session`](/reference/api/storage/)
 state survives it.
 

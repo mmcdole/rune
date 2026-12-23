@@ -68,7 +68,7 @@ function rune.command._dispatch(name, args)
         return false
     end
     if not registry:active(data) then
-        rune.echo(red("[Error]") .. " /" .. name .. " is disabled" ..
+        rune._echo(red("[Error]") .. " /" .. name .. " is disabled" ..
             " (re-enable with rune.command.enable)")
         return true
     end
@@ -81,14 +81,14 @@ end
 -- /load <path> - Load a Lua script
 rune.command.add("load", function(args)
     if args == "" then
-        rune.echo("[Usage] /load <path>")
+        rune._echo("[Usage] /load <path>")
         return
     end
     -- Success is announced by the notice-loaded hook, which also covers
     -- rune.load() from scripts; only the failure is reported here.
     local ok, err = rune.load(args)
     if not ok then
-        rune.echo(red("[Error]") .. " " .. tostring(err))
+        rune._echo(red("[Error]") .. " " .. tostring(err))
     end
 end, "Load a Lua script file")
 
@@ -100,7 +100,7 @@ end, "Reload all scripts")
 -- /lua <code> - Execute Lua code directly
 rune.command.add("lua", function(args)
     if args == "" then
-        rune.echo("[Usage] /lua <code>")
+        rune._echo("[Usage] /lua <code>")
         return
     end
 
@@ -109,13 +109,13 @@ rune.command.add("lua", function(args)
         local ok, result = pcall(fn)
         if ok then
             if result ~= nil then
-                rune.echo(tostring(result))
+                rune._echo(tostring(result))
             end
         else
-            rune.echo(red("[Error]") .. " " .. tostring(result))
+            rune._echo(red("[Error]") .. " " .. tostring(result))
         end
     else
-        rune.echo(red("[Error]") .. " " .. tostring(err))
+        rune._echo(red("[Error]") .. " " .. tostring(err))
     end
 end, "Execute Lua code")
 
@@ -131,7 +131,7 @@ end, "List all groups")
 rune.command.add("group", function(args)
     local name, action = args:match("^(%S+)%s+(%S+)$")
     if not name or (action ~= "on" and action ~= "off") then
-        rune.echo("[Usage] /group <name> on|off")
+        rune._echo("[Usage] /group <name> on|off")
         return
     end
     local known = false
@@ -140,11 +140,11 @@ rune.command.add("group", function(args)
     end
     if action == "on" then
         rune.group.enable(name)
-        rune.echo(green("[Group]") .. " " .. name .. " enabled" ..
+        rune._echo(green("[Group]") .. " " .. name .. " enabled" ..
             (known and "" or gray("  (no items in this group yet)")))
     else
         rune.group.disable(name)
-        rune.echo(yellow("[Group]") .. " " .. name .. " disabled" ..
+        rune._echo(yellow("[Group]") .. " " .. name .. " disabled" ..
             (known and "" or gray("  (no items in this group yet)")))
     end
 end, "Enable/disable a group (/group <name> on|off)")
@@ -157,12 +157,12 @@ end, "Print text locally")
 
 -- /version - Client version
 rune.command.add("version", function()
-    rune.echo("Rune " .. rune.version .. " (lua: " .. rune.engine .. ")")
+    rune._echo("Rune " .. rune.version .. " (lua: " .. rune.engine .. ")")
 end, "Show client version")
 
 -- /quit - Exit the client
 rune.command.add("quit", function()
-    rune.echo("[System] Goodbye!")
+    rune._echo("[System] Goodbye!")
     rune.quit()
 end, "Exit the client")
 
@@ -171,10 +171,10 @@ end, "Exit the client")
 -- drift from what the picker shows.
 rune.command.add("help", function()
     local cmds = rune.command.list()
-    rune.echo(green("[Commands]") .. gray(" (" .. #cmds .. " total)"))
+    rune._echo(green("[Commands]") .. gray(" (" .. #cmds .. " total)"))
     for _, c in ipairs(cmds) do
         local status = c.enabled and "" or (" " .. red("[off]"))
-        rune.echo(string.format("  %-12s %s%s",
+        rune._echo(string.format("  %-12s %s%s",
             "/" .. c.name, c.description, status))
     end
 end, "Show available commands")

@@ -176,14 +176,14 @@ func (e *Engine) BeginExecution() func(error) error {
 // Hooks & dispatch
 // ---------------------------------------------------------------------------
 
-// OnEcho runs the echo hook. The core adds styling; user hooks may rewrite or
+// OnInputEcho runs the input_echo hook. The core adds styling; user hooks may rewrite or
 // hide the result.
-func (e *Engine) OnEcho(in string) (string, bool) {
+func (e *Engine) OnInputEcho(in string) (string, bool) {
 	// Echo is a presentation boundary. Preserve canonical submission bytes
 	// elsewhere, but never let pasted terminal controls reach either Lua
 	// styling or the degraded Go fallback as executable sequences.
 	in = text.VisualizeTerminalControls(in, true)
-	return e.rewriteHook("echo", text.Green("> "+in), in)
+	return e.rewriteHook("input_echo", text.Green("> "+in), in)
 }
 
 // OnOutput handles server text.

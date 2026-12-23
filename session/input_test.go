@@ -278,7 +278,7 @@ func TestInlinePickerEditSurvivesSubmission(t *testing.T) {
 func TestLocalEchoSanitizesHookOutputForDisplayAndControl(t *testing.T) {
 	s, _, display := newTestSession(t)
 	assertSessionLua(t, s.engine, `
-		rune.hooks.on("echo", function()
+		rune.hooks.on("input_echo", function()
 			return "\27]52;c;ignored\7\27[2J\27[32mSafe\27[0m\7"
 		end, {priority = 150})
 	`)
@@ -310,7 +310,7 @@ func TestInputRewriteControlsEchoHistoryAndDispatch(t *testing.T) {
 			assert(text == "north")
 			return "east"
 		end, { name = "test-rewrite", priority = 90 })
-		rune.hooks.on("echo", function(text)
+		rune.hooks.on("input_echo", function(text)
 			history_seen_by_echo = #rune.history.get()
 		end, { name = "test-history-before-echo", priority = 90 })
 	`); err != nil {
@@ -343,7 +343,7 @@ func TestInputRewriteControlsEchoHistoryAndDispatch(t *testing.T) {
 
 // TestInputHookEchoesWithInputEcho verifies the composition pattern from
 // #128: an input hook consumes a line, echoes it with rune.input.echo, and
-// the echo reaches the screen once and the session log through log-echo.
+// the echo reaches the screen once and the session log through log-input-echo.
 func TestInputHookEchoesWithInputEcho(t *testing.T) {
 	s, net, uiMock := newTestSession(t)
 	net.connected = true
@@ -377,7 +377,7 @@ func TestInputHookEchoesWithInputEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), "twice") {
-		t.Errorf("log-echo did not log the echoed line:\n%s", data)
+		t.Errorf("log-input-echo did not log the echoed line:\n%s", data)
 	}
 }
 
@@ -576,7 +576,7 @@ func TestSubmissionProcessesEachLineBeforeTheNextHook(t *testing.T) {
 					if line == "skip" then return false end
 					return line .. "!"
 				end, {priority = 10})
-				rune.hooks.on("echo", function(line)
+				rune.hooks.on("input_echo", function(line)
 					assert(#rune.history.get() == 0)
 					seen[#seen + 1] = "echo:" .. line
 				end, {priority = 10})

@@ -224,14 +224,14 @@ func TestDoFileTildePaths(t *testing.T) {
 	}
 }
 
-// TestEchoHookStylesAndGags verifies the "echo" event: the core
+// TestInputEchoHookStylesAndGags verifies the "input_echo" event: the core
 // handler styles the echo, and a user handler returning false hides
 // it entirely.
-func TestEchoHookStylesAndGags(t *testing.T) {
+func TestInputEchoHookStylesAndGags(t *testing.T) {
 	engine, _, cleanup := setupTest(t)
 	defer cleanup()
 
-	styled, show := engine.OnEcho("north")
+	styled, show := engine.OnInputEcho("north")
 	if !show {
 		t.Fatal("default echo unexpectedly hidden")
 	}
@@ -239,17 +239,17 @@ func TestEchoHookStylesAndGags(t *testing.T) {
 		t.Errorf("expected core styling with '> ' prefix, got %q", styled)
 	}
 
-	gag := `rune.hooks.on("echo", function(text)
+	gag := `rune.hooks.on("input_echo", function(text)
 		if text == "secret" then return false end
 	end, {priority = 1})`
 	if err := engine.DoString("gag", gag); err != nil {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	if _, show := engine.OnEcho("secret"); show {
+	if _, show := engine.OnInputEcho("secret"); show {
 		t.Error("echo hook returning false should hide the echo")
 	}
-	if _, show := engine.OnEcho("hello"); !show {
+	if _, show := engine.OnInputEcho("hello"); !show {
 		t.Error("non-matching input should still echo")
 	}
 }
@@ -259,14 +259,14 @@ func TestEchoVisualizesTerminalControlsBeforeHooksAndFallback(t *testing.T) {
 	defer cleanup()
 
 	if err := engine.DoString("capture", `
-		rune.hooks.on("echo", function(text)
+		rune.hooks.on("input_echo", function(text)
 			return "captured:" .. text
 		end, {priority = 1})
 	`); err != nil {
 		t.Fatal(err)
 	}
 
-	styled, show := engine.OnEcho("safe\x1b]52;c;x\a\tend")
+	styled, show := engine.OnInputEcho("safe\x1b]52;c;x\a\tend")
 	if !show {
 		t.Fatal("safe echo unexpectedly hidden")
 	}
@@ -278,14 +278,14 @@ func TestEchoVisualizesTerminalControlsBeforeHooksAndFallback(t *testing.T) {
 	if err := engine.DoString("break-hooks", `rune.hooks = nil`); err != nil {
 		t.Fatal(err)
 	}
-	styled, show = engine.OnEcho("\x1b[2J\x00")
+	styled, show = engine.OnInputEcho("\x1b[2J\x00")
 	if !show || !strings.Contains(text.StripANSI(styled), "␛[2J␀") {
 		t.Fatalf("degraded echo is unsafe: %q (show=%v)", styled, show)
 	}
 }
 
 // TestInputEchoRunsEchoPipeline verifies rune.input.echo prints a line the
-// way a typed line is echoed: core styling, echo hooks that rewrite or hide,
+// way a typed line is echoed: core styling, input_echo hooks that rewrite or hide,
 // and control characters made visible. It takes a string and returns nothing.
 func TestInputEchoRunsEchoPipeline(t *testing.T) {
 	engine, host, cleanup := setupTest(t)
@@ -299,7 +299,7 @@ func TestInputEchoRunsEchoPipeline(t *testing.T) {
 	}
 
 	assertLua(t, engine, `
-		rune.hooks.on("echo", function(t)
+		rune.hooks.on("input_echo", function(t)
 			if t == "secret" then return false end
 			if t == "old" then return "new" end -- the core styles it after
 		end, { name = "test-echo", priority = 1 })

@@ -87,7 +87,7 @@ end
 function rune.gmcp.send(package, data)
     local ok, err = rune._gmcp.send(package, data)
     if not ok then
-        rune.echo(red("[GMCP]") .. " " .. tostring(err))
+        rune._echo(red("[GMCP]") .. " " .. tostring(err))
     end
     return ok, err
 end
@@ -162,22 +162,22 @@ rune.command.add("gmcp", function(args)
     if sub == "send" then
         local package, raw = rest:match("^(%S+)%s*(.*)$")
         if not package then
-            rune.echo("[Usage] /gmcp send <package> [json]")
+            rune._echo("[Usage] /gmcp send <package> [json]")
             return
         end
         local ok, err = rune.gmcp.send_raw(package, raw ~= "" and raw or nil)
         if ok then
-            rune.echo(green("[GMCP]") .. " sent " .. package)
+            rune._echo(green("[GMCP]") .. " sent " .. package)
         else
-            rune.echo(red("[GMCP]") .. " " .. tostring(err))
+            rune._echo(red("[GMCP]") .. " " .. tostring(err))
         end
         return
     end
 
     local status = rune._gmcp.is_active() and green("negotiated") or gray("not negotiated")
-    rune.echo(green("[GMCP]") .. " " .. status)
+    rune._echo(green("[GMCP]") .. " " .. status)
     local subs = subscription_list()
-    rune.echo("  subscriptions: " ..
+    rune._echo("  subscriptions: " ..
         (#subs > 0 and table.concat(subs, ", ") or gray("(none)")))
     rune._registry.print_list("GMCP handlers", rune.gmcp.list(), function(h)
         local name = h.name and ("  " .. gray("name:") .. h.name) or ""

@@ -1,11 +1,12 @@
 -- Hooks
--- Event handlers: inspect or change input, output, prompts, and echo, and
+-- Event handlers: inspect or change input, output, prompts, and input echo, and
 -- react to client events. Several handlers per event, in priority order.
 --
 -- Go fires the events (Engine.callModule / notify); this file owns the
 -- handler registry and how each event chains its handlers' results.
 --
 -- API:
+--   rune.echo(text)                        -- print, then fire "echo"
 --   rune.hooks.on(event, handler, opts?)   -- returns a handle
 --   rune.hooks._call(event, ...)           -- internal: run an event's chain
 --   rune.hooks.has(event)  rune.hooks.count(event?)  rune.hooks.clear(event?)
@@ -24,13 +25,14 @@
 --     "output"  (line)          -- false gags, a string rewrites
 --     "prompt"  (line, confirmed) -- confirmed is false for a partial
 --                line, true for a GA/EOR-confirmed prompt
---     "echo"    (text)          -- false hides, a string rewrites; the
---                core echo-style handler adds the "> "
+--     "input_echo" (text)       -- the local echo of typed input: false
+--                hides, a string rewrites; the core input-echo-style
+--                handler adds the "> "
 --   Notification events ignore return values: ready, connecting,
 --   connected, disconnecting, disconnected, reloading, reloaded, loaded,
 --   error, callback_error, quarantined, update_available, input_changed,
 --   window_size_changed, gmcp (package, data, raw; a catch-all beside
---   rune.gmcp.on), gmcp_enabled.
+--   rune.gmcp.on), gmcp_enabled, echo (text; a script called rune.echo).
 
 local gray = rune.style.gray
 
@@ -159,7 +161,7 @@ local function line_chain(event, handlers, line, confirmed)
     return line:raw(), true
 end
 
--- Echo chains display text; false hides the local echo.
+-- Input echo chains display text; false hides it.
 local function text_chain(_, handlers, text)
     for _, entry in ipairs(handlers) do
         if registry:active(entry) then
@@ -208,7 +210,7 @@ end
 local chains = {
     output = line_chain,
     prompt = line_chain,
-    echo = text_chain,
+    input_echo = text_chain,
     input = input_chain,
 }
 
@@ -217,6 +219,26 @@ local chains = {
 -- are honored by each chain's registry:active check.
 function rune.hooks._call(event, ...)
     return (chains[event] or notify)(event, by_event[event] or no_handlers, ...)
+end
+
+-- Script output
+
+-- True while "echo" handlers run. A handler that echoes still prints, but
+-- does not fire the event again.
+local in_echo_event = false
+rune._on_watchdog_reset(function() in_echo_event = false end)
+
+-- Print text to the main window, then tell "echo" handlers (log-echo).
+-- Rune's own messages use rune._echo, which fires nothing.
+function rune.echo(text)
+    if type(text) ~= "string" and type(text) ~= "number" then
+        rune._raise("rune.echo: text must be a string")
+    end
+    text = rune._echo(text)
+    if in_echo_event then return end
+    in_echo_event = true
+    rune.hooks._call("echo", text)
+    in_echo_event = false
 end
 
 -- Defaults

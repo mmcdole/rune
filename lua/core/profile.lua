@@ -671,21 +671,21 @@ end
 local function print_report(limit, sort_name)
     local s = rune.profile.stats()
     local state = s.running and "running" or "stopped"
-    rune.echo(cyan("[Profile]") .. " " .. state .. " (" .. tostring(rune.engine) .. "), " ..
+    rune._echo(cyan("[Profile]") .. " " .. state .. " (" .. tostring(rune.engine) .. "), " ..
         format_duration(s.elapsed))
 
     local ms_per_sec = s.elapsed > 0 and (s.lua_time / s.elapsed * 1000) or 0
     local pct = s.elapsed > 0 and (s.lua_time / s.elapsed * 100) or 0
-    rune.echo(string.format(
+    rune._echo(string.format(
         "  %d lines  %d prompts  %d GMCP  %d bar passes  Lua %.1f ms/s (%.1f%% of a core)",
         s.lines, s.prompts, s.gmcp, s.bar_passes, ms_per_sec, pct))
     if s.overhead > 0 then
-        rune.echo(gray(string.format(
+        rune._echo(gray(string.format(
             "  wrapper overhead: %.1f us/call subtracted from parents", s.overhead * 1e6)))
     end
 
     if #s.entries == 0 then
-        rune.echo(gray("  (no callbacks recorded)"))
+        rune._echo(gray("  (no callbacks recorded)"))
         return
     end
 
@@ -700,7 +700,7 @@ local function print_report(limit, sort_name)
     end
 
     local shown = math.min(limit, #s.entries)
-    rune.echo(table.concat({
+    rune._echo(table.concat({
         gray(string.format("%-8s %-38s", "kind", "entry")),
         style_col(string.format("%7s", "calls"), sort_field == "calls"),
         style_col(string.format("%8s", "self ms"), sort_field == "self_time"),
@@ -708,10 +708,10 @@ local function print_report(limit, sort_name)
         style_col(string.format("%8s", "incl ms"), sort_field == "total_time"),
         style_col(string.format("%8s", "max us"), sort_field == "max_time"),
     }, " "))
-    rune.echo(gray(string.rep("─", 91)))
+    rune._echo(gray(string.rep("─", 91)))
     for i = 1, shown do
         local e = s.entries[i]
-        rune.echo(string.format(
+        rune._echo(string.format(
             "%s %s %7d %8.1f %8.1f %8.1f %8.0f",
             gray(string.format("%-8s", format_kind(e.kind))),
             format_entry(e.label, 38),
@@ -720,26 +720,26 @@ local function print_report(limit, sort_name)
             e.total_time * 1000, e.max_time * 1e6))
     end
     if #s.entries > shown then
-        rune.echo(gray(string.format("  showing top %d of %d", shown, #s.entries)))
+        rune._echo(gray(string.format("  showing top %d of %d", shown, #s.entries)))
     end
 end
 
 local function print_saved()
     local list, err = rune.profile.list()
     if not list then
-        rune.echo(yellow("[Profile]") .. " " .. err)
+        rune._echo(yellow("[Profile]") .. " " .. err)
         return
     end
     if #list == 0 then
-        rune.echo(cyan("[Profile]") .. " no saved snapshots " .. gray("(/profile save <name>)"))
+        rune._echo(cyan("[Profile]") .. " no saved snapshots " .. gray("(/profile save <name>)"))
         return
     end
-    rune.echo(cyan("[Profile]") .. " saved snapshots")
-    rune.echo(gray(string.format("  %-16s %-16s %8s %8s %9s %8s %-7s",
+    rune._echo(cyan("[Profile]") .. " saved snapshots")
+    rune._echo(gray(string.format("  %-16s %-16s %8s %8s %9s %8s %-7s",
         "name", "saved", "run", "lines", "Lua ms/s", "entries", "engine")))
     for _, r in ipairs(list) do
         local ms = r.elapsed > 0 and (r.lua_time / r.elapsed * 1000) or 0
-        rune.echo(string.format("  %-16s %-16s %8s %8d %9.1f %8d %-7s",
+        rune._echo(string.format("  %-16s %-16s %8s %8d %9.1f %8d %-7s",
             truncate(r.name, 16), os.date("%Y-%m-%d %H:%M", r.saved_at), format_duration(r.elapsed),
             r.lines, ms, r.entries, tostring(r.engine)))
     end
@@ -748,28 +748,28 @@ end
 local function print_compare(a, b, limit)
     local c, err = rune.profile.compare(a, b)
     if not c then
-        rune.echo(yellow("[Profile]") .. " " .. err)
+        rune._echo(yellow("[Profile]") .. " " .. err)
         return
     end
     local before, after = c.before, c.after
-    rune.echo(cyan("[Profile]") .. " compare " .. before.name .. " -> " .. after.name)
+    rune._echo(cyan("[Profile]") .. " compare " .. before.name .. " -> " .. after.name)
     for _, run in ipairs({ before, after }) do
-        rune.echo(string.format("  %-16s %s  %d lines  Lua %.1f ms/s (%s)",
+        rune._echo(string.format("  %-16s %s  %d lines  Lua %.1f ms/s (%s)",
             truncate(run.name, 16), format_duration(run.elapsed), run.lines, run.lua_ms_per_sec, run.engine))
     end
-    rune.echo(string.format("  Lua ms/s %.1f -> %.1f (%+.1f)",
+    rune._echo(string.format("  Lua ms/s %.1f -> %.1f (%+.1f)",
         before.lua_ms_per_sec, after.lua_ms_per_sec, after.lua_ms_per_sec - before.lua_ms_per_sec))
     if before.engine ~= after.engine then
-        rune.echo(yellow("  different engines: " .. before.engine .. " vs " .. after.engine))
+        rune._echo(yellow("  different engines: " .. before.engine .. " vs " .. after.engine))
     end
     if #c.rows == 0 then
-        rune.echo(gray("  (no callbacks recorded)"))
+        rune._echo(gray("  (no callbacks recorded)"))
         return
     end
 
-    rune.echo(gray(string.format("%-8s %-38s %9s %7s %9s %7s %9s %7s",
+    rune._echo(gray(string.format("%-8s %-38s %9s %7s %9s %7s %9s %7s",
         "kind", "entry", "before us", "calls", "after us", "calls", "chg us", "chg %")))
-    rune.echo(gray(string.rep("─", 101)))
+    rune._echo(gray(string.rep("─", 101)))
     local shown = limit and math.min(limit, #c.rows) or #c.rows
     local function mean(v) return v and string.format("%9.1f", v * 1e6) or gray(string.format("%9s", "-")) end
     local function calls(v) return v and string.format("%7d", v) or gray(string.format("%7s", "-")) end
@@ -785,7 +785,7 @@ local function print_compare(a, b, limit)
         else
             pct = gray(string.format("%7s", "-"))
         end
-        rune.echo(string.format("%s %s %s %s %s %s %+9.1f %s",
+        rune._echo(string.format("%s %s %s %s %s %s %+9.1f %s",
             gray(string.format("%-8s", format_kind(r.kind))),
             format_entry(r.label, 38),
             mean(r.before_mean), calls(r.before_calls),
@@ -793,7 +793,7 @@ local function print_compare(a, b, limit)
             r.delta * 1e6, pct))
     end
     if #c.rows > shown then
-        rune.echo(gray(string.format("  showing top %d of %d changes", shown, #c.rows)))
+        rune._echo(gray(string.format("  showing top %d of %d changes", shown, #c.rows)))
     end
 end
 
@@ -810,7 +810,7 @@ rune.command.add("profile", function(args)
     if not sub then
         local s = rune.profile.stats()
         local state = s.running and "running" or "stopped"
-        rune.echo(cyan("[Profile]") .. " " .. state .. " (" .. format_duration(s.elapsed) ..
+        rune._echo(cyan("[Profile]") .. " " .. state .. " (" .. format_duration(s.elapsed) ..
             ", " .. #s.entries .. " entries)  " ..
             gray(USAGE))
         return
@@ -818,20 +818,20 @@ rune.command.add("profile", function(args)
 
     if sub == "on" or sub == "start" then
         if rune.profile.start() then
-            rune.echo(cyan("[Profile]") .. " started")
+            rune._echo(cyan("[Profile]") .. " started")
         else
-            rune.echo(cyan("[Profile]") .. " already running")
+            rune._echo(cyan("[Profile]") .. " already running")
         end
     elseif sub == "off" or sub == "stop" then
         if rune.profile.stop() then
-            rune.echo(cyan("[Profile]") .. " stopped (" .. format_duration(current_elapsed()) ..
+            rune._echo(cyan("[Profile]") .. " stopped (" .. format_duration(current_elapsed()) ..
                 "; run /profile report to view)")
         else
-            rune.echo(cyan("[Profile]") .. " not running")
+            rune._echo(cyan("[Profile]") .. " not running")
         end
     elseif sub == "reset" then
         rune.profile.reset()
-        rune.echo(cyan("[Profile]") .. " counters reset")
+        rune._echo(cyan("[Profile]") .. " counters reset")
     elseif sub == "report" then
         local limit = 20
         local sort_name = "self"
@@ -843,7 +843,7 @@ rune.command.add("profile", function(args)
             elseif SORT_KEYS[opt] then
                 sort_name = opt
             else
-                rune.echo(yellow("[Profile]") .. " unknown report option: " .. parts[i])
+                rune._echo(yellow("[Profile]") .. " unknown report option: " .. parts[i])
                 return
             end
         end
@@ -851,15 +851,15 @@ rune.command.add("profile", function(args)
     elseif sub == "save" then
         local name = parts[2]
         if not name or parts[3] then
-            rune.echo(yellow("[Profile]") .. " usage: /profile save <name>")
+            rune._echo(yellow("[Profile]") .. " usage: /profile save <name>")
             return
         end
         local replaced = type(rune._profile.load(name)) == "string"
         local ok, err = rune.profile.save(name)
         if ok then
-            rune.echo(cyan("[Profile]") .. " saved " .. name .. (replaced and " (replaced)" or ""))
+            rune._echo(cyan("[Profile]") .. " saved " .. name .. (replaced and " (replaced)" or ""))
         else
-            rune.echo(yellow("[Profile]") .. " " .. err)
+            rune._echo(yellow("[Profile]") .. " " .. err)
         end
     elseif sub == "list" then
         print_saved()
@@ -879,26 +879,26 @@ rune.command.add("profile", function(args)
             end
         end
         if #names < 1 or #names > 2 or bad_limit then
-            rune.echo(yellow("[Profile]") .. " usage: /profile compare <a> [b] [N|all]")
+            rune._echo(yellow("[Profile]") .. " usage: /profile compare <a> [b] [N|all]")
             return
         end
         print_compare(names[1], names[2], limit)
     elseif sub == "delete" then
         local name = parts[2]
         if not name or parts[3] then
-            rune.echo(yellow("[Profile]") .. " usage: /profile delete <name>")
+            rune._echo(yellow("[Profile]") .. " usage: /profile delete <name>")
             return
         end
         local removed, err = rune.profile.delete(name)
         if removed == nil then
-            rune.echo(yellow("[Profile]") .. " " .. err)
+            rune._echo(yellow("[Profile]") .. " " .. err)
         elseif removed then
-            rune.echo(cyan("[Profile]") .. " deleted " .. name)
+            rune._echo(cyan("[Profile]") .. " deleted " .. name)
         else
-            rune.echo(yellow("[Profile]") .. " no saved snapshot \"" .. name .. "\"")
+            rune._echo(yellow("[Profile]") .. " no saved snapshot \"" .. name .. "\"")
         end
     else
-        rune.echo(yellow("[Profile]") .. " " .. USAGE)
+        rune._echo(yellow("[Profile]") .. " " .. USAGE)
     end
 end, "Profile Lua callback execution")
 
