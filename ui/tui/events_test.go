@@ -414,8 +414,11 @@ func TestOutputSizeFollowsLayout(t *testing.T) {
 		}
 	}
 
-	layout(false, true)
+	layout(true, false)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	expect("starting with the output hidden")
+
+	layout(false, true)
 	full := ui.OutputSizeChangedMsg{Width: 80, Height: m.output.height}
 	if full.Height <= 0 || full.Height >= 24 {
 		t.Fatalf("output height = %d, want room left for the input", full.Height)
@@ -428,6 +431,15 @@ func TestOutputSizeFollowsLayout(t *testing.T) {
 	expect("hiding the output")
 	layout(false, true)
 	expect("restoring the output", full)
+
+	m.throttled = true
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	layout(true, false)
+	m.Update(renderTick{})
+	expect("resizing and hiding before the next frame")
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	layout(false, true)
+	expect("restoring the same size")
 
 	m.Update(ui.PickerOptions{Items: pickerTestItems, CallbackID: 1})
 	if got := reports(); len(got) != 1 || got[0].Height >= full.Height {

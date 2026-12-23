@@ -393,12 +393,13 @@ func (m *model) windowSize() ui.WindowSizeChangedMsg {
 	return ui.WindowSizeChangedMsg{Width: m.width, Height: m.height}
 }
 
-// outputSize keeps the last reported size while the output has no room.
+// outputSize keeps the last reported size while the output isn't on screen.
 func (m *model) outputSize() ui.OutputSizeChangedMsg {
-	if m.output.width <= 0 || m.output.height <= 0 {
+	output := m.layoutPlan.output
+	if output.Empty() {
 		return m.events.outputSize
 	}
-	return ui.OutputSizeChangedMsg{Width: m.output.width, Height: m.output.height}
+	return ui.OutputSizeChangedMsg{Width: output.Dx(), Height: output.Dy()}
 }
 
 func (m *model) postInput(events ...ui.UIEvent) bool {

@@ -77,9 +77,13 @@ type Protocol struct {
 type windowSize struct{ width, height int }
 
 // NewProtocol creates the Telnet state for one connection, seeded with the
-// current output size for NAWS. Transport security rides on each EventBatch
-// because Session creates the protocol before dialing.
+// current output size for NAWS, or 80x24 before it is known. Transport
+// security rides on each EventBatch because Session creates the protocol
+// before dialing.
 func NewProtocol(width, height int) *Protocol {
+	if width <= 0 || height <= 0 {
+		width, height = 80, 24
+	}
 	return &Protocol{
 		size:      windowSize{width, height},
 		localEcho: true,

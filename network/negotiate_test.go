@@ -124,6 +124,10 @@ func TestNAWSDefaultsWhenSizeUnknown(t *testing.T) {
 	if !bytes.Equal(frame, want) {
 		t.Fatalf("default size: got %v, want %v", frame, want)
 	}
+	p.SetWindowSize(80, 24)
+	if frame := p.WindowSizeReport(); frame != nil {
+		t.Fatalf("default size already sent, got %v", frame)
+	}
 }
 
 // TestCharsetAcceptsUTF8 verifies REQUEST handling: UTF-8 accepted

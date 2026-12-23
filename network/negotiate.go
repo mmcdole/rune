@@ -49,12 +49,6 @@ type environName struct {
 func (p *Protocol) nawsFrame() []byte {
 	p.sentSize = p.size
 	w, ht := p.size.width, p.size.height
-	if w <= 0 {
-		w = 80
-	}
-	if ht <= 0 {
-		ht = 24
-	}
 	payload := []byte{byte(w >> 8), byte(w), byte(ht >> 8), byte(ht)}
 	return subnegFrame(optNAWS, payload)
 }
