@@ -53,7 +53,7 @@ func (e *Engine) ProcessSubmittedLine(line input.Line, hidden bool) (input.Line,
 	return line, keep, nil
 }
 
-// ExecuteInputLine executes one physical line without hooks, history, or echo.
+// ExecuteInputLine executes one physical line without input hooks, history, or echo.
 // Ordinary command errors are handled by Lua. An internal dispatcher failure
 // is returned to Session and must never be retried after possible side effects.
 func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
@@ -72,6 +72,12 @@ func (e *Engine) ExecuteInputLine(line input.Line, hidden bool) error {
 // The public rune.input API is defined in Lua (input.lua).
 func (e *Engine) registerInputFuncs() {
 	e.vm.RegisterModule("rune._input", map[string]script.GoFunc{
+		// Scripted sends can run at a password prompt without an input event.
+		"hidden": func(c *script.Call) error {
+			c.Return(e.host.InputHidden())
+			return nil
+		},
+
 		"get": func(c *script.Call) error {
 			c.Return(e.host.InputGet())
 			return nil

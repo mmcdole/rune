@@ -27,6 +27,7 @@ type MockHost struct {
 	// Captured calls
 	SendCalls       []string
 	PrintCalls      []string
+	Hidden          bool
 	QuitCalled      bool
 	ConnectCalls    []string
 	DisconnectCalls int
@@ -370,6 +371,8 @@ func (m *MockHost) HTTPRequest(req HTTPRequest) {
 	defer m.mu.Unlock()
 	m.HTTPCalls = append(m.HTTPCalls, req)
 }
+
+func (m *MockHost) InputHidden() bool { return m.Hidden }
 
 func (m *MockHost) InputGet() string {
 	m.mu.Lock()

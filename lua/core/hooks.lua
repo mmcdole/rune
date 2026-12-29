@@ -31,7 +31,8 @@
 --   Notification events ignore return values: ready, connecting,
 --   connected, disconnecting, disconnected, reloading, reloaded, loaded,
 --   error, callback_error, quarantined, update_available, input_changed,
---   window_size_changed, gmcp (package, data, raw; a catch-all beside
+--   window_size_changed, sent (one game line queued while input is visible),
+--   gmcp (package, data, raw; a catch-all beside
 --   rune.gmcp.on), gmcp_enabled, echo (text; a script called rune.echo).
 
 local gray = rune.style.gray

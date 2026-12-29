@@ -905,6 +905,25 @@ func TestHiddenInputStaysOutOfCompletionAndHistory(t *testing.T) {
 	}
 }
 
+func TestSentHookSkipsHiddenInput(t *testing.T) {
+	s, net, _ := newTestSession(t)
+	net.connected = true
+	assertSessionLua(t, s.engine, `
+		seen = {}
+		rune.hooks.on("sent", function(line) table.insert(seen, line) end)
+	`)
+	serverWire(s, []byte{bIAC, bWILL, optEcho})
+	userInput(s, "secret")
+	assertSessionLua(t, s.engine, `rune.send_raw("scripted secret")`)
+	serverWire(s, []byte{bIAC, bWONT, optEcho})
+	userInput(s, "look")
+
+	if got := net.drainSent(); !slices.Equal(got, []string{"secret", "scripted secret", "look"}) {
+		t.Fatalf("sent = %q", got)
+	}
+	assertSessionLua(t, s.engine, `assert(#seen == 1 and seen[1] == "look")`)
+}
+
 // Passwords containing command syntax (!, ;, #N, aliases, or an unknown
 // leading /) must be sent literally without leaking to scrollback, while
 // known slash commands like /disconnect still work at a password prompt.
