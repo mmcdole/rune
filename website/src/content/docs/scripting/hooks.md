@@ -155,6 +155,19 @@ rune.hooks.on("connected", function(addr)
 end)
 ```
 
+Use `sent` to observe the individual lines Rune queues for the game. If
+`2n` expands to `n;n`, the handler sees `n` twice, whether you typed
+`2n` or a script called `rune.send("2n")`.
+
+```lua
+rune.hooks.on("sent", function(line)
+    if line == "n" then rune.echo("Sent north") end
+end)
+```
+
+The server can still reject the move. Rune skips this event while the
+server hides input and for commands sent inside a `sent` handler.
+
 ## Priorities in practice
 
 The core's output, prompt, and `input_echo` handlers sit at priority 100. Run before

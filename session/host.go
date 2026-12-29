@@ -49,6 +49,7 @@ func (h luaHost) PaneScroll(name string, op ui.PaneScrollOp, lines int) {
 func (h luaHost) ShowPicker(opts ui.PickerOptions)         { h.s.ui.ShowPicker(opts) }
 func (h luaHost) ShowSearch(opts ui.SearchOptions)         { h.s.ui.ShowSearch(opts) }
 func (h luaHost) ClipboardSet(value string)                { h.s.ui.SetClipboard(value) }
+func (h luaHost) InputHidden() bool                        { return !h.s.protocol.LocalEchoEnabled() }
 func (h luaHost) InputGet() string                         { return h.s.draft.text }
 func (h luaHost) InputSet(value string)                    { h.s.setInput(value, nil) }
 func (h luaHost) InputSetSubmission(sub input.Submission)  { h.s.setInput(sub.Text, &sub.Mode) }

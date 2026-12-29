@@ -371,6 +371,8 @@ func (m *MockHost) HTTPRequest(req HTTPRequest) {
 	m.HTTPCalls = append(m.HTTPCalls, req)
 }
 
+func (m *MockHost) InputHidden() bool { return false }
+
 func (m *MockHost) InputGet() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

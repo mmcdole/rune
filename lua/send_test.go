@@ -9,6 +9,61 @@ import (
 	"github.com/mmcdole/rune/input"
 )
 
+func TestSentHookObservesQueuedLines(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	assertLua(t, engine, `
+		seen = {}
+		rune.alias.exact("2n", "n;n")
+		rune.hooks.on("sent", function(line)
+			table.insert(seen, line)
+			return false
+		end)
+	`)
+	dispatchTestLine(engine, input.Line{Text: "2n", Mode: input.ModeCommand})
+	dispatchTestLine(engine, input.Line{Text: "w;e", Mode: input.ModeVerbatim})
+	assertLua(t, engine, `
+		rune.send("#2 s")
+		assert(rune.send_raw("a\r\nb\n"))
+	`)
+	assertCommands(t, host, []string{"n", "n", "w;e", "s", "s", "a", "b", ""})
+	assertLua(t, engine, `assert(table.concat(seen, "|") == "n|n|w;e|s|s|a|b|")`)
+}
+
+func TestSentHookSkipsHiddenSubmissions(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	assertLua(t, engine, `
+		seen = false
+		rune.hooks.on("sent", function() seen = true end)
+	`)
+	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
+		if err := engine.ExecuteInputLine(input.Line{Text: "a;b", Mode: mode}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCommands(t, host, []string{"a;b", "a;b"})
+	assertLua(t, engine, `assert(not seen)`)
+}
+
+func TestSentHookDoesNotReenter(t *testing.T) {
+	engine, host, cleanup := setupTest(t)
+	defer cleanup()
+
+	assertLua(t, engine, `
+		seen = {}
+		rune.hooks.on("sent", function(line)
+			table.insert(seen, line)
+			if line == "n" then rune.send_raw("look") end
+		end)
+		rune.send("n;s")
+		assert(table.concat(seen, "|") == "n|s")
+	`)
+	assertCommands(t, host, []string{"n", "look", "s"})
+}
+
 // TestSendRawFailureIsReportedNotRaised verifies the nil+err convention:
 // a failed send is echoed and returned as a value, and does not raise a
 // Lua error that would abort the calling script.
@@ -19,7 +74,10 @@ func TestSendRawFailureIsReportedNotRaised(t *testing.T) {
 	host.SendErr = errNotConnected
 
 	script := `
+		local notified = false
+		rune.hooks.on("sent", function() notified = true end)
 		local ok, err = rune.send_raw("north")
+		assert(not notified)
 		assert(ok == nil, "expected nil ok")
 		assert(err == "not connected", "expected error message, got " .. tostring(err))
 	`

@@ -39,6 +39,7 @@ type Host interface {
 	ClipboardSet(text string)
 
 	// Input primitives
+	InputHidden() bool
 	// Cursor positions are zero-based UTF-8 byte offsets.
 	InputGet() string
 	// Both setters apply the normalized draft before synchronously notifying

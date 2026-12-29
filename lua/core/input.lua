@@ -37,10 +37,23 @@ local function trim(s)
     return s:match("^%s*(.-)%s*$")
 end
 
-local function send_one(line)
+-- A sent handler may send another line without calling itself recursively.
+local in_sent_event = false
+
+local function send_one(line, hidden)
     local ok, err = rune._send_raw(line)
     if not ok then
         rune._echo(rune.style.red("[Error]") .. " " .. tostring(err))
+        return ok, err
+    end
+
+    -- A script can send at a password prompt without a submitted line.
+    local hooks = rune.hooks
+    if not hidden and not in_sent_event and type(hooks) == "table"
+        and hooks.has("sent") and not rune._input.hidden() then
+        in_sent_event = true
+        hooks._call("sent", line)
+        in_sent_event = false
     end
     return ok, err
 end
@@ -216,6 +229,7 @@ local expansion
 
 rune._on_watchdog_reset(function()
     expansion = nil
+    in_sent_event = false
 end)
 
 local function stop_expansion(message)
@@ -308,7 +322,7 @@ end
 -- No input hooks, history expansion, input echo, or history recording here.
 function rune.input._execute_input_line(text, mode, hidden)
     if mode == "verbatim" then
-        rune.send_raw(text) -- no alias or command interpretation
+        send_one(text, hidden) -- no alias or command interpretation
         return
     end
 
@@ -327,7 +341,7 @@ function rune.input._execute_input_line(text, mode, hidden)
     end
 
     if hidden then
-        rune.send_raw(text)
+        send_one(text, hidden)
         return
     end
 
