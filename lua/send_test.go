@@ -17,6 +17,7 @@ func TestSentHookObservesQueuedLines(t *testing.T) {
 		seen = {}
 		rune.alias.exact("2n", "n;n")
 		rune.hooks.on("sent", function(line)
+			assert(type(line) == "string")
 			table.insert(seen, line)
 			return false
 		end)
@@ -26,9 +27,10 @@ func TestSentHookObservesQueuedLines(t *testing.T) {
 	assertLua(t, engine, `
 		rune.send("#2 s")
 		assert(rune.send_raw("a\r\nb\n"))
+		assert(rune.send_raw(5))
 	`)
-	assertCommands(t, host, []string{"n", "n", "w;e", "s", "s", "a", "b", ""})
-	assertLua(t, engine, `assert(table.concat(seen, "|") == "n|n|w;e|s|s|a|b|")`)
+	assertCommands(t, host, []string{"n", "n", "w;e", "s", "s", "a", "b", "", "5"})
+	assertLua(t, engine, `assert(table.concat(seen, "|") == "n|n|w;e|s|s|a|b||5")`)
 }
 
 func TestSentHookSkipsHiddenSubmissions(t *testing.T) {
@@ -39,6 +41,7 @@ func TestSentHookSkipsHiddenSubmissions(t *testing.T) {
 		seen = false
 		rune.hooks.on("sent", function() seen = true end)
 	`)
+	host.Hidden = true
 	for _, mode := range []input.SubmissionMode{input.ModeCommand, input.ModeVerbatim} {
 		if err := engine.ExecuteInputLine(input.Line{Text: "a;b", Mode: mode}, true); err != nil {
 			t.Fatal(err)

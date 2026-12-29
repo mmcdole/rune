@@ -167,6 +167,8 @@ end)
 
 The server can still reject the move. Rune skips this event while the
 server hides input and for commands sent inside a `sent` handler.
+A script that answers a password prompt before the server hides input
+does fire it, so avoid logging every `sent` line during login.
 
 ## Priorities in practice
 
